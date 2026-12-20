@@ -44,6 +44,12 @@ def ask(base, messages, barrier):
     return ''.join(parts), round(first-start, 4), usage['prompt_tokens']
 
 
+def check_reuse(turn, delta):
+    # Each continuation appends ~22 tokens to a stable 5K+ history.
+    if turn and delta.get('prompt_tokens_cached_total', 0) < 0.98 * delta['prompt_tokens_total']:
+        raise RuntimeError(f'Less than 98% prefix reuse in round {turn}')
+
+
 def main(base, turns, seed, context):
     rng = random.Random(seed)
     dialogs = [[] for _ in range(4)]
@@ -76,6 +82,7 @@ def main(base, turns, seed, context):
                                   prompt=[r[2] for r in results], counters=delta)), flush=True)
             if not all(correct):
                 raise RuntimeError(f'Unexpected ticket in round {t}')
+            check_reuse(t, delta)
 
 
 if __name__ == '__main__':

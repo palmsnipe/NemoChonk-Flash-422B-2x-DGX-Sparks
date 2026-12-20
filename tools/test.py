@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 import bench
 import check_context
+import soak
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -131,6 +132,14 @@ class RecipeTests(unittest.TestCase):
             self.assertLess(approximate+72+128, ctx)
             self.assertGreater(approximate, 0.98*ctx)
         self.assertEqual(90*check_context.ENTRIES[131072]+75, 131025)
+
+    def test_soak_rejects_evictions(self):
+        miss = dict(prompt_tokens_total=28000)
+        soak.check_reuse(0, miss)
+        soak.check_reuse(1, miss | dict(prompt_tokens_cached_total=27904))
+        for hits in (0, 21600):
+            with self.assertRaisesRegex(RuntimeError, 'prefix reuse'):
+                soak.check_reuse(1, miss | dict(prompt_tokens_cached_total=hits))
 
     def test_distinct_prompts(self):
         self.assertEqual(len({bench.report(i) for i in range(4)}), 4)
