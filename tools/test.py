@@ -60,6 +60,11 @@ class RecipeTests(unittest.TestCase):
                 (dict(PREFILL_STAGE='0', GROUP_KV='1'), None),
                 (dict(BATCH_VERIFY='true'), None),
                 (dict(GROUP_KV='2'), None),
+                (dict(PROJECTION_PIPELINE='1'), '1 1 0 0 0 0'),
+                (dict(PROJECTION_PIPELINE='2'), None),
+                (dict(TRACE_TARGET='1'), None),
+                (dict(TRACE_TARGET='1', P25_PROFILE='1'), '1 1 1 0 0 0'),
+                (dict(TRACE_TARGET='yes', P25_PROFILE='1'), None),
                 (dict(P25_PROFILE='yes'), None),
             ]:
                 with self.subTest(options=options):

@@ -20,6 +20,11 @@ GID_INDEX=3
 # SAMPLED_TOPP_SPEC=${SAMPLED_TOPP_SPEC:-1}
 # Sample CUDA event times for prefill and shared sampled verification.
 # P25_PROFILE=${P25_PROFILE:-0}
+# Opt in to double-buffered EXL3 prefill using existing scratch space.
+# PROJECTION_PIPELINE=${PROJECTION_PIPELINE:-0}
+# Requires P25_PROFILE=1. Trace the first two four-client sampled target
+# passes in eager mode, excluding them from the CUDA graph measurements.
+# TRACE_TARGET=${TRACE_TARGET:-0}
 # Shared sampled MTP. Use 0 for the per-stream verifier.
 # BATCH_VERIFY=${BATCH_VERIFY:-1}
 # Grouping follows PREFILL_STAGE. Uncomment for individual broadcasts.

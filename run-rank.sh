@@ -40,7 +40,13 @@ if [[ "$PACKET_PIPELINE" == 1 || "$EXPERT_PIPELINE" == 3 || "$PROJECTION_CACHE_M
     echo 'Rebuild and sync the P25 server before enabling the new options.' >&2
     exit 1
 fi
-fast=(-e TF_M5_PACKET_PIPELINE="$PACKET_PIPELINE"
+if [[ "$PROJECTION_PIPELINE" == 1 || "$TRACE_TARGET" == 1 ]] && ! grep -aqF TF_M5_PROJECTION_PIPELINE runtime/mistral5-server-tp2.dual; then
+    echo 'Rebuild and sync the P25 server before using projection overlap or target traces.' >&2
+    exit 1
+fi
+fast=(-e TF_M5_PROJECTION_PIPELINE="$PROJECTION_PIPELINE"
+      -e TF_M5_TRACE_TARGET="$TRACE_TARGET"
+      -e TF_M5_PACKET_PIPELINE="$PACKET_PIPELINE"
       -e TF_M5_EXPERT_PIPELINE="$EXPERT_PIPELINE"
       -e TF_M5_ADAPTIVE_SHARED="$ADAPTIVE_SHARED"
       -e TF_M5_GROUP_KV="$GROUP_KV"

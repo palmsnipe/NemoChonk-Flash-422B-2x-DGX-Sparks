@@ -1,0 +1,18 @@
+diff --git a/p25/src/kernels/cuda/mistral5_turbo.cuh b/p25/src/kernels/cuda/mistral5_turbo.cuh
+index 929eea7..1dd969d 100644
+--- a/p25/src/kernels/cuda/mistral5_turbo.cuh
++++ b/p25/src/kernels/cuda/mistral5_turbo.cuh
+@@ -695,5 +695,5 @@ __global__ void __launch_bounds__(128) tf_ml5_exl3_moe_w2_k3_grouped_sk2(
+           v[0] * wt * sv[0], v[1] * wt * sv[1], v[2] * wt * sv[2], v[3] * wt * sv[3]);
+     }
+-    __syncthreads();
++    if (m0 + 8 < cnt) __syncthreads();
+   }
+ }
+@@ -850,5 +850,5 @@ __device__ __forceinline__ void exl3_moe_w1_grouped_fused_rot_body(
+       }
+     }
+-    __syncthreads();
++    if (m0 + 8 < cnt) __syncthreads();
+   }
+ }

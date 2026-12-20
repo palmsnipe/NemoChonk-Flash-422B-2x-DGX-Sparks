@@ -75,7 +75,11 @@ PACKET_PIPELINE=${PACKET_PIPELINE:-0}
 [[ "$PACKET_PIPELINE" =~ ^[01]$ ]] || { echo 'PACKET_PIPELINE must be 0 or 1.' >&2; return 1; }
 BATCH_VERIFY=${BATCH_VERIFY:-1}
 [[ "$BATCH_VERIFY" =~ ^[01]$ ]] || { echo 'BATCH_VERIFY must be 0 or 1.' >&2; return 1; }
+PROJECTION_PIPELINE=${PROJECTION_PIPELINE:-0}
+TRACE_TARGET=${TRACE_TARGET:-0}
+[[ "$PROJECTION_PIPELINE" =~ ^[01]$ && "$TRACE_TARGET" =~ ^[01]$ ]] || { echo 'Projection pipeline and target trace require 0 or 1.' >&2; return 1; }
 P25_PROFILE=${P25_PROFILE:-0}
+[[ "$TRACE_TARGET" == 0 || "$P25_PROFILE" == 1 ]] || { echo 'TRACE_TARGET requires P25_PROFILE=1.' >&2; return 1; }
 [[ "$P25_PROFILE" =~ ^[01]$ ]] || { echo 'P25_PROFILE must be 0 or 1.' >&2; return 1; }
 SAMPLED_TOPP_SPEC=${SAMPLED_TOPP_SPEC:-1}
 [[ "$SAMPLED_TOPP_SPEC" =~ ^[01]$ ]] || return 1

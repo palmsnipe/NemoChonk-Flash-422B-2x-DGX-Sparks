@@ -1,0 +1,316 @@
+diff --git a/p25/src/src/families/mistral5/cuda_engine.zig b/p25/src/src/families/mistral5/cuda_engine.zig
+index 3b920cc..971e69d 100644
+--- a/p25/src/src/families/mistral5/cuda_engine.zig
++++ b/p25/src/src/families/mistral5/cuda_engine.zig
+@@ -102,6 +102,9 @@ pub const PrefillProf = struct {
+     active: bool = false,
+     use_events: bool = false,
+     exl3_b1_ns: u64 = 0,
++    scratch_dq_ns: u64 = 0,
++    scratch_gemm_ns: u64 = 0,
++    head_ns: u64 = 0,
+     exl3_leg_ns: u64 = 0,
+     mxfp8_ns: u64 = 0,
+     bf16_gemm_ns: u64 = 0,
+@@ -147,6 +150,9 @@ pub const Engine = struct {
+     branch: astra.Branch = .{},
+     // Stream and two events only. No new packet or GEMM allocations.
+     packet_lane: astra.Branch = .{},
++    projection_lane: astra.Branch = .{},
++    trace_target: bool = false,
++    traced_target: [5]u8 = @splat(0),
+     dsa_start: usize = 0,
+     route_layer: usize = 0,
+     layer_samples: [128]LayerSample = @splat(.{}),
+@@ -428,6 +434,9 @@ pub const Engine = struct {
+         const stage = try envChoice("TF_M5_PREFILL_STAGE", 0);
+         const batch_verify = try envChoice("TF_M5_BATCH_VERIFY", 0);
+         const group_kv = try envChoice("TF_M5_GROUP_KV", 0);
++        const project = try envChoice("TF_M5_PROJECTION_PIPELINE", 0);
++        const trace = try envChoice("TF_M5_TRACE_TARGET", 0);
++        if (project > 1 or trace > 1 or (trace != 0 and profile_prefill != 2)) return error.BadExperimentFlag;
+         const packets = try envChoice("TF_M5_PACKET_PIPELINE", 0);
+         if (packets > 1 or (packets != 0 and ar_fp8 == 0)) return error.BadExperimentFlag;
+         const pipeline = try envChoice("TF_M5_EXPERT_PIPELINE", 0);
+@@ -476,7 +485,7 @@ pub const Engine = struct {
+         }, .{
+             .exl3_prefill_mode = exl3_prefill_mode,
+             .moe_prefill_tile = moe_prefill_tile,
+-            .shortcut_overlap = options.overlap | (packets << 3),
++            .shortcut_overlap = options.overlap | (packets << 3) | (project << 4) | (trace << 5),
+             .reserved0 = rebalance | (shard << 1) | (stage << 2) | (batch_verify << 3) | (group_kv << 4) | (pipeline << 5) | (adaptive_shared << 7),
+             .fast_paths = tp_comm.pathFlags(.{
+                 effective_fp8, ar2_overlap != 0, startup != 0, ar_fp8 != 0,
+@@ -770,6 +779,12 @@ pub const Engine = struct {
+             try self.comm.sendRecvBytes(self.stream, self.ar_fp8_send, self.ar_fp8_recv, 256);
+             try self.cuda.syncStream(self.stream);
+         }
++        self.trace_target = trace != 0;
++        if (project != 0) {
++            self.projection_lane.stream = try self.cuda.createStreamWithPriority(false);
++            try cuda_api.check(self.cuda.cuEventCreate(&self.projection_lane.ready, 2));
++            try cuda_api.check(self.cuda.cuEventCreate(&self.projection_lane.done, 2));
++        }
+         if (packets != 0) {
+             self.packet_lane.stream = try self.cuda.createStreamWithPriority(true);
+             try cuda_api.check(self.cuda.cuEventCreate(&self.packet_lane.ready, 2));
+@@ -874,6 +889,10 @@ pub const Engine = struct {
+     }
+ 
+     pub fn deinit(self: *Engine) void {
++        if (self.projection_lane.stream != null) {
++            self.cuda.syncStream(self.stream) catch {};
++            self.projection_lane.release(self);
++        }
+         if (self.packet_lane.stream != null) {
+             self.cuda.syncStream(self.stream) catch {};
+             self.packet_lane.release(self);
+@@ -1465,8 +1484,9 @@ pub const Engine = struct {
+                 switch (ffn) {
+                     .dense_ffn => {
+                         const inter: i32 = @intCast(self.tp.localDenseHidden(&self.cfg));
++                        const staged_w2 = try types.stageNext(self, B, l.dense_ffn.w1, inter, dim, l.dense_ffn.w2, dim, inter);
+                         try types.gemmW1ActivatedForW2(self, l.dense_ffn.w1, l.dense_ffn.w2, self.ffn_in, self.dense_inter, B, inter, dim);
+-                        try types.gemmFp8(self, l.dense_ffn.w2, self.dense_inter, self.ffn_out, B, dim, inter);
++                        try types.finishNext(self, staged_w2, l.dense_ffn.w2, self.dense_inter, self.ffn_out, B, dim, inter, false);
+                         if (self.tp.isDistributed()) {
+                             ffn_fused_ww = try self.comm.tryRoceAllReduceWideWriteBf16(
+                                 &self.cuda,
+@@ -1512,7 +1532,8 @@ pub const Engine = struct {
+             try self.cuda.dtodAsync(self.mtp.verify_base_h, self.norm_buf, @as(usize, @intCast(B)) * self.cfg.dim * 2, self.stream);
+         }
+         if (!compute_logits) return;
+-
++        const head_start = self.profBegin();
++        defer self.profEnd(&self.prof.head_ns, head_start);
+         if (fused_argmax) {
+             try mtp_mod.launchFusedLmHeadArgmax(self, self.norm_buf, self.argmax_buf, B);
+         } else {
+@@ -1534,10 +1555,12 @@ pub const Engine = struct {
+         const nh: i32 = @intCast(loc_gdp_v);
+         const nb: i32 = nh * @as(i32, @intCast(self.cfg.gdp.num_householder));
+ 
++        const staged_key = try types.stageNext(self, B, g.wq, q_dim, dim, g.wk, k_dim, dim);
+         try types.gemmFp8(self, g.wq, self.norm_buf, self.gdp_q, B, q_dim, dim);
+-        try types.gemmFp8Reuse(self, g.wk, self.norm_buf, self.gdp_k, B, k_dim, dim);
++        try types.finishNext(self, staged_key, g.wk, self.norm_buf, self.gdp_k, B, k_dim, dim, true);
++        const staged_gate = try types.stageNext(self, B, g.wv, v_dim, dim, g.wo_gate, o_dim, dim);
+         try types.gemmFp8Reuse(self, g.wv, self.norm_buf, self.gdp_v, B, v_dim, dim);
+-        try types.gemmFp8Reuse(self, g.wo_gate, self.norm_buf, self.gdp_gate, B, o_dim, dim);
++        try types.finishNext(self, staged_gate, g.wo_gate, self.norm_buf, self.gdp_gate, B, o_dim, dim, true);
+         try types.gemmBf16(self, g.w_decay, self.norm_buf, self.gdp_decay_logit, B, nh, dim);
+         try types.gemmBf16(self, g.w_beta, self.norm_buf, self.gdp_beta_logit, B, nb, dim);
+         if (mid_moe) |moe_w| try types.beginRouted(self, moe_w, B, dim);
+@@ -2352,6 +2375,9 @@ pub const Engine = struct {
+                     }
+                 }
+                 const p = self.prof;
++                std.debug.print("[EXL3_EV r={d} off={d}] dq_ns={d} gemm_ns={d} staged_total={d}\n", .{
++                    self.tp.rank, off, p.scratch_dq_ns, p.scratch_gemm_ns, self.projection_lane.calls,
++                });
+                 const sum_ms = @as(f64, @floatFromInt(p.exl3_b1_ns + p.exl3_leg_ns + p.mxfp8_ns + p.bf16_gemm_ns + p.gdp_core_ns + p.kv_stage_ns + p.dsa_idx_ns + p.mqa_attn_ns + p.moe_prep_ns + p.moe_w1_ns + p.moe_w2_ns + p.moe_join_ns + p.nccl_ar1_ns + p.nccl_ar2_ns + p.mtp_ns)) / 1e6;
+                 std.debug.print(
+                     "[{s} r={d} off={d} B={d} spans={d} drop={d}] total={d:.1}ms | exl3_b1={d:.1} exl3_leg={d:.1} mxfp8={d:.1} bf16={d:.1} gdp={d:.1} stage={d:.1} dsa={d:.1} mqa={d:.1} moe_prep={d:.1} w1={d:.1} w2={d:.1} join={d:.1} ar1={d:.1} ar2={d:.1} mtp={d:.1} other={d:.1}\n",
+diff --git a/p25/src/src/families/mistral5/cuda_mtp.zig b/p25/src/src/families/mistral5/cuda_mtp.zig
+index 9c5c3eb..827295c 100644
+--- a/p25/src/src/families/mistral5/cuda_mtp.zig
++++ b/p25/src/src/families/mistral5/cuda_mtp.zig
+@@ -1062,7 +1062,17 @@ pub fn forwardSharedMtp(
+     if (timed) try cuda_api.check(self.cuda.cuEventRecord(events[1], self.stream));
+     const short_graph = if (short) self.shared_short_graphs[n - 1][@intFromBool(!greedy)] else null;
+     const graph = short_graph orelse self.shared_target_graphs[n - 1][@intFromBool(!greedy)];
+-    if (graph) |g| {
++    const trace = timed and self.trace_target and n == 4 and self.traced_target[n] < 2;
++    if (trace) {
++        self.traced_target[n] += 1;
++        self.prof_events.reset();
++        self.prof_events.count = 4; // 0..3 are the outer draft/target/verify timestamps.
++        self.prof = .{ .active = true, .use_events = true };
++        defer self.prof.active = false;
++        self.prefill_skip_dsa_topk = short;
++        defer self.prefill_skip_dsa_topk = false;
++        try self.recordBatch(@intCast(n), @intCast(k), true, true, greedy);
++    } else if (graph) |g| {
+         try cuda_api.check(self.cuda.cuGraphLaunch(g, self.stream));
+     } else {
+         self.prefill_skip_dsa_topk = short;
+@@ -1123,7 +1133,19 @@ pub fn forwardSharedMtp(
+     if (timed) {
+         var ms: [3]f32 = undefined;
+         for (&ms, 0..) |*span, i| try cuda_api.check(self.cuda.cuEventElapsedTime(span, events[i], events[i + 1]));
+-        std.debug.print("[MTP_EV r={d} n={d} depth={d}] draft={d:.4} target={d:.4} verify={d:.4}\n", .{ self.tp.rank, n, depth, ms[0], ms[1], ms[2] });
++        if (trace) {
++            if (self.prof_events.dropped != 0) return error.ProfileOverflow;
++            for (4..self.prof_events.count) |i| {
++                const acc = self.prof_events.accs[i] orelse continue;
++                var dt: f32 = 0;
++                try cuda_api.check(self.cuda.cuEventElapsedTime(&dt, self.prof_events.starts[i], self.prof_events.ends[i]));
++                acc.* += @intFromFloat(dt * 1e6);
++            }
++            const p = self.prof;
++            std.debug.print("[TARGET_EAGER r={d} rows={d}] target_ms={d:.4} projection_ns={d} w1_ns={d} w2_ns={d} prep_ns={d} ar1_ns={d} ar2_ns={d} head_ns={d} gdp_ns={d} mqa_ns={d}\n", .{
++                self.tp.rank, rows, ms[1], p.exl3_leg_ns, p.moe_w1_ns, p.moe_w2_ns, p.moe_prep_ns, p.nccl_ar1_ns, p.nccl_ar2_ns, p.head_ns, p.gdp_core_ns, p.mqa_attn_ns,
++            });
++        } else std.debug.print("[MTP_EV r={d} n={d} depth={d}] draft={d:.4} target={d:.4} verify={d:.4}\n", .{ self.tp.rank, n, depth, ms[0], ms[1], ms[2] });
+     }
+     try self.comm.checkRoceHealth();
+     try self.comm.confirmRoce();
+diff --git a/p25/src/src/families/mistral5/cuda_types.zig b/p25/src/src/families/mistral5/cuda_types.zig
+index b65e002..9691cce 100644
+--- a/p25/src/src/families/mistral5/cuda_types.zig
++++ b/p25/src/src/families/mistral5/cuda_types.zig
+@@ -1438,12 +1438,56 @@ fn gemmW1ActivatedOpt(eng: anytype, lin: Fp8Linear, next_w2: ?Fp8Linear, x: CUde
+                 eng.cache.canFusePair(w2.trellis, K, N, w2.k_bits))
+         else
+             false;
+-        return launchExl3Mat(eng, lin.trellis, lin.suh, lin.svh, lin.k_bits, x, y, B, N, K, N, true, false, fuse_to_fp8);
++        return launchExl3Mat(eng, lin.trellis, lin.suh, lin.svh, lin.k_bits, x, y, B, N, K, N, true, false, fuse_to_fp8, 0);
+     }
+     try gemmFp8(eng, lin, x, y, B, N, K);
+     try clampedRelu2(eng, y, y, @as(i64, B) * N);
+ }
+ 
++// Only prefetch pairs that would both miss the FP8 cache. Do not
++// change admission order or disturb unrotated/scaled cache entries.
++fn scratchOnly(eng: anytype, l: Fp8Linear, n: i32, k: i32) bool {
++    if (l.kind != .exl3 or l.k_bits != 5 or l.n_slices != 1 or l.trellis == 0) return false;
++    if (n <= 0 or k <= 0 or (n & 127) != 0 or (k & 127) != 0) return false;
++    const bytes = @as(usize, @intCast(n)) * @as(usize, @intCast(k));
++    if (bytes > cublas_mod.DEQUANT_BYTES / 2) return false;
++    const c = &eng.cache;
++    if (c.slab == 0) return true;
++    if (c.count < c.entries.len and c.limit - c.used >= bytes) return false;
++    for (c.entries[0..c.count]) |item| {
++        if (item.key.source == l.trellis) return false;
++    }
++    return true;
++}
++
++// The main stream owns the first half of the existing 144 MiB buffer.
++// Stage the next matrix in the other half. Both launches are ordered
++// behind all earlier uses, including the previous pair's second GEMM.
++pub fn stageNext(eng: anytype, B: i32, first: Fp8Linear, n1: i32, k1: i32, next: Fp8Linear, n: i32, k: i32) !CUdeviceptr {
++    if (!eng.is_prefill or eng.projection_lane.stream == null or eng.exl3_prefill_mode != 1 or
++        B < @max(eng.exl3_prefill_min_b, 512) or B > MAX_PREFILL_CHUNK) return 0;
++    const clt = eng.blas() orelse return 0;
++    if (clt.exl3_dequant_w == 0 or !scratchOnly(eng, first, n1, k1) or !scratchOnly(eng, next, n, k)) return 0;
++    const lane = &eng.projection_lane;
++    var src = next.trellis;
++    var dst = clt.exl3_dequant_w + cublas_mod.DEQUANT_BYTES / 2;
++    var off: i32 = 0;
++    var pn = n;
++    var pk = k;
++    var args = [_]?*anyopaque{ &src, &dst, &off, &pn, &pn, &pk };
++    try lane.fork(eng);
++    errdefer eng.cuda.syncStream(lane.stream) catch {};
++    try eng.cuda.launchOn(lane.stream, eng.k.exl3_dequant_k5_to_fp8, .{ @intCast(@divTrunc(k, 16)), @intCast(@divTrunc(n, 64)), 1 }, .{ 128, 1, 1 }, 0, &args);
++    try cuda_api.check(eng.cuda.cuEventRecord(lane.done, lane.stream));
++    return dst;
++}
++
++pub fn finishNext(eng: anytype, staged: CUdeviceptr, lin: Fp8Linear, x: CUdeviceptr, y: CUdeviceptr, B: i32, N: i32, K: i32, reuse: bool) !void {
++    if (staged == 0) return gemmFp8Opt(eng, lin, x, y, B, N, K, reuse);
++    try eng.projection_lane.join(eng);
++    return launchExl3Mat(eng, lin.trellis, lin.suh, lin.svh, lin.k_bits, x, y, B, N, K, N, false, reuse, false, staged);
++}
++
+ fn launchExl3Mat(
+     eng: anytype,
+     trellis: CUdeviceptr,
+@@ -1459,6 +1503,7 @@ fn launchExl3Mat(
+     activate: bool,
+     reuse_x: bool,
+     fuse_act_to_fp8: bool,
++    staged: CUdeviceptr,
+ ) !void {
+     // B1: EXL3 -> FP8 (mode=1) or BF16 (mode=2) one-shot tiled dequant + cuBLASLt + fused FWHT128 epilogue (prefill only).
+     const t_exl3_0 = eng.profBegin();
+@@ -1706,7 +1751,9 @@ fn launchExl3Mat(
+             while (n0 < N) : (n0 += n_tile) {
+                 const nt: i32 = @min(n_tile, N - n0);
+                 var ptr = trellis;
+-                const cached = if (is_fp8 and n_tile == N)
++                const cached = if (staged != 0)
++                    astra.Tile{ .ptr = staged, .fill = false }
++                else if (is_fp8 and n_tile == N)
+                     eng.cache.lookup(trellis, N, K, k_bits, clt.exl3_dequant_w)
+                 else
+                     astra.Tile{ .ptr = clt.exl3_dequant_w, .fill = true };
+@@ -1717,14 +1764,18 @@ fn launchExl3Mat(
+                 var pk = K;
+                 var dargs = [_]?*anyopaque{ &ptr, &pw, &pn0, &pnt, &pntot, &pk };
+                 if (cached.fill) {
++                    const dq_start = eng.profBegin();
+                     try eng.cuda.launchOn(eng.stream, dq_fn, .{ @intCast(@divTrunc(K, 16)), @intCast(@divTrunc(nt + 63, 64)), 1 }, .{ 128, 1, 1 }, 0, &dargs);
++                    eng.profEnd(&eng.prof.scratch_dq_ns, dq_start);
+                     if (pw != clt.exl3_dequant_w) eng.cache.commit(trellis, N, K, k_bits, pw);
+                 }
+                 const y_tile = y + @as(usize, @intCast(n0)) * 2;
++                const gemm_start = eng.profBegin();
+                 const ran = if (is_fp8)
+                     clt.runFp8Strided(pw, y_tile, @intCast(m_pad), @intCast(nt), @intCast(K), @intCast(y_stride), eng.stream) == 1
+                 else
+                     clt.runBf16Strided(clt.exl3_dequant_w, eng.exl3_xh, y_tile, @intCast(m_pad), @intCast(nt), @intCast(K), @intCast(y_stride), false, eng.stream);
++                eng.profEnd(&eng.prof.scratch_gemm_ns, gemm_start);
+                 if (!ran) {
+                     if (eng.tp.isDistributed()) {
+                         std.debug.print("FATAL B1 cuBLASLt failure on rank {d} (mode={d}, B={d}, m_pad={d}, N={d}, n0={d}, nt={d}, K={d})\n", .{
+@@ -1799,6 +1850,7 @@ fn launchExl3Mat(
+         var args = [_]?*anyopaque{ &pxh, &pt, &psvh, &py, &pz, &pc, &pm, &pn, &pk, &pys, &psk };
+         try eng.cuda.launchOn(eng.stream, kfn_sk, .{ @intCast(nb), @intCast(sk), 1 }, .{ 128, 1, 1 }, 0, &args);
+         if (activate) try clampedRelu2(eng, y, y, @as(i64, B) * N);
++        eng.profEnd(&eng.prof.exl3_leg_ns, t_exl3_0);
+         return;
+     }
+     const kfn = switch (k_bits) {
+@@ -1826,7 +1878,7 @@ fn launchExl3Mat(
+ fn gemmFp8Opt(eng: anytype, lin: Fp8Linear, x: CUdeviceptr, y: CUdeviceptr, B: i32, N: i32, K: i32, reuse_x: bool) !void {
+     if (lin.kind == .exl3) {
+         if (lin.n_slices <= 1) {
+-            return launchExl3Mat(eng, lin.trellis, lin.suh, lin.svh, lin.k_bits, x, y, B, N, K, N, false, reuse_x, false);
++            return launchExl3Mat(eng, lin.trellis, lin.suh, lin.svh, lin.k_bits, x, y, B, N, K, N, false, reuse_x, false, 0);
+         }
+         const sr: usize = lin.slice_rows;
+         const k_u: usize = @intCast(K);
+@@ -1849,6 +1901,7 @@ fn gemmFp8Opt(eng: anytype, lin: Fp8Linear, x: CUdeviceptr, y: CUdeviceptr, B: i
+                 false,
+                 reuse_x,
+                 false,
++                0,
+             );
+         }
+         return;
+@@ -2250,7 +2303,7 @@ const RouteView = struct {
+         const eng = v.owner orelse return;
+         // The view expires before the GPU events complete. Keep the destination in Engine.
+         const dest = &eng.layer_samples[eng.route_layer].routed;
+-        inline for (.{ "moe_prep_ns", "moe_w1_ns", "moe_w2_ns", "bf16_gemm_ns", "exl3_b1_ns", "exl3_leg_ns", "mxfp8_ns" }) |field| {
++        inline for (.{ "moe_prep_ns", "moe_w1_ns", "moe_w2_ns", "bf16_gemm_ns", "exl3_b1_ns", "exl3_leg_ns", "mxfp8_ns", "scratch_dq_ns", "scratch_gemm_ns" }) |field| {
+             if (acc == &@field(v.prof, field)) {
+                 eng.profEndOn(v.stream, &@field(dest, field), t0);
+                 return;
+@@ -2537,6 +2590,8 @@ fn recordRouted(self: anytype, m: *const MoeWeights, B: i32, dim: i32, latent_ou
+                 }
+                 self.profEnd(&self.prof.moe_w2_ns, t_w20);
+             } else {
++                const t_w20 = self.profBegin();
++                defer self.profEnd(&self.prof.moe_w2_ns, t_w20);
+                 var px = self.moe_inter;
+                 var pt = m.w2_trellis;
+                 var psvh = m.w2_svh;
+@@ -2943,13 +2998,14 @@ pub fn finishMoe(self: anytype, m: *const MoeWeights, B: i32, dim: i32, overlap:
+         try self.branch.join(self);
+         self.profEnd(&self.prof.moe_join_ns, t_j0);
+     }
++    const staged_w2 = try stageNext(self, B, m.shared_w1, loc_shared_h, dim, m.shared_w2, dim, loc_shared_h);
+     try gemmW1ActivatedForW2(self, m.shared_w1, m.shared_w2, self.ffn_in, self.dense_inter, B, loc_shared_h, dim);
+     if (after_w1) {
+         const t_j0 = self.profBegin();
+         try self.branch.join(self);
+         self.profEnd(&self.prof.moe_join_ns, t_j0);
+     }
+-    try gemmFp8(self, m.shared_w2, self.dense_inter, shared_out_ptr, B, dim, loc_shared_h);
++    try finishNext(self, staged_w2, m.shared_w2, self.dense_inter, shared_out_ptr, B, dim, loc_shared_h, false);
+     if (overlap) {
+         if (early != 0) {
+             const t_early = self.profBegin();
