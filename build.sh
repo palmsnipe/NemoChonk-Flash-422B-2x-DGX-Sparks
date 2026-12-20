@@ -7,6 +7,13 @@ if [[ "$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/runtime"}}{{
     echo 'Build only with this deployment stopped.' >&2
     exit 1
 fi
+# Keep ABI-matched Zig and CUDA changes together in a single build.
+patch_list=("$PWD"/patches/*.patch)
+case "${MTP_SINGLE_GRAPH:-0}" in
+    0) ;;
+    1) patch_list+=("$PWD/patches/optional/0005-single-graph-mtp-gdp.patch") ;;
+    *) echo 'MTP_SINGLE_GRAPH must be 0 or 1' >&2; exit 1 ;;
+esac
 upstream=https://github.com/Alexbob0/mistral-5-flash-nemochonk-422b-2x-spark.git
 pin=c37230ecdecabd834ff196c5a41b787caee57e8b
 mkdir -p build runtime logs
@@ -16,7 +23,7 @@ git init -q "$dest"
 git -C "$dest" fetch --depth=1 "$upstream" "$pin"
 git -C "$dest" checkout -q --detach FETCH_HEAD
 [[ "$(git -C "$dest" rev-parse HEAD)" == "$pin" ]]
-for p in "$PWD"/patches/*.patch; do
+for p in "${patch_list[@]}"; do
     git -C "$dest" apply --check "$p"
     git -C "$dest" apply "$p"
 done

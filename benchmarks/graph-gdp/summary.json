@@ -1,0 +1,413 @@
+{
+  "standard": {
+    "1": {
+      "cold": {
+        "ttft": [
+          87.407
+        ],
+        "avg": 87.407,
+        "end_s": 102.811,
+        "earliest_complete": 102.811,
+        "max_gap": 0.182,
+        "tokens": 131074.0,
+        "cached": 0,
+        "prefill_tps": 1501.36,
+        "gen_overall_tps": 3.89,
+        "aggregate_window_tps": 25.968
+      },
+      "warm": {
+        "waves": 3,
+        "ttft": 0.109,
+        "mean_ttft": 0.11,
+        "max_ttft": 0.113,
+        "rates": [
+          25.698,
+          24.226,
+          23.302
+        ],
+        "aggregate": 24.226,
+        "per_stream": 24.226,
+        "max_gap": 0.188,
+        "reuse": 1.0,
+        "accepted_pct": 35.84,
+        "overlap": 15.565
+      }
+    },
+    "2": {
+      "cold": {
+        "ttft": [
+          173.088,
+          174.928
+        ],
+        "avg": 174.008,
+        "end_s": 195.307,
+        "earliest_complete": 192.64,
+        "max_gap": 1.84,
+        "tokens": 262145.0,
+        "cached": 0,
+        "prefill_tps": 1500.43,
+        "gen_overall_tps": 4.1,
+        "aggregate_window_tps": 36.005
+      },
+      "warm": {
+        "waves": 3,
+        "ttft": 0.159,
+        "mean_ttft": 0.162,
+        "max_ttft": 0.222,
+        "rates": [
+          42.493,
+          38.853,
+          42.233
+        ],
+        "aggregate": 42.233,
+        "per_stream": 21.273,
+        "max_gap": 0.127,
+        "reuse": 1.0,
+        "accepted_pct": 57.06,
+        "overlap": 18.189
+      }
+    },
+    "4": {
+      "cold": {
+        "ttft": [
+          334.14,
+          345.143,
+          346.961,
+          348.782
+        ],
+        "avg": 343.756,
+        "end_s": 374.705,
+        "earliest_complete": 372.461,
+        "max_gap": 4.612,
+        "tokens": 524285.0,
+        "cached": 0,
+        "prefill_tps": 1506.07,
+        "gen_overall_tps": 4.27,
+        "aggregate_window_tps": 39.444
+      },
+      "warm": {
+        "waves": 3,
+        "ttft": 0.271,
+        "mean_ttft": 0.279,
+        "max_ttft": 0.473,
+        "rates": [
+          59.851,
+          63.682,
+          59.485
+        ],
+        "aggregate": 59.851,
+        "per_stream": 15.799,
+        "max_gap": 0.155,
+        "reuse": 1.0,
+        "accepted_pct": 59.45,
+        "overlap": 24.005
+      }
+    }
+  },
+  "final": {
+    "1": {
+      "cold": {
+        "ttft": [
+          87.812
+        ],
+        "avg": 87.812,
+        "end_s": 103.215,
+        "earliest_complete": 103.215,
+        "max_gap": 0.11,
+        "tokens": 131074.0,
+        "cached": 0,
+        "prefill_tps": 1494.42,
+        "gen_overall_tps": 3.88,
+        "aggregate_window_tps": 25.969
+      },
+      "warm": {
+        "waves": 3,
+        "ttft": 0.107,
+        "mean_ttft": 0.11,
+        "max_ttft": 0.116,
+        "rates": [
+          24.3,
+          23.403,
+          23.64
+        ],
+        "aggregate": 23.64,
+        "per_stream": 23.64,
+        "max_gap": 0.197,
+        "reuse": 1.0,
+        "accepted_pct": 34.24,
+        "overlap": 16.461
+      }
+    },
+    "2": {
+      "cold": {
+        "ttft": [
+          173.449,
+          175.251
+        ],
+        "avg": 174.35,
+        "end_s": 194.303,
+        "earliest_complete": 194.126,
+        "max_gap": 1.802,
+        "tokens": 262145.0,
+        "cached": 0,
+        "prefill_tps": 1497.64,
+        "gen_overall_tps": 4.12,
+        "aggregate_window_tps": 38.361
+      },
+      "warm": {
+        "waves": 3,
+        "ttft": 0.161,
+        "mean_ttft": 0.161,
+        "max_ttft": 0.215,
+        "rates": [
+          39.322,
+          39.418,
+          42.281
+        ],
+        "aggregate": 39.418,
+        "per_stream": 20.251,
+        "max_gap": 0.177,
+        "reuse": 1.0,
+        "accepted_pct": 54.28,
+        "overlap": 18.583
+      }
+    },
+    "4": {
+      "cold": {
+        "ttft": [
+          337.399,
+          343.803,
+          350.22,
+          352.059
+        ],
+        "avg": 345.87,
+        "end_s": 377.792,
+        "earliest_complete": 375.671,
+        "max_gap": 4.603,
+        "tokens": 524285.0,
+        "cached": 0,
+        "prefill_tps": 1492.0,
+        "gen_overall_tps": 4.24,
+        "aggregate_window_tps": 39.611
+      },
+      "warm": {
+        "waves": 3,
+        "ttft": 0.271,
+        "mean_ttft": 0.277,
+        "max_ttft": 0.467,
+        "rates": [
+          58.626,
+          62.23,
+          59.812
+        ],
+        "aggregate": 59.812,
+        "per_stream": 15.684,
+        "max_gap": 0.226,
+        "reuse": 1.0,
+        "accepted_pct": 58.12,
+        "overlap": 24.575
+      }
+    }
+  },
+  "min_available_gib": {
+    "head": 10.675,
+    "worker": 10.919
+  },
+  "verification": {
+    "per_gpu": "Bit-exact matches: 558 decisions (283 full, 275 partial/rejected), 84 GDP layer chains, 91 multi-layer rollback batches",
+    "short_identical_outputs": 20,
+    "retrieval_tokens": 131025,
+    "cached": 131025,
+    "model_checks_passed": 10
+  },
+  "timings": {
+    "standard": {
+      "min_available_gib": {
+        "head": 10.635,
+        "worker": 10.945
+      },
+      "128K": {
+        "1": {
+          "median_tps": 24.226,
+          "median_ms": 98.655,
+          "tps": [
+            25.698,
+            24.226,
+            23.302
+          ],
+          "ms": [
+            98.515,
+            100.678,
+            98.655
+          ]
+        },
+        "2": {
+          "median_tps": 42.233,
+          "median_ms": 102.319,
+          "tps": [
+            42.493,
+            38.853,
+            42.233
+          ],
+          "ms": [
+            102.319,
+            102.44,
+            100.758
+          ]
+        },
+        "4": {
+          "median_tps": 59.851,
+          "median_ms": 135.846,
+          "tps": [
+            59.851,
+            63.682,
+            59.485
+          ],
+          "ms": [
+            135.015,
+            136.548,
+            135.846
+          ]
+        }
+      },
+      "short": {
+        "1": {
+          "median_tps": 40.635,
+          "median_ms": 80.444,
+          "tps": [
+            41.151,
+            40.635,
+            40.435
+          ],
+          "ms": [
+            80.444,
+            80.084,
+            80.48
+          ]
+        },
+        "2": {
+          "median_tps": 58.904,
+          "median_ms": 83.728,
+          "tps": [
+            58.798,
+            59.23,
+            58.904
+          ],
+          "ms": [
+            83.728,
+            85.305,
+            83.578
+          ]
+        },
+        "4": {
+          "median_tps": 87.161,
+          "median_ms": 108.565,
+          "tps": [
+            87.161,
+            87.335,
+            87.033
+          ],
+          "ms": [
+            108.781,
+            108.565,
+            107.613
+          ]
+        }
+      }
+    },
+    "final": {
+      "min_available_gib": {
+        "head": 10.675,
+        "worker": 10.919
+      },
+      "128K": {
+        "1": {
+          "median_tps": 23.64,
+          "median_ms": 99.763,
+          "tps": [
+            24.3,
+            23.403,
+            23.64
+          ],
+          "ms": [
+            99.763,
+            98.229,
+            100.121
+          ]
+        },
+        "2": {
+          "median_tps": 39.418,
+          "median_ms": 101.724,
+          "tps": [
+            39.322,
+            39.418,
+            42.281
+          ],
+          "ms": [
+            101.724,
+            102.501,
+            100.111
+          ]
+        },
+        "4": {
+          "median_tps": 59.812,
+          "median_ms": 135.789,
+          "tps": [
+            58.626,
+            62.23,
+            59.812
+          ],
+          "ms": [
+            135.779,
+            138.232,
+            135.789
+          ]
+        }
+      },
+      "short": {
+        "1": {
+          "median_tps": 41.339,
+          "median_ms": 80.079,
+          "tps": [
+            32.83,
+            41.339,
+            41.468
+          ],
+          "ms": [
+            100.833,
+            80.079,
+            79.829
+          ]
+        },
+        "2": {
+          "median_tps": 60.373,
+          "median_ms": 82.604,
+          "tps": [
+            58.323,
+            60.392,
+            60.373
+          ],
+          "ms": [
+            86.631,
+            82.578,
+            82.604
+          ]
+        },
+        "4": {
+          "median_tps": 87.149,
+          "median_ms": 107.623,
+          "tps": [
+            89.2,
+            83.514,
+            87.149
+          ],
+          "ms": [
+            107.623,
+            112.148,
+            106.174
+          ]
+        }
+      }
+    }
+  }
+}
