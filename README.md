@@ -13,6 +13,18 @@ Serve **NemoChonk-Flash-422B-A24B-Preview** with four independent sessions over 
 
 ## Performance on two DGX Sparks
 
+The latest [scheduling comparison](benchmarks/p25-scheduling/README.md) used the **max-context** profile. Fixed drafting and the original expert schedule remain the defaults. The streaming fix is active in either configuration.
+
+| Active clients | Current default, total tok/s | Late expert join + adaptive drafting, total tok/s |
+|---:|---:|---:|
+| 1 | 31.10 | 30.34 |
+| 2 | 53.91 | 51.44 |
+| 4 | 77.61 | 75.89 |
+
+Each number is the median of three sampled 192-token runs per client with CUDA profiling off. The default served a cold 131,025-token retrieval in **62.39 s** to first token and an exact repeat in **7 ms**. The experimental combination measured 63.97 s and 7 ms. The four-client cold prefill wave favored the experiment slightly, 16.96 s versus 17.44 s mean TTFT. The results vary across launches.
+
+### Earlier projection benchmark
+
 Measured with the **max-context** profile, four 1M-token slots, a 1 GiB projection cache per Spark, native MTP and profiling off. All rates are in tokens/second. The controlled tests used a shared draft cap of two.
 
 | Clients | Sampled decode, total | Average per client | Sampled end to end | Greedy end to end |
@@ -131,6 +143,12 @@ The [KV transfer patch](patches/p25/0006-group-kv-staging.patch) groups the six 
 For measurements, set `P25_PROFILE=1` on the head at launch. This enables [CUDA event logging](patches/p25/0004-profile-staging-and-shared-mtp.patch) on both ranks and is off by default. Feed each rank’s log separately to `python3 tools/p25_events.py` to see median sampled round timings. See [validation and benchmarks](benchmarks/p25-tuning/README.md) for the controlled comparisons.
 
 The [projection patch](patches/p25/0007-vectorize-fp8-projections.patch) converts adjacent 5-bit tiles to FP8 with aligned stores. The [expert cache patch](patches/p25/0008-hint-routed-expert-weight-reuse.patch) adjusts GPU cache hints for W1 and W2 based on how often a tile is read. Both are compiled into the P25 CUDA module. Rebuild and sync it before starting an upgraded deployment.
+
+[Expert overlap](patches/p25/0009-overlap-fp8-expert-reduction.patch) controls when the main GPU stream waits for routed experts during prefill. The default `EXPERT_PIPELINE=0` waits before the shared feed-forward layers. Mode `1` waits after them. Mode `2` also exchanges completed pairs of FP8 blocks early, preserving the original rank partition and 64-element scale boundaries. The early exchange remains experimental. It shortened the expert wait but added communication overhead.
+
+[Adaptive shared drafting](patches/p25/0010-adaptive-shared-drafting.patch) is available with `ADAPTIVE_SHARED=1`. After eight compatible speculative rounds below 40% draft acceptance for two clients or 50% for three or four, the scheduler measures four plain rounds. If their time per token is at least 5% lower, it continues for 12 more plain rounds before retrying MTP. A change of active requests resets the window. This switches between the configured shared depth and zero without adding graph shapes. Single-client drafting is unchanged. The `tensorfold:mtp_shared_plain_rounds_total` metric counts the probes and extensions. Set `ADAPTIVE_SHARED=0` to use fixed-depth shared verification.
+
+[Streaming output](patches/p25/0011-stream-complete-utf8.patch) now buffers up to three trailing bytes when a token ends inside a UTF-8 character. This keeps each JSON event decodable by strict clients. Rebuild the server on upgrade. See the [scheduling measurements](benchmarks/p25-scheduling/README.md) for both experiments and the stress test.
 
 Use the recipe launchers on both hosts. Bob’s standalone launcher selects two slots. Keep the existing container names for log access and shutdown. After an upgrade, run `./stop.sh`, then `./prepare.sh` and `./start.sh` from the head. The preparation step rebuilds and synchronizes both ranks, including the engine marker checked at launch. For troubleshooting, `SAMPLED_TOPP_SPEC=0 ./start.sh` restores the previous top-p gate on the next start. The P25-only launcher retains the original Docker names for compatibility. Remove any legacy engine and single-graph overrides before upgrading.
 

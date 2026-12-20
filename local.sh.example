@@ -23,3 +23,7 @@ GID_INDEX=3
 # BATCH_VERIFY=${BATCH_VERIFY:-1}
 # Grouping follows PREFILL_STAGE. Uncomment for individual broadcasts.
 # GROUP_KV=${GROUP_KV:-0}
+# Optional prefill schedules. 1 delays the expert join, 2 also splits FP8 exchange.
+# EXPERT_PIPELINE=${EXPERT_PIPELINE:-0}
+# Use 1 to probe ordinary batched decode after sustained low draft acceptance.
+# ADAPTIVE_SHARED=${ADAPTIVE_SHARED:-0}
