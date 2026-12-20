@@ -1,0 +1,93 @@
+# NemoChonk Flash 422B on two DGX Sparks
+
+Serve **NemoChonk-Flash-422B-A24B-Preview** with four independent 512K sessions over a direct ConnectX-7 link. This experimental recipe combines [MiaAI Lab’s 3.0 bpw EXL3 checkpoint](https://huggingface.co/Mia-AiLab/NemoChonk-Flash-422B-A24B-Preview-EXL3-3.0bpw), the [original Mistral MTP head](https://huggingface.co/mistralai/NemoChonk-Flash-422B-A24B-Preview) and a patched build of [Alexbob0’s P24 TensorFold engine](https://github.com/Alexbob0/mistral-5-flash-nemochonk-422b-2x-spark/tree/c37230ecdecabd834ff196c5a41b787caee57e8b).
+
+| Setting | Default |
+|---|---|
+| Parallelism | One tensor-parallel rank per Spark, two RoCE v2 rails |
+| KV cache | FP8, four fixed slots of 524,288 tokens each, 2,097,152 total |
+| Speculative decoding | Native MTP, up to two drafts per stream during concurrent decoding |
+| Prefill | 6,144-token chunks, exact prompt reuse, projection weight cache off |
+| Memory safeguards | 10 GiB startup reserve, watchdog at 5 GiB for 4 s or 2 GiB for two consecutive samples |
+| API | OpenAI-compatible chat completions at http://127.0.0.1:8888/v1 |
+
+The 512K limit includes input and output. One request cannot borrow the other slots. Long-context testing covered four simultaneous 128K prompts. Four completely full slots have yet to be tested.
+
+## Before you start
+
+- Two headless GB10 Sparks with 128 GB unified memory each, a direct ConnectX-7 link, two active HCAs per host, private IPv4 and RoCE v2. Check each host with `ip -br -4 addr` and `rdma link`.
+- Docker with NVIDIA GPU support, a CUDA 13 compatible driver, RDMA devices, Bash, SSH, rsync, Python 3.11+ and standard Linux utilities on both. Git, curl and the Hugging Face CLI (`hf`) on the head. Verify access to the pinned model repositories and the NVIDIA PyTorch container.
+- Same absolute home path on both hosts and passwordless SSH from the head over the direct link. Clone only on the head. Use a fresh deployment path with no spaces on either host.
+- Allow roughly 210 GiB of free local storage per host for weights, native MTP, image and build files. Stop other GPU workloads yourself. The launcher rejects less than 109 GiB available on either host. The engine separately checks its full allocation including reserve, so more can be required. The reference launch had 117 GiB available.
+- Use only trusted hosts and networks. The API has no authentication. Keep loopback binding unless you explicitly need a private LAN address. Never forward these ports to the internet.
+
+## Install on the head
+
+```bash
+git clone https://github.com/palmsnipe/NemoChonk-Flash-422B-2x-DGX-Sparks.git
+cd NemoChonk-Flash-422B-2x-DGX-Sparks
+cp local.sh.example local.sh
+${EDITOR:-vi} local.sh
+./prepare.sh
+./start.sh
+```
+
+Set `WORKER`, `HEAD_IP`, both interfaces, both HCA lists and the GID index to match the direct link. Verify each HCA with `cat /sys/class/infiniband/<HCA>/ports/1/gid_attrs/types/<INDEX>`. The example device names vary by cabling. Keep secrets out of `local.sh`, which is copied to the worker. Authenticate with the HF CLI locally if necessary.
+
+Preparation builds the Docker image when missing, fetches P24 at a pinned commit, applies the ordered patches, runs host tests and compiles Zig and CUDA for sm_121a. It downloads the pinned EXL3 snapshot into the standard HF cache on the head. The extractor fetches the native head via public HTTP range requests from the pinned original Mistral checkpoint and checks the resulting 6.07 GiB pack against its SHA-256. Both ranks read local weights. Only the selected model files and referenced objects are synced. Existing worker model files are skipped and verified. The worker needs no Git checkout.
+
+Preparation can take a long time. Use a persistent terminal. On a failed transfer, rerun `./prepare.sh` after checking the error. If a checksum fails, inspect the affected file before trying again. Do not lower memory guards to force a launch.
+
+## Operate
+
+Run these commands from the checkout on the head. The examples use the default API address.
+
+```bash
+./check.sh
+curl -fsS http://127.0.0.1:8888/health
+curl -fsS http://127.0.0.1:8888/v1/models
+curl -fsS http://127.0.0.1:8888/v1/chat/completions \
+  -H 'Content-Type: application/json' \
+  -d '{"model":"NemoChonk-Flash-422B-A24B-Preview","messages":[{"role":"user","content":"What is 6 times 7?"}],"max_tokens":128,"enable_thinking":false}'
+docker logs -f nemochonk-p24-rank0
+# In another shell, from the same directory
+source ./config.sh
+ssh "$WORKER" docker logs -f nemochonk-p24-rank1
+```
+
+Use `./stop.sh` to stop both ranks and `./start.sh` to resume. A restart clears the in-memory prompt cache. Check `logs/memguard.log` on each Spark if a rank stops. After editing the shared configuration, sync it to the prepared worker with `rsync -a local.sh "$WORKER:$PWD/"` after sourcing the current config. Use a fresh installation for a different worker. Re-run preparation on a stopped cluster for engine changes.
+
+## Experimental lower-latency scheduling
+
+With both ranks stopped, use `PREFILL_LATENCY=1 ./start.sh` to try it for one launch. Restart normally to restore round-robin scheduling. Leave the variable unset in local.sh when testing overrides.
+
+During concurrent cold prefills the optional policy favors the shortest remaining uncached prompt for three chunks, then gives the next waiting slot a turn in rotating order. It gives active streams up to seven additional decode rounds between expensive chunks. This may reduce mean time to first token (TTFT) at the expense of the last prompt’s wait. It does not reduce the work for a single cold prompt.
+
+In a **CPU scheduler simulation**, four equal 128K prompts took 88 chunks in either policy. Mean completion moved from 86.5 to 58.75 chunks. The simulation excludes GPU timing and decode cost. The option is off by default pending a live two-rank comparison.
+
+## Measurements and reproduction
+
+On the reference pair, four cold 128K requests took 391 s on average to first token. The engine processed 524,285 uncached tokens over about 393 s of prefill. The table uses repeated synthetic prompts with 100% reuse, three waves of 400 generated tokens per stream, temperature 1, top_p 1, min_p 0.005 and thinking enabled. TTFT includes the first nonempty reasoning or content event. Decode is total completion tokens divided by elapsed time from the first such event to the final stream ending.
+
+| Concurrent sessions | Median aggregate decode | Median cached TTFT |
+|---:|---:|---:|
+| 1 | 24.35 tok/s | 110 ms |
+| 2 | 42.05 tok/s | 160 ms |
+| 4 | 60.15 tok/s | 270 ms |
+
+The prior short-prompt four-stream median was 69.11 tok/s. These are observations from the reference deployment with the default policy. Different prompt content and acceptance rates will change results.
+
+```bash
+# Idle server only. Supply --base http://<LAN-IP>:8888 for LAN deployments.
+python3 tools/bench.py --long --tokens 12 4
+python3 tools/bench.py --long 1 2 4 4 2 1 2 1 4
+```
+
+For an uncached trial choose a new `--seed` or restart first. Inspect `prompt_tokens_cached_total` in the counters (zero deltas are omitted). A cold run can displace active histories. For mixed prompt timing use TTFT and server prefill counters separately, since staggered prefills can overlap decode.
+
+## Provenance and validation
+
+- [P24](https://github.com/Alexbob0/mistral-5-flash-nemochonk-422b-2x-spark) builds on [TensorFold](https://github.com/ashhart/TensorFold) and [David Kinnes’ fork](https://github.com/davidkinnes/TensorFold). The first patch adds concurrent native speculation, slot-local rollback, wider EXL3 verification, sparse attention changes, explicit listener binding and updated resource estimates. It draws on TensorFold [#10647](https://github.com/ashhart/TensorFold/pull/10647) and [#10746](https://github.com/ashhart/TensorFold/pull/10746). The second patch adds the optional scheduler and its tests.
+- [MiaAI Lab](https://github.com/MiaAI-Lab/DeepSeek-V4.1-Flash-1214-2x-DGX-Sparks) provided the watchdog and the toolchain reference. See [NOTICE](NOTICE), [upstream notices](attribution/) and [third-party credits](THIRD_PARTY_NOTICES.md).
+- The pinned build and host tests were exercised using an existing CUDA 13.3 / Zig 0.17.0 toolchain image. Both rank manifests matched the reference installation, and all 152 executable CUDA sections matched. Both hosts passed the read-only preflight. A completely fresh Docker build, automatic initial deployment and experimental scheduler still need end-to-end validation.
+- Recipe and patches are distributed under [Apache-2.0](LICENSE), subject to retained third-party notices. Model weights, tokenizer and containers have their own terms and are fetched separately.

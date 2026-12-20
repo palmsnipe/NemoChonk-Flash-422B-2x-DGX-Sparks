@@ -1,0 +1,16 @@
+local.sh
+.env*
+engine/
+runtime/
+logs/
+build/
+*.log
+*.lock
+*.pid
+*.cubin
+*.safetensors*
+*.jsonl
+*.partial
+__pycache__/
+.DS_Store
+experiments/

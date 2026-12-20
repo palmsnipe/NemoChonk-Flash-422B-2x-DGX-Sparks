@@ -1,0 +1,1177 @@
+diff --git a/p24/src/kernels/cuda/mistral5_dsa.cuh b/p24/src/kernels/cuda/mistral5_dsa.cuh
+index bec5304..b560397 100644
+--- a/p24/src/kernels/cuda/mistral5_dsa.cuh
++++ b/p24/src/kernels/cuda/mistral5_dsa.cuh
+@@ -304,7 +304,7 @@ __global__ void __launch_bounds__(512) tf_ml5_dsa_topk_select(
+   const float* scores = scores_in + (int64_t)r_local * max_seq;
+   int32_t* out = topk_out + (int64_t)r * topk;
+ 
+-  __shared__ uint32_t s_hist[256];
++  __shared__ uint32_t s_hist[2048];
+   __shared__ uint32_t s_prefix;
+   __shared__ uint32_t s_rem;
+   __shared__ uint32_t s_warp_cnt[16];
+@@ -315,40 +315,66 @@ __global__ void __launch_bounds__(512) tf_ml5_dsa_topk_select(
+   uint32_t mask = 0u;
+   uint32_t rem = (uint32_t)topk;
+ 
+-  // 4 radix passes (8 bits each, MSB -> LSB) find exact threshold `thresh` with
+-  // count(key > thresh) < topk <= count(key >= thresh).
+-  for (int pass = 0; pass < 4; ++pass) {
+-    const int shift = 24 - pass * 8;
+-    if (tid < 256) s_hist[tid] = 0u;
++  // Wider radix bins inspired by TensorFold v1.4.7, PR #10647.
++  // Keep all 32 key bits and the original deterministic emission below.
++  for (int pass = 0; pass < 3; ++pass) {
++    const int shift = pass == 0 ? 21 : (pass == 1 ? 10 : 0);
++    const uint32_t bins = pass == 2 ? 1024u : 2048u;
++    const uint32_t digit_mask = bins - 1;
++    for (uint32_t bin = tid; bin < bins; bin += 512) s_hist[bin] = 0;
+     __syncthreads();
+ 
+-    for (int t = tid; t <= pos; t += 512) {
+-      const uint32_t key = ml5_f32_to_ordered_u32(__ldg(scores + t));
+-      if ((key & mask) == prefix) {
+-        atomicAdd(&s_hist[(key >> shift) & 0xFFu], 1u);
++    const bool aligned = (reinterpret_cast<uintptr_t>(scores) & 15u) == 0;
++    const int n4 = aligned ? ((pos + 1) / 4) : 0;
++    const float4* scores4 = reinterpret_cast<const float4*>(scores);
++    for (int j = tid; j < n4; j += 512) {
++      const float4 f = __ldg(scores4 + j);
++      const uint32_t keys[4] = {ml5_f32_to_ordered_u32(f.x),
++                                ml5_f32_to_ordered_u32(f.y),
++                                ml5_f32_to_ordered_u32(f.z),
++                                ml5_f32_to_ordered_u32(f.w)};
++#pragma unroll
++      for (int k = 0; k < 4; ++k) {
++        const uint32_t key = keys[k];
++        if ((key & mask) == prefix) atomicAdd(&s_hist[(key >> shift) & digit_mask], 1u);
+       }
+     }
++    for (int j = 4 * n4 + tid; j <= pos; j += 512) {
++      const uint32_t key = ml5_f32_to_ordered_u32(__ldg(scores + j));
++      if ((key & mask) == prefix) atomicAdd(&s_hist[(key >> shift) & digit_mask], 1u);
++    }
+     __syncthreads();
+ 
+-    if (tid == 0) {
+-      uint32_t acc = 0u;
+-      uint32_t chosen = 0u;
+-      for (int b = 255; b >= 0; --b) {
+-        const uint32_t cnt = s_hist[b];
+-        if (acc + cnt >= rem) {
+-          chosen = (uint32_t)b;
+-          rem -= acc;
++    // Each thread searches a descending group of 2 or 4 bins.
++    const uint32_t per_thread = bins / 512;
++    const uint32_t hi = bins - 1u - tid * per_thread;
++    uint32_t count = 0;
++    for (uint32_t j = 0; j < per_thread; ++j) count += s_hist[hi - j];
++    uint32_t scan = count;
++    for (int offset = 1; offset < 32; offset *= 2) {
++      const uint32_t prev = __shfl_up_sync(0xffffffffu, scan, offset);
++      if (lane >= offset) scan += prev;
++    }
++    if (lane == 31) s_warp_cnt[warp] = scan;
++    __syncthreads();
++    uint32_t before = scan - count;
++    for (int w = 0; w < warp; ++w) before += s_warp_cnt[w];
++    if (before < rem && before + count >= rem) {
++      for (uint32_t j = 0; j < per_thread; ++j) {
++        const uint32_t value = s_hist[hi - j];
++        if (before + value >= rem) {
++          s_prefix = prefix | ((hi - j) << shift);
++          s_rem = rem - before;
+           break;
+         }
+-        acc += cnt;
++        before += value;
+       }
+-      s_prefix = prefix | (chosen << shift);
+-      s_rem = rem;
+     }
+     __syncthreads();
+     prefix = s_prefix;
+     rem = s_rem;
+-    mask |= (0xFFu << shift);
++    mask |= digit_mask << shift;
++    __syncthreads();
+   }
+ 
+   const uint32_t thresh = prefix;
+diff --git a/p24/src/kernels/cuda/mistral5_exl3.cuh b/p24/src/kernels/cuda/mistral5_exl3.cuh
+index f920500..36ced20 100644
+--- a/p24/src/kernels/cuda/mistral5_exl3.cuh
++++ b/p24/src/kernels/cuda/mistral5_exl3.cuh
+@@ -409,6 +409,150 @@ __device__ __forceinline__ void exl3_linear_sk_body(
+   }
+ }
+ 
++// Sixteen-row verification uses the whole m16n8k16 fragment and streams
++// each trellis tile once. K splitting improves occupancy without changing
++// the ordered reduction for each row. The eight-row kernel stays separate.
++template <int K_BITS>
++__device__ __forceinline__ void exl3_linear_sk16_body(
++    const half* __restrict__ xh,
++    const uint32_t* __restrict__ trellis,
++    const half* __restrict__ svh,
++    __nv_bfloat16* __restrict__ y,
++    float* __restrict__ z,
++    int* __restrict__ counters,
++    int M, int N, int K, int y_stride, int SK) {
++  constexpr int TW = tile_words<K_BITS>();
++  constexpr int LW = lane_words<K_BITS>();
++  constexpr int WK = 4;
++  __shared__ __align__(16) float red[WK][8][128];
++
++  const int nb = blockIdx.x, split = blockIdx.y;
++  if (M < 9 || M > 16 || nb * 128 >= N || split >= SK) return;
++  const int warp = threadIdx.x >> 5;
++  const int lane = threadIdx.x & 31;
++  const int g = lane >> 2, t = lane & 3;
++  const int k_tiles = K >> 4, n_tiles = N >> 4;
++  const int64_t stride_k = (int64_t)n_tiles * TW;
++  const int col0 = nb * 128;
++  const int worker = split * WK + warp, workers = SK * WK;
++  const int kt_begin = (worker * k_tiles) / workers;
++  const int kt_end = ((worker + 1) * k_tiles) / workers;
++
++  const half* x0 = xh + (int64_t)g * K;
++  const half* x1 = xh + (int64_t)min(g + 8, M - 1) * K;
++  const uint32_t* nb_base = trellis + (int64_t)(nb * 8) * TW;
++  float acc[8][2][4] = {};
++
++  if (kt_begin < kt_end) {
++    if constexpr (K_BITS != 3) {
++      uint32_t cur[8 * LW], nxt[8 * LW];
++      load_step_words<K_BITS>(nb_base + (int64_t)kt_begin * stride_k, lane, cur);
++#pragma unroll 1
++      for (int kt = kt_begin; kt < kt_end; ++kt) {
++        if (kt + 1 < kt_end) {
++          load_step_words<K_BITS>(nb_base + (int64_t)(kt + 1) * stride_k, lane, nxt);
++        }
++        const uint32_t a[4] = {
++          __ldg(reinterpret_cast<const uint32_t*>(x0 + kt * 16 + 2 * t)),
++          __ldg(reinterpret_cast<const uint32_t*>(x1 + kt * 16 + 2 * t)),
++          __ldg(reinterpret_cast<const uint32_t*>(x0 + kt * 16 + 2 * t + 8)),
++          __ldg(reinterpret_cast<const uint32_t*>(x1 + kt * 16 + 2 * t + 8))};
++#pragma unroll
++        for (int j = 0; j < 8; ++j) {
++          uint32_t b0[2], b1[2];
++          decode_lane_from_raw<K_BITS>(cur, j, lane, b0, b1);
++          mma16816_f16(acc[j][0], a, b0);
++          mma16816_f16(acc[j][1], a, b1);
++        }
++#pragma unroll
++        for (int q = 0; q < 8 * LW; ++q) cur[q] = nxt[q];
++      }
++    } else {
++      for (int kt = kt_begin; kt < kt_end; ++kt) {
++        const uint32_t a[4] = {
++          __ldg(reinterpret_cast<const uint32_t*>(x0 + kt * 16 + 2 * t)),
++          __ldg(reinterpret_cast<const uint32_t*>(x1 + kt * 16 + 2 * t)),
++          __ldg(reinterpret_cast<const uint32_t*>(x0 + kt * 16 + 2 * t + 8)),
++          __ldg(reinterpret_cast<const uint32_t*>(x1 + kt * 16 + 2 * t + 8))};
++        const uint32_t* tr = nb_base + (int64_t)kt * stride_k;
++#pragma unroll
++        for (int j = 0; j < 8; ++j) {
++          uint32_t b0[2], b1[2];
++          ldg_decode_lane<K_BITS>(tr + (int64_t)j * TW, lane, b0, b1);
++          mma16816_f16(acc[j][0], a, b0);
++          mma16816_f16(acc[j][1], a, b1);
++        }
++      }
++    }
++  }
++
++  // Reuse eight rows of shared reduction scratch for the upper half.
++  for (int rlo = 0; rlo < M; rlo += 8) {
++    const int rn = min(M - rlo, 8);
++    __syncthreads();
++#pragma unroll
++    for (int j = 0; j < 8; ++j) {
++#pragma unroll
++      for (int h = 0; h < 2; ++h) {
++        const int col = j * 16 + h * 8 + 2 * t;
++        *reinterpret_cast<float2*>(&red[warp][g][col]) =
++            rlo ? make_float2(acc[j][h][2], acc[j][h][3])
++                : make_float2(acc[j][h][0], acc[j][h][1]);
++      }
++    }
++    __syncthreads();
++    for (int r = warp; r < rn; r += WK) {
++      float4 s = *reinterpret_cast<const float4*>(&red[0][r][4 * lane]);
++#pragma unroll
++      for (int w = 1; w < WK; ++w) {
++        const float4 q = *reinterpret_cast<const float4*>(&red[w][r][4 * lane]);
++        s.x += q.x; s.y += q.y; s.z += q.z; s.w += q.w;
++      }
++      const int row = rlo + r;
++      if (SK == 1) {
++        float v[4] = { s.x, s.y, s.z, s.w };
++        fwht128(v, lane);
++        float sv[4];
++        load4_f16(svh + col0 + 4 * lane, sv);
++#pragma unroll
++        for (int q = 0; q < 4; ++q) v[q] *= HAD_SCALE * sv[q];
++        store4_bf16(y + (int64_t)row * y_stride + col0 + 4 * lane, v);
++      } else {
++        *reinterpret_cast<float4*>(z + ((int64_t)split * M + row) * N + col0 + 4 * lane) = s;
++      }
++    }
++  }
++
++  if (SK > 1) {
++    __shared__ int last;
++    __threadfence();
++    __syncthreads();
++    if (threadIdx.x == 0) {
++      last = atomicAdd(counters + nb, 1) + 1 == SK;
++    }
++    __syncthreads();
++    if (last) {
++      if (threadIdx.x == 0)
++        asm volatile("st.relaxed.gpu.global.s32 [%0], 0;" :: "l"(counters + nb) : "memory");
++      for (int r = warp; r < M; r += WK) {
++        const int64_t off = (int64_t)r * N + col0 + 4 * lane;
++        float4 sum = ld_cg_f4(reinterpret_cast<const float4*>(z + off));
++        for (int sp = 1; sp < SK; ++sp) {
++          const float4 u = ld_cg_f4(reinterpret_cast<const float4*>(z + (int64_t)sp * M * N + off));
++          sum.x += u.x; sum.y += u.y; sum.z += u.z; sum.w += u.w;
++        }
++        float v[4] = { sum.x, sum.y, sum.z, sum.w };
++        fwht128(v, lane);
++        float sv[4];
++        load4_f16(svh + col0 + 4 * lane, sv);
++#pragma unroll
++        for (int q = 0; q < 4; ++q) v[q] *= HAD_SCALE * sv[q];
++        store4_bf16(y + (int64_t)r * y_stride + col0 + 4 * lane, v);
++      }
++    }
++  }
++}
++
+ // Generic EXL3 mul1 Tensor Core GEMM/GEMV: y[M, N] (bf16) = (xh[M, K] @ Q) @ H_128 * HAD_SCALE * svh[N].
+ // Grid: (N / 128, (M + 15) / 16, 1), Block: 128 (4 warps). Static smem: 16 KiB.
+ template <int K_BITS>
+@@ -696,6 +840,61 @@ __global__ void __launch_bounds__(128) tf_ml5_exl3_linear_sk_k8(
+   ml5_exl3::exl3_linear_sk_body<8>(xh, trellis, svh, y, z, counters, M, N, K, y_stride, SK);
+ }
+ 
++__global__ void __launch_bounds__(128) tf_ml5_exl3_linear_sk16_k3(
++    const half* __restrict__ xh,
++    const uint32_t* __restrict__ trellis,
++    const half* __restrict__ svh,
++    __nv_bfloat16* __restrict__ y,
++    float* __restrict__ z,
++    int* __restrict__ counters,
++    int M, int N, int K, int y_stride, int SK) {
++  ml5_exl3::exl3_linear_sk16_body<3>(xh, trellis, svh, y, z, counters, M, N, K, y_stride, SK);
++}
++
++__global__ void __launch_bounds__(128) tf_ml5_exl3_linear_sk16_k4(
++    const half* __restrict__ xh,
++    const uint32_t* __restrict__ trellis,
++    const half* __restrict__ svh,
++    __nv_bfloat16* __restrict__ y,
++    float* __restrict__ z,
++    int* __restrict__ counters,
++    int M, int N, int K, int y_stride, int SK) {
++  ml5_exl3::exl3_linear_sk16_body<4>(xh, trellis, svh, y, z, counters, M, N, K, y_stride, SK);
++}
++
++__global__ void __launch_bounds__(128) tf_ml5_exl3_linear_sk16_k5(
++    const half* __restrict__ xh,
++    const uint32_t* __restrict__ trellis,
++    const half* __restrict__ svh,
++    __nv_bfloat16* __restrict__ y,
++    float* __restrict__ z,
++    int* __restrict__ counters,
++    int M, int N, int K, int y_stride, int SK) {
++  ml5_exl3::exl3_linear_sk16_body<5>(xh, trellis, svh, y, z, counters, M, N, K, y_stride, SK);
++}
++
++__global__ void __launch_bounds__(128) tf_ml5_exl3_linear_sk16_k6(
++    const half* __restrict__ xh,
++    const uint32_t* __restrict__ trellis,
++    const half* __restrict__ svh,
++    __nv_bfloat16* __restrict__ y,
++    float* __restrict__ z,
++    int* __restrict__ counters,
++    int M, int N, int K, int y_stride, int SK) {
++  ml5_exl3::exl3_linear_sk16_body<6>(xh, trellis, svh, y, z, counters, M, N, K, y_stride, SK);
++}
++
++__global__ void __launch_bounds__(128) tf_ml5_exl3_linear_sk16_k8(
++    const half* __restrict__ xh,
++    const uint32_t* __restrict__ trellis,
++    const half* __restrict__ svh,
++    __nv_bfloat16* __restrict__ y,
++    float* __restrict__ z,
++    int* __restrict__ counters,
++    int M, int N, int K, int y_stride, int SK) {
++  ml5_exl3::exl3_linear_sk16_body<8>(xh, trellis, svh, y, z, counters, M, N, K, y_stride, SK);
++}
++
+ // Deterministic Split-K epilogue: sums SK F32 partials -> FWHT-128 * HAD_SCALE * svh -> BF16.
+ // Grid: (N / 128, M, 1), Block: 32 (1 warp per 128 cols).
+ __global__ void __launch_bounds__(32) tf_ml5_exl3_split_finish_bf16(
+diff --git a/p24/src/src/families/mistral5/astra.zig b/p24/src/src/families/mistral5/astra.zig
+index 5418237..ef6801d 100644
+--- a/p24/src/src/families/mistral5/astra.zig
++++ b/p24/src/src/families/mistral5/astra.zig
+@@ -82,7 +82,8 @@ pub fn dsaPlan(o: Options, rows: i32, offset: usize, topk: u32, eager: bool) Dsa
+     return .{ .first = first, .half = half, .shared_end = first + 2 * half };
+ }
+ 
+-pub const cache_bytes: usize = 7 << 30;
++// Local TP2: preserve 2M KV tokens with the original RAM reserve.
++pub const cache_bytes: usize = 3 << 30;
+ const Key = struct { source: Ptr, n: i32, k: i32, bits: u8 };
+ const Entry = struct { key: Key, ptr: Ptr };
+ pub const Tile = struct { ptr: Ptr, fill: bool };
+diff --git a/p24/src/src/families/mistral5/cuda_engine.zig b/p24/src/src/families/mistral5/cuda_engine.zig
+index b50f475..668eb29 100644
+--- a/p24/src/src/families/mistral5/cuda_engine.zig
++++ b/p24/src/src/families/mistral5/cuda_engine.zig
+@@ -120,12 +120,15 @@ pub const Engine = struct {
+     verify_graphs: [MAX_VERIFY_SEQS]?cuda_api.CUgraphExec = @splat(null),
+     verify_graphs_short: [MAX_VERIFY_SEQS]?cuda_api.CUgraphExec = @splat(null),
+     verify_sampled_graph: ?cuda_api.CUgraphExec = null,
++    shared_mtp_cap: u8 = 0,
++    shared_target_graphs: [MAX_VERIFY_SEQS][2]?cuda_api.CUgraphExec = @splat(@splat(null)),
++    shared_four_short_graphs: [2]?cuda_api.CUgraphExec = @splat(null),
+     verify_k_graphs: [NGRAM_VERIFY_K]?cuda_api.CUgraphExec = @splat(null),
+     verify_k_graphs_short: [NGRAM_VERIFY_K]?cuda_api.CUgraphExec = @splat(null),
+     verify_tree_graphs_short: [NGRAM_VERIFY_K]?cuda_api.CUgraphExec = @splat(null),
+     mtp_step_conf_graphs: [2]?cuda_api.CUgraphExec = @splat(null),
+     mtp_step_conf_graphs_short: [2]?cuda_api.CUgraphExec = @splat(null),
+-    mtp_catchup_graphs: [NGRAM_VERIFY_K]?cuda_api.CUgraphExec = @splat(null),
++    mtp_catchup_graphs: [mtp_mod.CATCHUP_MAX]?cuda_api.CUgraphExec = @splat(null),
+     mtp: mtp_mod.MtpRuntime = .{},
+     cublas: ?cublas_mod.CublasLt = null,
+     prefix: prefix_mod.PrefixCache = .{},
+@@ -294,6 +297,8 @@ pub const Engine = struct {
+         const interleave = try envChoice("TF_M5_INTERLEAVE", 0);
+         const chunk = try prefillChunk();
+         const confirm = try envChoice("TF_M5_DRAFT_CONFIRM", 1);
++        const shared_cap = try envChoice("TF_M5_SHARED_MTP_DEPTH", 3);
++        if (shared_cap > mtp_mod.MAX_SHARED_DRAFTS) return error.BadExperimentFlag;
+         const profile = try envChoice("TF_M5_PROFILE_DRAFT", 0);
+         const profile_prefill = try envChoice("TF_M5_PROFILE_PREFILL", 0);
+         const exl3_prefill_mode = try parseExl3PrefillMode(envSlice("TF_M5_EXL3_PREFILL"));
+@@ -327,9 +332,9 @@ pub const Engine = struct {
+             .max_seq = max_seq,
+             .num_slots = clamped_slots,
+             .mtp_enabled = if (mtp_enabled) 1 else 0,
+-            .protocol = 5,
++            .protocol = 9,
+             .nq = nq,
+-            .experiments = fused | (short << 1) | (exact << 2) | (interleave << 3) | (confirm << 4),
++            .experiments = fused | (short << 1) | (exact << 2) | (interleave << 3) | (confirm << 4) | (shared_cap << 5),
+         }, .{
+             .exl3_prefill_mode = exl3_prefill_mode,
+             .moe_prefill_tile = moe_prefill_tile,
+@@ -426,6 +431,7 @@ pub const Engine = struct {
+             .tp = tp,
+             .comm = comm,
+             .mtp_enabled = mtp_enabled,
++            .shared_mtp_cap = shared_cap,
+             .dsa_nq = nq,
+             .fused_rollback = fused != 0,
+             .short_decode = short != 0,
+@@ -692,6 +698,14 @@ pub const Engine = struct {
+         for (self.decode_greedy_graphs) |mg| if (mg) |g| {
+             _ = self.cuda.cuGraphExecDestroy(g);
+         };
++        for (self.shared_four_short_graphs) |mg| if (mg) |g| {
++            _ = self.cuda.cuGraphExecDestroy(g);
++        };
++        for (self.shared_target_graphs) |pair| {
++            for (pair) |mg| if (mg) |g| {
++                _ = self.cuda.cuGraphExecDestroy(g);
++            };
++        }
+         for (self.verify_graphs) |mg| if (mg) |g| {
+             _ = self.cuda.cuGraphExecDestroy(g);
+         };
+@@ -735,7 +749,7 @@ pub const Engine = struct {
+     }
+ 
+     pub fn runVerifyStepEager(self: *Engine, ns: i32, fused_argmax: bool) !void {
+-        if (ns < 1 or ns > tp_plan.max_verify_rows / VERIFY_K) return error.VerifyBatchTooLarge;
++        if (ns < 1 or ns > tp_plan.solo_verify_rows / VERIFY_K) return error.VerifyBatchTooLarge;
+         if (fused_argmax) {
+             for (0..MTP_DEPTH) |d| {
+                 const h_in = if (d % 2 == 0) self.mtp.h_cur else self.mtp.h_next;
+@@ -771,6 +785,19 @@ pub const Engine = struct {
+         return exec;
+     }
+ 
++    fn captureSharedTarget(self: *Engine, ns: usize, depth: usize, greedy: bool, short: bool) !cuda_api.CUgraphExec {
++        self.prefill_skip_dsa_topk = short;
++        defer self.prefill_skip_dsa_topk = false;
++        try cuda_api.check(self.cuda.cuStreamBeginCapture_v2(self.stream, 0));
++        try self.recordBatch(@intCast(ns), @intCast(depth + 1), true, true, greedy);
++        var graph: cuda_api.CUgraph = undefined;
++        try cuda_api.check(self.cuda.cuStreamEndCapture(self.stream, &graph));
++        defer _ = self.cuda.cuGraphDestroy(graph);
++        var exec: cuda_api.CUgraphExec = undefined;
++        try cuda_api.check(self.cuda.cuGraphInstantiateWithFlags(&exec, graph, 0));
++        return exec;
++    }
++
+     fn captureGraphs(self: *Engine) !void {
+         if (self.short_decode and self.dsa_indexer_enabled) {
+             self.decode_short[0] = try self.shortGraph(1, true);
+@@ -799,7 +826,19 @@ pub const Engine = struct {
+             self.decode_greedy_graphs[bs - 1] = gexec;
+         }
+         if (!self.mtp_enabled) return;
+-        const max_vs = @min(@as(usize, self.num_slots), MAX_VERIFY_SEQS, tp_plan.max_verify_rows / VERIFY_K);
++        if (self.shared_mtp_cap != 0) {
++            for (2..@min(@as(usize, self.num_slots), MAX_VERIFY_SEQS) + 1) |ns| {
++                const depth = mtp_mod.sharedDepth(ns, self.shared_mtp_cap);
++                if (depth == 0) continue;
++                for (0..2) |i| {
++                    self.shared_target_graphs[ns - 1][i] = try self.captureSharedTarget(ns, depth, i == 0, false);
++                    if (ns == MAX_VERIFY_SEQS and self.short_decode and self.dsa_indexer_enabled) {
++                        self.shared_four_short_graphs[i] = try self.captureSharedTarget(ns, depth, i == 0, true);
++                    }
++                }
++            }
++        }
++        const max_vs = @min(@as(usize, self.num_slots), MAX_VERIFY_SEQS, tp_plan.solo_verify_rows / VERIFY_K);
+         for (1..max_vs + 1) |ns| {
+             try cuda_api.check(self.cuda.cuStreamBeginCapture_v2(self.stream, 0));
+             // Capture all 3 MTP draft steps + on-GPU advance + 4-token base verify into ONE graph!
+@@ -862,8 +901,10 @@ pub const Engine = struct {
+             }
+         }
+ 
+-        // Pre-captured KV-only async MTP catch-up graphs for r_cnt = 1..NGRAM_VERIFY_K (~0.35ms vs ~4.5ms!).
+-        for (1..NGRAM_VERIFY_K + 1) |rc| {
++        // Include the largest possible accepted shared chain, twelve tokens
++        // across four sessions. Preserve the original solo graphs.
++        const catchup_rows = @max(NGRAM_VERIFY_K, @min(@as(usize, self.num_slots), MAX_VERIFY_SEQS) * @as(usize, self.shared_mtp_cap));
++        for (1..catchup_rows + 1) |rc| {
+             try cuda_api.check(self.cuda.cuStreamBeginCapture_v2(self.stream, 0));
+             try mtp_mod.recordMtpKvOnly(self, self.mtp.h_cur, @intCast(rc));
+             var cg: cuda_api.CUgraph = undefined;
+@@ -1396,7 +1437,7 @@ pub const Engine = struct {
+                 if (self.is_prefill and B >= 32 and run_topk and !self.verify_sib_last and loc_mqa_h == 16 and self.cfg.head_dim == 256) {
+                     try self.cuda.launchOn(self.stream, self.k.mqa_strict_quad, .{ 1, @intCast(B), 1 }, .{ 128, 1, 1 }, 0, &args);
+                 } else {
+-                    if (!self.is_prefill and B <= 8 and hd == 256) {
++                    if (!self.is_prefill and B <= @as(i32, tp_plan.max_verify_rows) and hd == 256) {
+                         try self.cuda.launchOn(self.stream, self.k.mqa_decode, .{ loc_mqa_h, @intCast(B), 1 }, .{ 32, 1, 1 }, 0, &args);
+                     } else {
+                         try self.cuda.launchOn(self.stream, self.k.sparse_mqa_fp8_tiled, .{ (loc_mqa_h + 7) / 8, @intCast(B), 1 }, .{ 256, 1, 1 }, 0, &args);
+@@ -1628,8 +1669,8 @@ pub const Engine = struct {
+             }
+ 
+             if (grid and (!is_last or partial)) {
+-                if (slot_prefix.pointFor(off+n,self.prefill_chunk,tail)) |point| {
+-                    try self.prefix.savePoint(self,slot,point,off+n,last_h);
++                if (slot_prefix.pointFor(off + n, self.prefill_chunk, tail)) |point| {
++                    try self.prefix.savePoint(self, slot, point, off + n, last_h);
+                 }
+             }
+             // Warm MTP KV + indexer K cache: full prompt when MTP DSA indexer is active, else last topk positions.
+@@ -1725,7 +1766,7 @@ pub const Engine = struct {
+         out_tokens: *[MAX_VERIFY_SEQS][VERIFY_K]u32,
+         out_counts: *[MAX_VERIFY_SEQS]usize,
+     ) !void {
+-        if (slots.len == 0 or slots.len > MAX_VERIFY_SEQS or slots.len * VERIFY_K > tp_plan.max_verify_rows) return error.VerifyBatchTooLarge;
++        if (slots.len == 0 or slots.len > MAX_VERIFY_SEQS or slots.len * VERIFY_K > tp_plan.solo_verify_rows) return error.VerifyBatchTooLarge;
+         if (self.tp.isDistributed() and self.tp.rank == 0) {
+             var payload: [MAX_VERIFY_SEQS * 3]i32 = undefined;
+             const S = slots.len;
+@@ -1912,6 +1953,56 @@ pub const Engine = struct {
+         }
+     }
+ 
++    pub fn sharedDepth(self: *const Engine, seqs: usize) usize {
++        if (!self.mtp_enabled or !self.mtp.w.loaded) return 0;
++        return mtp_mod.sharedDepth(seqs, self.shared_mtp_cap);
++    }
++
++    pub fn forwardSharedMtp(
++        self: *Engine,
++        slots: []const i32,
++        tokens: []const i32,
++        positions: []const i32,
++        temps: []const f32,
++        top_ps: []const f32,
++        min_ps: []const f32,
++        rngs: []*std.Random.DefaultPrng,
++        depth: usize,
++        out_tokens: *[MAX_VERIFY_SEQS][VERIFY_K]u32,
++        out_counts: *[MAX_VERIFY_SEQS]usize,
++    ) !void {
++        const n = slots.len;
++        if (depth == 0 or depth != self.sharedDepth(n)) return error.VerifyBatchTooLarge;
++        var wire: mtp_mod.SharedWire = std.mem.zeroes(mtp_mod.SharedWire);
++        @memcpy(wire.slots[0..n], slots);
++        @memcpy(wire.tokens[0..n], tokens);
++        @memcpy(wire.positions[0..n], positions);
++        @memcpy(wire.temps[0..n], temps);
++        @memcpy(wire.top_ps[0..n], top_ps);
++        @memcpy(wire.min_ps[0..n], min_ps);
++        if (temps[0] > 0) for (0..n) |i| {
++            wire.seeds[i] = rngs[i].random().int(u64);
++        };
++        const greedy = try mtp_mod.validateShared(&wire, n, depth, self.shared_mtp_cap, self.num_slots, self.max_seq, self.cfg.vocab_size);
++        if (self.tp.isDistributed() and self.tp.rank == 0) {
++            try self.comm.sendCtrl(.{
++                .op = @backingInt(tp_comm.CtrlOp.mtp_shared),
++                .flags = @intCast(depth),
++                .count = @intCast(n),
++            }, std.mem.asBytes(&wire));
++        }
++        try self.execSharedMtp(&wire, n, depth, greedy, out_tokens, out_counts);
++    }
++
++    fn execSharedMtp(self: *Engine, wire: *const mtp_mod.SharedWire, n: usize, depth: usize, greedy: bool, out_tokens: *[MAX_VERIFY_SEQS][VERIFY_K]u32, out_counts: *[MAX_VERIFY_SEQS]usize) !void {
++        try mtp_mod.forwardSharedMtp(self, wire, n, depth, greedy, out_tokens, out_counts);
++        for (0..n) |i| {
++            const sl: usize = @intCast(wire.slots[i]);
++            self.prefix.appendLiveToken(self.a, sl, @intCast(wire.tokens[i]));
++            for (out_tokens[i][0 .. out_counts[i] - 1]) |token| self.prefix.appendLiveToken(self.a, sl, token);
++        }
++    }
++
+     pub fn forwardDecodeBatch(
+         self: *Engine,
+         slots: []const i32,
+@@ -2033,7 +2124,7 @@ pub const Engine = struct {
+         defer for (&prompts) |*buf| buf.tokens.deinit(self.a);
+         while (true) {
+             const hdr = try self.comm.recvCtrlHeader();
+-            if (hdr.op > @backingInt(tp_comm.CtrlOp.mtp_adaptive)) return error.InvalidControlOp;
++            if (hdr.op > @backingInt(tp_comm.CtrlOp.mtp_shared)) return error.InvalidControlOp;
+             const op: tp_comm.CtrlOp = @fromBackingInt(@intCast(hdr.op));
+             switch (op) {
+                 .shutdown => return,
+@@ -2093,7 +2184,7 @@ pub const Engine = struct {
+                 },
+                 .mtp_batch_greedy => {
+                     const S: usize = hdr.count;
+-                    if (S == 0 or S > MAX_VERIFY_SEQS or S * VERIFY_K > tp_plan.max_verify_rows) return error.VerifyBatchTooLarge;
++                    if (S == 0 or S > MAX_VERIFY_SEQS or S * VERIFY_K > tp_plan.solo_verify_rows) return error.VerifyBatchTooLarge;
+                     var payload: [MAX_VERIFY_SEQS * 3]i32 = undefined;
+                     try self.comm.recvCtrlPayload(std.mem.sliceAsBytes(payload[0 .. 3 * S]));
+                     var out_toks: [MAX_VERIFY_SEQS][VERIFY_K]u32 = undefined;
+@@ -2138,6 +2229,17 @@ pub const Engine = struct {
+                         &out_cnt,
+                     );
+                 },
++                .mtp_shared => {
++                    const n: usize = hdr.count;
++                    const depth: usize = hdr.flags;
++                    if (depth == 0 or depth != self.sharedDepth(n)) return error.VerifyBatchTooLarge;
++                    var wire: mtp_mod.SharedWire = undefined;
++                    try self.comm.recvCtrlPayload(std.mem.asBytes(&wire));
++                    const greedy = try mtp_mod.validateShared(&wire, n, depth, self.shared_mtp_cap, self.num_slots, self.max_seq, self.cfg.vocab_size);
++                    var out_tokens: [MAX_VERIFY_SEQS][VERIFY_K]u32 = undefined;
++                    var out_counts: [MAX_VERIFY_SEQS]usize = undefined;
++                    try self.execSharedMtp(&wire, n, depth, greedy, &out_tokens, &out_counts);
++                },
+                 .mtp_adaptive => {
+                     var out_toks: [NGRAM_VERIFY_K]u32 = undefined;
+                     var out_cnt: usize = 0;
+diff --git a/p24/src/src/families/mistral5/cuda_mtp.zig b/p24/src/src/families/mistral5/cuda_mtp.zig
+index 0d3c837..6bc2bdd 100644
+--- a/p24/src/src/families/mistral5/cuda_mtp.zig
++++ b/p24/src/src/families/mistral5/cuda_mtp.zig
+@@ -8,11 +8,92 @@ const CUdeviceptr = cuda_api.CUdeviceptr;
+ 
+ pub const MTP_DEPTH: usize = 4;
+ pub const VERIFY_K: usize = MTP_DEPTH + 1;
+-pub const NGRAM_MAX_DRAFT: usize = tp_plan.max_verify_rows - 1;
++pub const NGRAM_MAX_DRAFT: usize = tp_plan.solo_verify_rows - 1;
+ pub const NGRAM_VERIFY_K: usize = NGRAM_MAX_DRAFT + 1;
+ pub const MAX_VERIFY_SEQS: usize = 4;
++pub const MAX_SHARED_DRAFTS: usize = 3;
++pub const CATCHUP_MAX: usize = @max(NGRAM_VERIFY_K, MAX_VERIFY_SEQS * MAX_SHARED_DRAFTS);
++comptime {
++    if (MAX_VERIFY_SEQS * (MAX_SHARED_DRAFTS + 1) > tp_plan.max_verify_rows)
++        @compileError("Shared MTP chain exceeds verification arena");
++}
+ pub const LM_ARGMAX_PARTS: i32 = 256;
+ 
++// Shared rounds use linear draft chains, bounded by the actual sixteen-row
++// verification arena (including one target row per sequence).
++pub fn sharedDepth(seqs: usize, cap: usize) usize {
++    if (seqs < 2 or seqs > MAX_VERIFY_SEQS or cap == 0) return 0;
++    return @min(cap, MAX_SHARED_DRAFTS, tp_plan.max_verify_rows / seqs -| 1);
++}
++
++// All target positions (including the last proposed token) must remain
++// below topk. No score selection is needed when all causal keys fit.
++pub fn sharedShort(positions: []const i32, depth: usize, topk: u32) bool {
++    for (positions) |pos| {
++        if (pos < 1 or @as(u64, @intCast(pos)) + depth >= topk) return false;
++    }
++    return positions.len != 0;
++}
++
++test "shared short window excludes threshold crossings and mixed long slots" {
++    try std.testing.expect(sharedShort(&.{ 10, 2045, 21, 54 }, 2, 2048));
++    try std.testing.expect(!sharedShort(&.{ 10, 2045, 21, 54 }, 3, 2048));
++    try std.testing.expect(!sharedShort(&.{ 10, 21, 8192, 54 }, 1, 2048));
++    try std.testing.expect(!sharedShort(&.{}, 1, 2048));
++}
++
++pub const SharedWire = extern struct {
++    slots: [MAX_VERIFY_SEQS]i32,
++    tokens: [MAX_VERIFY_SEQS]i32,
++    positions: [MAX_VERIFY_SEQS]i32,
++    temps: [MAX_VERIFY_SEQS]f32,
++    top_ps: [MAX_VERIFY_SEQS]f32,
++    min_ps: [MAX_VERIFY_SEQS]f32,
++    seeds: [MAX_VERIFY_SEQS]u64,
++};
++
++pub fn validateShared(wire: *const SharedWire, seqs: usize, depth: usize, cap: usize, num_slots: usize, max_seq: u32, vocab: u32) !bool {
++    if (depth == 0 or depth != sharedDepth(seqs, cap)) return error.VerifyBatchTooLarge;
++    const greedy = wire.temps[0] <= 0;
++    for (0..seqs) |i| {
++        const sl = wire.slots[i];
++        if (sl < 0 or @as(usize, @intCast(sl)) >= num_slots) return error.InvalidDraft;
++        for (wire.slots[0..i]) |previous| if (previous == sl) return error.InvalidDraft;
++        if (wire.positions[i] < 1 or @as(u64, @intCast(wire.positions[i])) + depth >= max_seq) return error.InvalidDraft;
++        if (wire.tokens[i] < 0 or @as(u32, @intCast(wire.tokens[i])) >= vocab) return error.InvalidDraft;
++        if (!std.math.isFinite(wire.temps[i]) or !std.math.isFinite(wire.top_ps[i]) or !std.math.isFinite(wire.min_ps[i])) return error.InvalidDraft;
++        if ((wire.temps[i] <= 0) != greedy or (!greedy and wire.top_ps[i] < 0.9999)) return error.InvalidDraft;
++    }
++    return greedy;
++}
++
++test "shared linear windows respect verification arena and unique slots" {
++    try std.testing.expectEqual(@as(usize, 0), sharedDepth(1, 3));
++    try std.testing.expectEqual(@as(usize, 3), sharedDepth(2, 3));
++    try std.testing.expectEqual(@as(usize, 3), sharedDepth(3, 3));
++    try std.testing.expectEqual(@as(usize, 3), sharedDepth(4, 3));
++    try std.testing.expectEqual(@as(usize, 2), sharedDepth(4, 2));
++    try std.testing.expectEqual(@as(usize, 1), sharedDepth(4, 1));
++    try std.testing.expectEqual(@as(usize, 8), NGRAM_VERIFY_K);
++    try std.testing.expectEqual(@as(usize, 12), CATCHUP_MAX);
++    try std.testing.expectEqual(@as(usize, 16), tp_plan.max_verify_rows);
++    try std.testing.expectEqual(@as(usize, 1), sharedDepth(2, 1));
++    try std.testing.expectEqual(@as(usize, 0), sharedDepth(4, 0));
++    var wire: SharedWire = std.mem.zeroes(SharedWire);
++    wire.slots = .{ 2, 0, 3, 1 };
++    wire.positions = .{ 10, 2048, 524284, 3 };
++    wire.temps = @splat(1);
++    wire.top_ps = @splat(1);
++    try std.testing.expect(!try validateShared(&wire, 4, 3, 3, 4, 524288, 262144));
++    try std.testing.expect(!try validateShared(&wire, 4, 2, 2, 4, 524288, 262144));
++    try std.testing.expectError(error.VerifyBatchTooLarge, validateShared(&wire, 4, 4, 3, 4, 524288, 262144));
++    wire.positions[2] = 524285;
++    try std.testing.expectError(error.InvalidDraft, validateShared(&wire, 4, 3, 3, 4, 524288, 262144));
++    wire.positions[2] = 10;
++    wire.slots[3] = 2;
++    try std.testing.expectError(error.InvalidDraft, validateShared(&wire, 4, 3, 3, 4, 524288, 262144));
++}
++
+ pub const MtpWeights = struct {
+     linear: types.Fp8Linear = .{},
+     norm: CUdeviceptr = 0,
+@@ -71,9 +152,9 @@ pub const MtpRuntime = struct {
+ };
+ 
+ const CatchupInputs = struct {
+-    tids: [NGRAM_VERIFY_K]i32 = undefined,
+-    slots: [NGRAM_VERIFY_K]i32 = undefined,
+-    pos: [NGRAM_VERIFY_K]i32 = undefined,
++    tids: [CATCHUP_MAX]i32 = undefined,
++    slots: [CATCHUP_MAX]i32 = undefined,
++    pos: [CATCHUP_MAX]i32 = undefined,
+ };
+ 
+ pub fn resolveMtpTarget(mtp: *MtpRuntime, cfg: *const config_mod.Config, tp: tp_plan.TpConfig, name: []const u8) ?types.Target {
+@@ -228,9 +309,9 @@ pub fn allocRuntime(eng: anytype) !void {
+     eng.mtp.d_mtp_pos = try eng.trackAlloc(max_m * 4);
+     eng.mtp.d_mtp_out_ids = try eng.trackAlloc(max_m * 4);
+     eng.mtp.d_all_drafts = try eng.trackAlloc(MTP_DEPTH * MAX_VERIFY_SEQS * 4);
+-    eng.mtp.draft_logits = try eng.trackAlloc(MTP_DEPTH * @as(usize, cfg.vocab_size) * 2);
+-    eng.mtp.d_sample_out = try eng.trackAlloc(VERIFY_K * 4);
+-    eng.mtp.d_sample_nacc = try eng.trackAlloc(4);
++    eng.mtp.draft_logits = try eng.trackAlloc(max_b * @as(usize, cfg.vocab_size) * 2);
++    eng.mtp.d_sample_out = try eng.trackAlloc(max_b * 4);
++    eng.mtp.d_sample_nacc = try eng.trackAlloc(MAX_VERIFY_SEQS * 4);
+     eng.mtp.prev_chunk_h = try eng.trackAlloc(dim * 2);
+ }
+ 
+@@ -621,7 +702,7 @@ pub fn recordMtpLayer(eng: anytype, h_in_ptr: CUdeviceptr, h_out_ptr: CUdevicept
+         } else {
+             var psib: i32 = 0;
+             var args = [_]?*anyopaque{ &pq, &pkc, &pks, &pvc, &pvs, &ptki, &po, &psl, &ppos, &pB, &pms, &pnh, &phd, &ptk, &pscale, &psib };
+-            if (!eng.is_prefill and B <= 8 and hd == 256) {
++            if (!eng.is_prefill and B <= @as(i32, tp_plan.max_verify_rows) and hd == 256) {
+                 try eng.cuda.launchOn(eng.stream, eng.k.mqa_decode, .{ loc_mqa_h, @intCast(B), 1 }, .{ 32, 1, 1 }, 0, &args);
+             } else {
+                 try eng.cuda.launchOn(eng.stream, eng.k.sparse_mqa_fp8_tiled, .{ (loc_mqa_h + 7) / 8, @intCast(B), 1 }, .{ 256, 1, 1 }, 0, &args);
+@@ -735,7 +816,7 @@ pub fn catchUpDecode(self: anytype, slots: []const i32, tokens: []const i32, pos
+ fn launchMtpCatchupAsync(self: anytype, r_tids: []const i32, r_slots: []const i32, r_pos: []const i32) !void {
+     const r_cnt = r_tids.len;
+     if (r_cnt == 0) return;
+-    if (r_cnt > NGRAM_VERIFY_K) return error.VerifyBatchTooLarge;
++    if (r_cnt > CATCHUP_MAX or r_slots.len != r_cnt or r_pos.len != r_cnt) return error.VerifyBatchTooLarge;
+     const inputs = &self.mtp.verify_inputs;
+     @memcpy(inputs.tids[0..r_cnt], r_tids);
+     @memcpy(inputs.slots[0..r_cnt], r_slots);
+@@ -764,7 +845,7 @@ pub fn forwardMtpBatch(
+     out_counts: *[MAX_VERIFY_SEQS]usize,
+ ) !void {
+     const S = slots.len;
+-    if (S == 0 or S > MAX_VERIFY_SEQS or S * VERIFY_K > tp_plan.max_verify_rows) return error.VerifyBatchTooLarge;
++    if (S == 0 or S > MAX_VERIFY_SEQS or S * VERIFY_K > tp_plan.solo_verify_rows) return error.VerifyBatchTooLarge;
+     const dim_bytes: usize = self.cfg.dim * 2;
+     var step_pos: [MAX_VERIFY_SEQS]i32 = undefined;
+     var v_tids: [MAX_VERIFY_SEQS * VERIFY_K]i32 = @splat(0);
+@@ -858,6 +939,169 @@ pub fn forwardMtpBatch(
+     }
+ }
+ 
++/// Eager draft chains, one shared target graph and rank-zero acceptance.
++/// Every slot gets an independent sampler and GDP/conv rollback.
++pub fn forwardSharedMtp(
++    self: anytype,
++    wire: *const SharedWire,
++    n: usize,
++    depth: usize,
++    greedy: bool,
++    out_tokens: *[MAX_VERIFY_SEQS][VERIFY_K]u32,
++    out_counts: *[MAX_VERIFY_SEQS]usize,
++) !void {
++    const k = depth + 1;
++    const rows = n * k;
++    const dim_bytes: usize = self.cfg.dim * 2;
++    const vocab_bytes: usize = @as(usize, self.cfg.vocab_size) * 2;
++    const slots = wire.slots[0..n];
++    var step_pos: [MAX_VERIFY_SEQS]i32 = undefined;
++    var v_tids: [tp_plan.max_verify_rows]i32 = @splat(0);
++    var v_slots: [tp_plan.max_verify_rows]i32 = undefined;
++    var v_pos: [tp_plan.max_verify_rows]i32 = undefined;
++    var seeds: [MTP_DEPTH][MAX_VERIFY_SEQS]u64 = undefined;
++    for (0..n) |i| {
++        const slot: usize = @intCast(slots[i]);
++        try self.cuda.dtodAsync(self.mtp.h_cur + i * dim_bytes, self.mtp.slot_base_h + slot * dim_bytes, dim_bytes, self.stream);
++        step_pos[i] = wire.positions[i] - 1;
++        v_tids[i * k] = wire.tokens[i];
++        for (0..k) |j| {
++            v_slots[i * k + j] = slots[i];
++            v_pos[i * k + j] = wire.positions[i] + @as(i32, @intCast(j));
++        }
++        for (0..depth) |j| seeds[j][i] = wire.seeds[i] ^ (@as(u64, j) *% 0x9E3779B97F4A7C15);
++    }
++    try self.cuda.htodAsync(self.mtp.d_mtp_slots, std.mem.sliceAsBytes(slots), self.stream);
++    try self.cuda.htodAsync(self.mtp.d_mtp_tids, std.mem.sliceAsBytes(wire.tokens[0..n]), self.stream);
++    try self.cuda.htodAsync(self.mtp.d_mtp_pos, std.mem.sliceAsBytes(step_pos[0..n]), self.stream);
++    try self.cuda.htodAsync(self.d_seq_slots, std.mem.sliceAsBytes(slots), self.stream);
++    try self.cuda.htodAsync(self.d_token_ids, std.mem.sliceAsBytes(v_tids[0..rows]), self.stream);
++    try self.cuda.htodAsync(self.d_slot_ids, std.mem.sliceAsBytes(v_slots[0..rows]), self.stream);
++    try self.cuda.htodAsync(self.d_positions, std.mem.sliceAsBytes(v_pos[0..rows]), self.stream);
++
++    // The short path still writes every indexer key. Mixed or long slots
++    // keep the normal sparse projection and score selection kernels.
++    const short = self.short_decode and self.dsa_indexer_enabled and sharedShort(wire.positions[0..n], depth, self.cfg.dsa.topk);
++    self.prefill_skip_dsa_topk = short;
++    defer self.prefill_skip_dsa_topk = false;
++    for (0..depth) |j| {
++        const h_in = if (j % 2 == 0) self.mtp.h_cur else self.mtp.h_next;
++        const h_out = if (j % 2 == 0) self.mtp.h_next else self.mtp.h_cur;
++        try recordMtpLayer(self, h_in, h_out, @intCast(n), greedy);
++        if (!greedy) {
++            try types.launchLmHeadFullLogits(self, h_out, self.logits_buf, @intCast(n));
++            // The existing rejection kernel consumes contiguous draft rows
++            // per sequence, while a draft step emits a row per live slot.
++            for (0..n) |i| {
++                try self.cuda.dtodAsync(self.mtp.draft_logits + (i * depth + j) * vocab_bytes, self.logits_buf + i * vocab_bytes, vocab_bytes, self.stream);
++            }
++            try types.launchSampleTopp(self, self.logits_buf, wire.temps[0..n], wire.top_ps[0..n], wire.min_ps[0..n], seeds[j][0..n], self.mtp.d_mtp_out_ids, @intCast(n));
++        }
++        var pdo = self.mtp.d_mtp_out_ids;
++        var pmt = self.mtp.d_mtp_tids;
++        var pmp = self.mtp.d_mtp_pos;
++        var pvt = self.d_token_ids;
++        var pad = self.mtp.d_all_drafts;
++        var pS: i32 = @intCast(n);
++        var pst: i32 = @intCast(j);
++        var pvk: i32 = @intCast(k);
++        var args = [_]?*anyopaque{ &pdo, &pmt, &pmp, &pvt, &pad, &pS, &pst, &pvk };
++        try self.cuda.launchOn(self.stream, self.k.mtp_advance_step, .{ 1, 1, 1 }, .{ 32, 1, 1 }, 0, &args);
++    }
++
++    self.prefill_skip_dsa_topk = false;
++    const short_graph = if (short and n == MAX_VERIFY_SEQS) self.shared_four_short_graphs[@intFromBool(!greedy)] else null;
++    const graph = short_graph orelse self.shared_target_graphs[n - 1][@intFromBool(!greedy)];
++    if (graph) |g| {
++        try cuda_api.check(self.cuda.cuGraphLaunch(g, self.stream));
++    } else {
++        self.prefill_skip_dsa_topk = short;
++        try self.recordBatch(@intCast(n), @intCast(k), true, true, greedy);
++        self.prefill_skip_dsa_topk = false;
++    }
++
++    var h_toks: [tp_plan.max_verify_rows]i32 = @splat(0);
++    var h_nacc: [MAX_VERIFY_SEQS]i32 = @splat(0);
++    if (greedy) {
++        var drafts: [tp_plan.max_verify_rows]i32 = undefined;
++        var predictions: [tp_plan.max_verify_rows]i32 = undefined;
++        try self.cuda.dtohAsync(std.mem.sliceAsBytes(drafts[0 .. n * depth]), self.mtp.d_all_drafts, self.stream);
++        try self.cuda.dtohAsync(std.mem.sliceAsBytes(predictions[0..rows]), self.argmax_buf, self.stream);
++        try self.cuda.syncStream(self.stream);
++        for (0..n) |i| {
++            var accepted: usize = 0;
++            while (accepted < depth and predictions[i * k + accepted] == drafts[accepted * n + i]) : (accepted += 1) {
++                h_toks[i * k + accepted] = drafts[accepted * n + i];
++            }
++            h_toks[i * k + accepted] = predictions[i * k + accepted];
++            h_nacc[i] = @intCast(accepted);
++        }
++    } else {
++        try self.cuda.zeroAsync(self.mtp.d_sample_out, rows * @sizeOf(i32), self.stream);
++        for (0..n) |i| {
++            var pdl = self.mtp.draft_logits + i * depth * vocab_bytes;
++            var pbl = self.logits_buf + i * k * vocab_bytes;
++            // The GPU packed current token + drafts sequence-major above.
++            var pdi = self.d_token_ids + (i * k + 1) * @sizeOf(i32);
++            var pt = wire.temps[i];
++            var pmp = wire.min_ps[i];
++            var psd = wire.seeds[i] ^ (@as(u64, depth) *% 0x9E3779B97F4A7C15);
++            var pot = self.mtp.d_sample_out + i * k * @sizeOf(i32);
++            var pna = self.mtp.d_sample_nacc + i * @sizeOf(i32);
++            var pv: i32 = @intCast(self.cfg.vocab_size);
++            var pd: i32 = @intCast(depth);
++            var args = [_]?*anyopaque{ &pdl, &pbl, &pdi, &pt, &pmp, &psd, &pot, &pna, &pv, &pd };
++            try self.cuda.launchOn(self.stream, self.k.mtp_verify_sample, .{ 1, 1, 1 }, .{ 256, 1, 1 }, 0, &args);
++        }
++        try self.cuda.dtohAsync(std.mem.sliceAsBytes(h_toks[0..rows]), self.mtp.d_sample_out, self.stream);
++        try self.cuda.dtohAsync(std.mem.sliceAsBytes(h_nacc[0..n]), self.mtp.d_sample_nacc, self.stream);
++        try self.cuda.syncStream(self.stream);
++    }
++    try self.comm.checkRoceHealth();
++    try self.comm.confirmRoce();
++    if (self.tp.isDistributed()) {
++        try self.comm.broadcastDecision(std.mem.sliceAsBytes(h_toks[0..rows]));
++        try self.comm.broadcastDecision(std.mem.sliceAsBytes(h_nacc[0..n]));
++    }
++
++    var catch_tokens: [tp_plan.max_verify_rows]i32 = undefined;
++    var catch_slots: [tp_plan.max_verify_rows]i32 = undefined;
++    var catch_pos: [tp_plan.max_verify_rows]i32 = undefined;
++    var catch_count: usize = 0;
++    for (0..n) |i| {
++        const slot: usize = @intCast(slots[i]);
++        if (h_nacc[i] < 0 or h_nacc[i] > depth) return error.InvalidDraft;
++        var accepted: usize = @intCast(h_nacc[i]);
++        // EOS is the final output, even when it was a matched draft. Keep the
++        // state just before EOS so a later prefix lookup sees the real history.
++        for (0..accepted + 1) |j| {
++            const token = h_toks[i * k + j];
++            if (token < 0 or token >= self.cfg.vocab_size) return error.InvalidDraft;
++            out_tokens[i][j] = @intCast(token);
++            if (token == @import("chat.zig").Special.eos) {
++                accepted = j;
++                break;
++            }
++        }
++        out_counts[i] = accepted + 1;
++        try rollbackSlotSteps(self, slot, i, accepted, k);
++        const base_h = self.mtp.verify_base_h + i * k * dim_bytes;
++        try self.cuda.dtodAsync(self.mtp.slot_base_h + slot * dim_bytes, base_h + accepted * dim_bytes, dim_bytes, self.stream);
++        if (accepted > 0) {
++            try self.cuda.dtodAsync(self.mtp.h_cur + catch_count * dim_bytes, base_h, accepted * dim_bytes, self.stream);
++        }
++        for (0..accepted) |j| {
++            catch_tokens[catch_count] = h_toks[i * k + j];
++            catch_slots[catch_count] = slots[i];
++            catch_pos[catch_count] = wire.positions[i] + @as(i32, @intCast(j));
++            catch_count += 1;
++        }
++    }
++    if (catch_count != 0) {
++        try launchMtpCatchupAsync(self, catch_tokens[0..catch_count], catch_slots[0..catch_count], catch_pos[0..catch_count]);
++    }
++}
++
+ /// Copies 1 FP8 KV + DSA indexer K token from src_pos -> dst_pos across all Sparse MQA pools (Tree-2 win).
+ pub fn copyMqaKvPos(eng: anytype, slot: i32, src_pos: i32, dst_pos: i32) !void {
+     if (src_pos == dst_pos) return;
+diff --git a/p24/src/src/families/mistral5/cuda_types.zig b/p24/src/src/families/mistral5/cuda_types.zig
+index 0000157..4d98eea 100644
+--- a/p24/src/src/families/mistral5/cuda_types.zig
++++ b/p24/src/src/families/mistral5/cuda_types.zig
+@@ -140,6 +140,11 @@ pub const Kernels = struct {
+     exl3_linear_sk_k5: CUfunction,
+     exl3_linear_sk_k6: CUfunction,
+     exl3_linear_sk_k8: CUfunction,
++    exl3_linear_sk16_k3: CUfunction,
++    exl3_linear_sk16_k4: CUfunction,
++    exl3_linear_sk16_k5: CUfunction,
++    exl3_linear_sk16_k6: CUfunction,
++    exl3_linear_sk16_k8: CUfunction,
+     exl3_split_finish_bf16: CUfunction,
+     exl3_moe_w2_rot_in_inplace: CUfunction,
+     exl3_moe_w2_k3_vec: CUfunction,
+@@ -270,6 +275,11 @@ pub const Kernels = struct {
+             .exl3_linear_sk_k5 = try c.getFn(mod, "tf_ml5_exl3_linear_sk_k5"),
+             .exl3_linear_sk_k6 = try c.getFn(mod, "tf_ml5_exl3_linear_sk_k6"),
+             .exl3_linear_sk_k8 = try c.getFn(mod, "tf_ml5_exl3_linear_sk_k8"),
++            .exl3_linear_sk16_k3 = try c.getFn(mod, "tf_ml5_exl3_linear_sk16_k3"),
++            .exl3_linear_sk16_k4 = try c.getFn(mod, "tf_ml5_exl3_linear_sk16_k4"),
++            .exl3_linear_sk16_k5 = try c.getFn(mod, "tf_ml5_exl3_linear_sk16_k5"),
++            .exl3_linear_sk16_k6 = try c.getFn(mod, "tf_ml5_exl3_linear_sk16_k6"),
++            .exl3_linear_sk16_k8 = try c.getFn(mod, "tf_ml5_exl3_linear_sk16_k8"),
+             .exl3_split_finish_bf16 = try c.getFn(mod, "tf_ml5_exl3_split_finish_bf16"),
+             .exl3_moe_w2_rot_in_inplace = try c.getFn(mod, "tf_ml5_exl3_moe_w2_rot_in_inplace"),
+             .exl3_moe_w2_k3_vec = try c.getFn(mod, "tf_ml5_exl3_moe_w2_k3_vec"),
+@@ -650,11 +660,12 @@ pub fn allocRuntimeBuffers(self: anytype) !void {
+     self.moe_tile_start = try self.trackAlloc(max_tiles * 4);
+     self.moe_tile_cnt = try self.trackAlloc(max_tiles * 4);
+     self.moe_num_tiles = try self.trackAlloc(4);
+-    self.logits_buf = try self.trackAlloc(@max(ns, 8) * @as(usize, cfg.vocab_size) * 2);
++    const logits_rows = @max(ns, if (self.mtp_enabled) tp_plan.max_verify_rows else tp_plan.solo_verify_rows);
++    self.logits_buf = try self.trackAlloc(logits_rows * @as(usize, cfg.vocab_size) * 2);
+     self.argmax_buf = try self.trackAlloc(mb * 4);
+     if (tp.isDistributed()) {
+-        self.tp_logits_local = try self.trackAlloc(@max(ns, 8) * loc_vocab * 2);
+-        self.tp_logits_gathered = try self.trackAlloc(@max(ns, 8) * @as(usize, cfg.vocab_size) * 2);
++        self.tp_logits_local = try self.trackAlloc(logits_rows * loc_vocab * 2);
++        self.tp_logits_gathered = try self.trackAlloc(logits_rows * @as(usize, cfg.vocab_size) * 2);
+         self.tp_argmax_local_vals = try self.trackAlloc(mb * 4);
+         self.tp_argmax_local_ids = try self.trackAlloc(mb * 4);
+         self.tp_argmax_all_vals = try self.trackAlloc(@as(usize, tp.size) * mb * 4);
+@@ -668,8 +679,10 @@ pub fn allocRuntimeBuffers(self: anytype) !void {
+         const max_exl3_k: usize = @max(@max(2 * dim, loc_dense_h), @max(@max(loc_shared_h, loc_mqa_h * cfg.head_dim), hidden_e));
+         const xh_elems: usize = @max(mb * max_exl3_k, mb * @as(usize, cfg.moe.num_experts_per_tok) * latent);
+         self.exl3_xh = try self.trackAlloc(xh_elems * 2);
+-        // Split-K F32 scratch for B <= 8 decode (max SK=8, M=8, N<=8192 -> 2 MiB) + 16 KiB self-resetting counters.
+-        self.exl3_split_f32 = try self.trackAlloc(8 * MAX_DECODE_SLOTS * 8192 * 4);
++        // Split-K partials for up to 16 MTP verification rows. Non-MTP
++        // engines keep the previous eight-row allocation.
++        const split_rows = if (self.mtp_enabled) tp_plan.max_verify_rows else MAX_DECODE_SLOTS;
++        self.exl3_split_f32 = try self.trackAlloc(8 * split_rows * 8192 * 4);
+         self.exl3_counters = try self.trackAlloc(4096 * 4);
+         try self.cuda.zero(self.exl3_counters, 4096 * 4);
+     }
+@@ -1443,10 +1456,18 @@ fn launchExl3Mat(
+         var args = [_]?*anyopaque{ &px, &psuh, &pxh, &pm, &pk };
+         try eng.cuda.launchOn(eng.stream, eng.k.exl3_rot_in_bf16, .{ @intCast(@divTrunc(K + 511, 512)), @intCast(B), 1 }, .{ 128, 1, 1 }, 0, &args);
+     }
+-    if (B <= @as(i32, @intCast(MAX_DECODE_SLOTS)) and eng.exl3_split_f32 != 0) {
++    const wide_verify = !eng.is_prefill and B > @as(i32, @intCast(MAX_DECODE_SLOTS)) and B <= @as(i32, @intCast(tp_plan.max_verify_rows));
++    if ((B <= @as(i32, @intCast(MAX_DECODE_SLOTS)) or wide_verify) and eng.exl3_split_f32 != 0) {
+         const nb: i32 = @divTrunc(N, 128);
+         const sk: i32 = if (nb <= 4) 8 else if (nb <= 24) 4 else if (nb <= 48) 2 else 1;
+-        const kfn_sk = switch (k_bits) {
++        const kfn_sk = if (wide_verify) switch (k_bits) {
++            3 => eng.k.exl3_linear_sk16_k3,
++            4 => eng.k.exl3_linear_sk16_k4,
++            5 => eng.k.exl3_linear_sk16_k5,
++            6 => eng.k.exl3_linear_sk16_k6,
++            8 => eng.k.exl3_linear_sk16_k8,
++            else => return error.UnsupportedExl3Bits,
++        } else switch (k_bits) {
+             3 => eng.k.exl3_linear_sk_k3,
+             4 => eng.k.exl3_linear_sk_k4,
+             5 => eng.k.exl3_linear_sk_k5,
+diff --git a/p24/src/src/families/mistral5/scheduler.zig b/p24/src/src/families/mistral5/scheduler.zig
+index 863934a..095679d 100644
+--- a/p24/src/src/families/mistral5/scheduler.zig
++++ b/p24/src/src/families/mistral5/scheduler.zig
+@@ -112,6 +112,7 @@ pub const Scheduler = struct {
+     accepted_total: u64 = 0,
+     draft_wait_ns: u64 = 0,
+     adaptive_rounds: u64 = 0,
++    shared_mtp_rounds: u64 = 0,
+     requests_started: u64 = 0,
+     prefilling_count: usize = 0,
+     prefill_cursor: usize = 0,
+@@ -163,6 +164,7 @@ pub const Scheduler = struct {
+         accepted_total: u64,
+         draft_wait_ns: u64,
+         adaptive_rounds: u64,
++        shared_mtp_rounds: u64,
+         live_decode_tps: f64,
+         live_prefill_tps: f64,
+         generation_tokens_running: u64,
+@@ -204,6 +206,7 @@ pub const Scheduler = struct {
+             .accepted_total = self.accepted_total,
+             .draft_wait_ns = self.draft_wait_ns,
+             .adaptive_rounds = self.adaptive_rounds,
++            .shared_mtp_rounds = self.shared_mtp_rounds,
+             .live_decode_tps = @as(f64, @floatFromInt(window_toks)) / 2.0,
+             .generation_tokens_running = gen_running,
+             .decode_rounds_total = self.decode_rounds_total,
+@@ -373,6 +376,33 @@ pub const Scheduler = struct {
+                 if (used) continue;
+             }
+ 
++            const shared_depth = self.eng.sharedDepth(B);
++            if (shared_depth != 0 and sharedEligible(reqs[0..B], self.eng.max_seq, shared_depth)) {
++                var outputs: [engine_mod.MAX_VERIFY_SEQS][engine_mod.VERIFY_K]u32 = undefined;
++                var counts: [engine_mod.MAX_VERIFY_SEQS]usize = undefined;
++                const t0 = std.Io.Clock.awake.now(self.io);
++                self.eng.forwardSharedMtp(slots[0..B], tids[0..B], pos_arr[0..B], temps[0..B], top_ps[0..B], min_ps[0..B], rngs[0..B], shared_depth, &outputs, &counts) catch |err| {
++                    if (self.fatal(err)) return;
++                    for (0..B) |i| {
++                        self.releaseSlot(reqs[i].slot);
++                        reqs[i].markDone("error", true);
++                    }
++                    continue;
++                };
++                const t1 = std.Io.Clock.awake.now(self.io);
++                self.mu.lockUncancelable(self.io);
++                defer self.mu.unlock(self.io);
++                self.decode_ns_total += @intCast(@max(t1.nanoseconds - t0.nanoseconds, 1));
++                self.decode_rounds_total += 1;
++                self.shared_mtp_rounds += 1;
++                self.drafted_total += B * shared_depth;
++                for (0..B) |i| {
++                    self.accepted_total += counts[i] - 1;
++                    self.deliverLocked(reqs[i], outputs[i][0..counts[i]], false, t1.nanoseconds);
++                }
++                continue;
++            }
++
+             // Fallback: plain batched M=B CUDA Graph decode step across all active slots.
+             const tp_s = std.Io.Clock.awake.now(self.io);
+             self.eng.forwardDecodeBatch(
+@@ -571,6 +601,19 @@ pub const Scheduler = struct {
+     }
+ };
+ 
++// A uniform linear window remains within the bounded verification arena.
++// Unsupported sampling policies and near-end streams use the plain batch.
++fn sharedEligible(reqs: []*ReqState, max_seq: u32, depth: usize) bool {
++    if (reqs.len < 2 or depth == 0) return false;
++    const greedy = reqs[0].temperature <= 0;
++    for (reqs) |r| {
++        if (r.pos < 1 or r.outputBudget(max_seq) < depth + 1) return false;
++        if ((r.temperature <= 0) != greedy or !std.math.isFinite(r.temperature) or !std.math.isFinite(r.top_p) or !std.math.isFinite(r.min_p)) return false;
++        if (!greedy and r.top_p < 0.9999) return false;
++    }
++    return true;
++}
++
+ fn seqTokAt(prompt_ids: []const u32, gen_ids: []const u32, idx: usize) u32 {
+     return if (idx < prompt_ids.len) prompt_ids[idx] else gen_ids[idx - prompt_ids.len];
+ }
+diff --git a/p24/src/src/families/mistral5/server.zig b/p24/src/src/families/mistral5/server.zig
+index 1d2f2e9..7344a9f 100644
+--- a/p24/src/src/families/mistral5/server.zig
++++ b/p24/src/src/families/mistral5/server.zig
+@@ -46,6 +46,17 @@ fn parseHostPort(spec: []const u8) !struct { host: []const u8, port: u16 } {
+     return .{ .host = spec, .port = 29500 };
+ }
+ 
++fn httpBindAddress() !u32 {
++    const value = std.c.getenv("TF_M5_HTTP_BIND") orelse return std.mem.nativeToBig(u32, 0x7f000001);
++    var octets: [4]u8 = undefined;
++    var addresses = std.mem.splitScalar(u8, std.mem.span(value), '.');
++    for (0..4) |i| {
++        octets[i] = try std.fmt.parseInt(u8, addresses.next() orelse return error.InvalidHttpBindAddress, 10);
++    }
++    if (addresses.next() != null) return error.InvalidHttpBindAddress;
++    return @bitCast(octets);
++}
++
+ pub fn main(init: std.process.Init) !void {
+     const a = init.gpa;
+     const io = init.io;
+@@ -148,7 +159,7 @@ pub fn main(init: std.process.Init) !void {
+ 
+     var addr: posix.sockaddr.in = std.mem.zeroes(posix.sockaddr.in);
+     addr.family = posix.AF.INET;
+-    addr.addr = std.mem.nativeToBig(u32, 0x7f000001); // Public recipe binds HTTP to loopback.
++    addr.addr = try httpBindAddress();
+     addr.port = std.mem.nativeToBig(u16, port);
+ 
+     if (c.bind(listen_fd, @ptrCast(&addr), @sizeOf(posix.sockaddr.in)) < 0) return error.BindFailed;
+@@ -432,8 +443,8 @@ fn handleConn(
+         defer a.free(base_txt);
+         const body_txt = try std.fmt.allocPrint(
+             a,
+-            "{s}tensorfold:m5_b1_hits_total {d}\ntensorfold:m5_b1_plan_creates_total {d}\ntensorfold:m5_b1_plan_fails_total {d}\ntensorfold:m5_b1_cache_full_total {d}\ntensorfold:m5_b1_exec_fails_total {d}\ntensorfold:m5_general_plan_evictions_total {d}\n",
+-            .{ base_txt, clt_st.b1_hits, clt_st.b1_plan_creates, clt_st.b1_plan_fails, clt_st.b1_cache_full, clt_st.b1_exec_fails, clt_st.general_evictions },
++            "{s}tensorfold:mtp_shared_rounds_total {d}\ntensorfold:m5_b1_hits_total {d}\ntensorfold:m5_b1_plan_creates_total {d}\ntensorfold:m5_b1_plan_fails_total {d}\ntensorfold:m5_b1_cache_full_total {d}\ntensorfold:m5_b1_exec_fails_total {d}\ntensorfold:m5_general_plan_evictions_total {d}\n",
++            .{ base_txt, st.shared_mtp_rounds, clt_st.b1_hits, clt_st.b1_plan_creates, clt_st.b1_plan_fails, clt_st.b1_cache_full, clt_st.b1_exec_fails, clt_st.general_evictions },
+         );
+         defer a.free(body_txt);
+         return sendText(a, fd, "200 OK", body_txt);
+diff --git a/p24/src/src/families/mistral5/tp_comm.zig b/p24/src/src/families/mistral5/tp_comm.zig
+index e21207a..09bfc2e 100644
+--- a/p24/src/src/families/mistral5/tp_comm.zig
++++ b/p24/src/src/families/mistral5/tp_comm.zig
+@@ -108,6 +108,7 @@ pub const CtrlOp = enum(u8) {
+     reset_slot = 5,
+     ngram_verify = 6,
+     mtp_adaptive = 7,
++    mtp_shared = 8,
+ };
+ 
+ pub const CtrlHeader = extern struct {
+@@ -199,7 +200,7 @@ pub const TpComm = struct {
+         if (tp.size != 2 or tp.rank >= 2) return error.InvalidTpConfig;
+ 
+         const fd = if (tp.rank == 0)
+-            try listenAndAccept(peer_port)
++            try listenAndAccept(peer_host, peer_port)
+         else
+             try connectWithRetry(peer_host, peer_port, 600);
+         errdefer _ = c.close(fd);
+@@ -629,7 +630,7 @@ fn parseIpv4(ip: []const u8) !u32 {
+     return @bitCast(octets);
+ }
+ 
+-fn listenAndAccept(port: u16) !c_int {
++fn listenAndAccept(host: []const u8, port: u16) !c_int {
+     const lfd = c.socket(posix.AF.INET, posix.SOCK.STREAM, 0);
+     if (lfd < 0) return error.TpSocketFailed;
+     defer _ = c.close(lfd);
+@@ -639,7 +640,7 @@ fn listenAndAccept(port: u16) !c_int {
+ 
+     var addr: posix.sockaddr.in = std.mem.zeroes(posix.sockaddr.in);
+     addr.family = posix.AF.INET;
+-    addr.addr = 0;
++    addr.addr = try parseIpv4(host);
+     addr.port = std.mem.nativeToBig(u16, port);
+     if (c.bind(lfd, @ptrCast(&addr), @sizeOf(posix.sockaddr.in)) < 0) return error.TpBindFailed;
+     if (c.listen(lfd, 4) < 0) return error.TpListenFailed;
+diff --git a/p24/src/src/families/mistral5/tp_plan.zig b/p24/src/src/families/mistral5/tp_plan.zig
+index 27aef4d..e9fd515 100644
+--- a/p24/src/src/families/mistral5/tp_plan.zig
++++ b/p24/src/src/families/mistral5/tp_plan.zig
+@@ -3,7 +3,11 @@ const std = @import("std");
+ const config_mod = @import("config.zig");
+ const Config = config_mod.Config;
+ 
+-pub const max_verify_rows: usize = 8;
++// Preserve the original solo window, but allow four linear MTP-3
++// chains (one current token plus three drafts per sequence).
++pub const solo_verify_rows: usize = 8;
++pub const max_verify_rows: usize = 16;
++const MAX_SHARED_MTP_BYTES: u64 = 64;
+ 
+ /// How a checkpoint tensor is partitioned across TP ranks.
+ pub const ShardRule = enum {
+@@ -265,10 +269,13 @@ pub fn estimateRankMemoryProfile(
+     if (exl3_hybrid) {
+         const max_exl3_k: u64 = @max(2 * dim, loc_dense_h, loc_shared_h, loc_mqa_h * hd, hidden_e, cfg.moe.num_experts_per_tok * latent);
+         rt += mb * max_exl3_k * 2; // exl3_xh F16 rotation scratch
++        const split_rows = if (mtp_enabled) max_verify_rows else solo_verify_rows;
++        rt += 8 * split_rows * 8192 * 4 + 4096 * 4; // split-K partials and counters
+     }
+-    rt += @max(ns, 8) * @as(u64, cfg.vocab_size) * 2 * (if (tp.isDistributed()) @as(u64, 3) else 1);
++    const logits_rows = @max(ns, if (mtp_enabled) max_verify_rows else solo_verify_rows);
++    rt += logits_rows * @as(u64, cfg.vocab_size) * 2 * (if (tp.isDistributed()) @as(u64, 3) else 1);
+     if (mtp_enabled) {
+-        rt += n_gdp * (max_verify_rows * (s_bytes + conv_bytes) + 64) + 4 * @as(u64, cfg.vocab_size) * 2 + mb * dim * 12;
++        rt += n_gdp * (max_verify_rows * (s_bytes + conv_bytes) + 64) + max_verify_rows * @as(u64, cfg.vocab_size) * 2 + MAX_SHARED_MTP_BYTES + mb * dim * 12;
+     }
+ 
+     if (idx_kv_per_tok != 0) {

@@ -1,0 +1,11 @@
+# Edit on the head only. Use your own private IPv4 addresses and device names.
+WORKER=youruser@10.42.0.2
+HEAD_IP=10.42.0.1
+API_HOST=127.0.0.1
+HEAD_IFACE=enp1s0f0np0
+HEAD_HCAS=rocep1s0f0,roceP2p1s0f0
+WORKER_IFACE=enp1s0f1np1
+WORKER_HCAS=rocep1s0f1,roceP2p1s0f1
+GID_INDEX=3
+# IMAGE=nemochonk-p24:cuda13
+# PREFILL_LATENCY=1  # experimental, see README
