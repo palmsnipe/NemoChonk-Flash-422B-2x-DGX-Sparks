@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 import bench
 import check_context
+import p25_events
 import soak
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -61,6 +62,19 @@ class RecipeTests(unittest.TestCase):
                     else:
                         self.assertEqual(proc.returncode, 0, proc.stderr)
                         self.assertEqual(proc.stdout.strip(), expected)
+
+    def test_p25_events(self):
+        pref = '[PREFILL_PROF_EV r=0 off={} B=10 spans=1 drop=0] total=2.2ms stage=0.2'
+        rounds = '[MTP_EV r=0 n=4 depth=2] draft=8 target=90 verify={}'
+        lines = [pref.format(0), pref.format(10), rounds.format(1), rounds.format(2)]
+        report = p25_events.summarize(lines, 20)
+        self.assertEqual(report['prefill_ms']['stage'], 0.4)
+        self.assertEqual(report['sampled_rounds'][0]['median_ms']['verify'], 1.5)
+        for bad in [[], lines * 2, [pref.format(0), pref.format(11)],
+                    lines + [lines[0].replace('r=0', 'r=1')],
+                    lines + [lines[0].replace('drop=0', 'drop=1')]]:
+            with self.assertRaises(ValueError):
+                p25_events.summarize(bad, 20)
 
     def test_health(self):
         status = dict(status='ok', warming=False, model=bench.MODEL,
