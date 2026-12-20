@@ -65,6 +65,20 @@ During concurrent cold prefills the optional policy favors the shortest remainin
 
 In a **CPU scheduler simulation**, four equal 128K prompts took 88 chunks in either policy. Mean completion moved from 86.5 to 58.75 chunks. The simulation excludes GPU timing and decode cost. The option is off by default pending a live two-rank comparison.
 
+## Packed expert prefill
+
+The [fourth patch](patches/0004-packed-moe-prefill.patch) pads the shared-memory rows in the W1 and W2 projections and adjusts W1 loop unrolling. It applies automatically at build time. The attention scorer, KV layout, model weights and memory guards stay unchanged.
+
+With 128K tokens per request, the two-Spark system processed about **1,500 uncached tokens/s**. The comparison starts with the Tensor Core build described below. Each concurrency level had one cold wave and three cached repeats.
+
+| Streams | Mean cold time to first token | Time saved | Cached aggregate decode |
+|---:|---:|---:|---:|
+| 1 | 92.61 → 87.52 s | 5.5% | 25.52 tok/s |
+| 2 | 184.33 → 174.39 s | 5.4% | 41.25 tok/s |
+| 4 | 363.09 → 345.75 s | 4.8% | 60.13 tok/s |
+
+See the [kernel timings, validation and benchmark instructions](benchmarks/packed-moe/README.md) for the comparison with the previous build.
+
 ## Tensor Core sparse attention scoring
 
 The third patch accelerates the attention indexer on full 64-row tiles of a single sequence during prefill, starting at 32,768 positions. The engine assigns eligible tiles to both ranks. Short prompts, partial tiles, mixed-slot verification and decode use the original kernels. No additional weight files, configuration or global GPU buffers are needed.
