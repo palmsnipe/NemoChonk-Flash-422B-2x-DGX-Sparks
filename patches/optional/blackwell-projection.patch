@@ -1,0 +1,159 @@
+diff --git a/p25/src/kernels/cuda/mistral5_exl3.cuh b/p25/src/kernels/cuda/mistral5_exl3.cuh
+index 5fedf1c..9c945f8 100644
+--- a/p25/src/kernels/cuda/mistral5_exl3.cuh
++++ b/p25/src/kernels/cuda/mistral5_exl3.cuh
+@@ -269,6 +269,24 @@ __device__ __forceinline__ float4 ld_cg_f4(const float4* p) {
+ // When SK == 1: writes final BF16 directly to y.
+ // When SK > 1: writes F32 partials to z, last split atomically self-resets counters[nb]=0, sums 0..SK-1 in
+ // deterministic order via L2-coherent ld.global.cg, applies FWHT-128 * HAD_SCALE * svh, and writes BF16 to y!
++// K5 has 40 words per tile, including a circular seam. Transfer each
++// 1280-byte step once, then let overlapping bit windows read it in shared
++// memory. Two stages fit inside one warp's 4096-byte reduction slice.
++__device__ __forceinline__ void k5_stage(uint32_t dst, const uint32_t* src, int lane) {
++#pragma unroll
++  for (int sector = lane; sector < 80; sector += 32) {
++    asm volatile("cp.async.cg.shared.global [%0], [%1], 16;" ::
++                 "r"(dst + 16 * sector), "l"(src + 4 * sector) : "memory");
++  }
++  asm volatile("cp.async.commit_group;" ::: "memory");
++}
++
++__device__ __forceinline__ uint32_t k5_word(uint32_t addr) {
++  uint32_t value;
++  asm("ld.shared.b32 %0, [%1];" : "=r"(value) : "r"(addr) : "memory");
++  return value;
++}
++
+ template <int K_BITS>
+ __device__ __forceinline__ void exl3_linear_sk_body(
+     const half* __restrict__ xh,
+@@ -310,7 +328,45 @@ __device__ __forceinline__ void exl3_linear_sk_body(
+ 
+   const uint32_t* nb_base = trellis + (int64_t)(nb * 8) * TW;
+   if (kt_begin < kt_end) {
+-    if constexpr (K_BITS != 3) {
++    if constexpr (K_BITS == 5) {
++      static_assert(16 * TW * 4 <= sizeof(red[0]), "K5 stages must fit in reduction scratch");
++      const uint32_t base = __cvta_generic_to_shared(&red[warp][0][0]);
++      int word, offset;
++      lane_start<5>(lane, word, offset);
++      k5_stage(base, nb_base + (int64_t)kt_begin * stride_k, lane);
++      int stage = 0;
++#pragma unroll 1
++      for (int kt = kt_begin; kt < kt_end; ++kt, stage ^= 1) {
++        asm volatile("cp.async.wait_group 0;" ::: "memory");
++        __syncwarp();
++        if (kt + 1 < kt_end)
++          k5_stage(base + (stage ^ 1) * 1280, nb_base + (int64_t)(kt + 1) * stride_k, lane);
++        const uint32_t tile = base + stage * 1280;
++        const uint32_t x_lo = __ldg(reinterpret_cast<const uint32_t*>(x0 + kt * 16 + 2 * t));
++        const uint32_t x_hi = __ldg(reinterpret_cast<const uint32_t*>(x0 + kt * 16 + 2 * t + 8));
++        const uint32_t a[4] = { x_lo, x_lo, x_hi, x_hi };
++#pragma unroll
++        for (int j = 0; j < 8; ++j) {
++          uint32_t b0[2], b1[2];
++          uint32_t raw[8 * LW];
++          const uint32_t src = tile + j * TW * 4;
++          raw[0] = k5_word(src + word * 4);
++          raw[1] = k5_word(src + ((word + 1) % TW) * 4);
++          raw[2] = k5_word(src + ((word + 2) % TW) * 4);
++          decode_lane_from_raw<5>(raw, 0, lane, b0, b1);
++          if constexpr (transposed) {
++            // Weights use all 16 rows of the MMA. Decode has at most 8 inputs.
++            const uint32_t w[4] = { b0[0], b1[0], b0[1], b1[1] };
++            const uint32_t x[2] = { x_lo, x_hi };
++            mma16816_f16(acc[j][0], w, x);
++          } else {
++            mma16816_f16(acc[j][0], a, b0);
++            mma16816_f16(acc[j][1], a, b1);
++          }
++        }
++      }
++      __syncwarp();  // reduction can now overwrite this warp's staging area
++    } else if constexpr (K_BITS != 3) {
+       uint32_t cur[8 * LW], nxt[8 * LW];
+       load_step_words<K_BITS>(nb_base + (int64_t)kt_begin * stride_k, lane, cur);
+ #pragma unroll 1
+@@ -473,7 +529,40 @@ __device__ __forceinline__ void exl3_linear_sk16_body(
+   float acc[8][2][4] = {};
+ 
+   if (kt_begin < kt_end) {
+-    if constexpr (K_BITS != 3) {
++    if constexpr (K_BITS == 5) {
++      static_assert(16 * TW * 4 <= sizeof(red[0]), "K5 stages must fit in reduction scratch");
++      const uint32_t base = __cvta_generic_to_shared(&red[warp][0][0]);
++      int word, offset;
++      lane_start<5>(lane, word, offset);
++      k5_stage(base, nb_base + (int64_t)kt_begin * stride_k, lane);
++      int stage = 0;
++#pragma unroll 1
++      for (int kt = kt_begin; kt < kt_end; ++kt, stage ^= 1) {
++        asm volatile("cp.async.wait_group 0;" ::: "memory");
++        __syncwarp();
++        if (kt + 1 < kt_end)
++          k5_stage(base + (stage ^ 1) * 1280, nb_base + (int64_t)(kt + 1) * stride_k, lane);
++        const uint32_t tile = base + stage * 1280;
++        const uint32_t a[4] = {
++          __ldg(reinterpret_cast<const uint32_t*>(x0 + kt * 16 + 2 * t)),
++          __ldg(reinterpret_cast<const uint32_t*>(x1 + kt * 16 + 2 * t)),
++          __ldg(reinterpret_cast<const uint32_t*>(x0 + kt * 16 + 2 * t + 8)),
++          __ldg(reinterpret_cast<const uint32_t*>(x1 + kt * 16 + 2 * t + 8))};
++#pragma unroll
++        for (int j = 0; j < 8; ++j) {
++          uint32_t b0[2], b1[2];
++          uint32_t raw[8 * LW];
++          const uint32_t src = tile + j * TW * 4;
++          raw[0] = k5_word(src + word * 4);
++          raw[1] = k5_word(src + ((word + 1) % TW) * 4);
++          raw[2] = k5_word(src + ((word + 2) % TW) * 4);
++          decode_lane_from_raw<5>(raw, 0, lane, b0, b1);
++          mma16816_f16(acc[j][0], a, b0);
++          mma16816_f16(acc[j][1], a, b1);
++        }
++      }
++      __syncwarp();  // reduction can now overwrite this warp's staging area
++    } else if constexpr (K_BITS != 3) {
+       uint32_t cur[8 * LW], nxt[8 * LW];
+       load_step_words<K_BITS>(nb_base + (int64_t)kt_begin * stride_k, lane, cur);
+ #pragma unroll 1
+@@ -1461,13 +1550,14 @@ __global__ void __launch_bounds__(128) tf_ml5_exl3_dequant_k4_to_fp8(
+ __global__ void __launch_bounds__(128) tf_ml5_exl3_dequant_k5_to_fp8(
+     const uint32_t* __restrict__ trellis, uint8_t* __restrict__ out_fp8, int n0, int N_tile, int N_total, int K) {
+   // Four warps decode neighboring K tiles, then the CTA stores full rows
+-  // in 8-byte vectors. This keeps the [N, K] layout and FP8 rounding.
++  // in 16-byte vectors. This keeps the [N, K] layout and FP8 rounding.
+   // Original grid (K/16, ceil(N_tile/64)). Each group of four CTAs
+   // covers one 64x64 square. Keep the scalar stores for partial tiles.
+   if ((K & 63) == 0 && (N_tile & 63) == 0 &&
+-      (reinterpret_cast<uintptr_t>(out_fp8) & 7) == 0) {
+-    // Four extra halfwords per row stagger the shared memory banks.
+-    __shared__ __align__(16) uint16_t staging[16][36];
++      (reinterpret_cast<uintptr_t>(out_fp8) & 15) == 0) {
++    // Swizzle 16-byte sectors by row. Two warps drain eight rows
++    // each, using four aligned vectors per row.
++    __shared__ __align__(16) uint16_t staging[16][32];
+     const int row = blockIdx.y * 64 + (blockIdx.x & 3) * 16;
+     const int col = (blockIdx.x >> 2) * 64;
+     const int warp = threadIdx.x >> 5, lane = threadIdx.x & 31;
+@@ -1476,15 +1566,17 @@ __global__ void __launch_bounds__(128) tf_ml5_exl3_dequant_k5_to_fp8(
+     const uint32_t* tile = trellis + ((int64_t)tile_k * (N_total >> 4) + tile_n) * ml5_exl3::tile_words<5>();
+     uint32_t b0[2], b1[2];
+     ml5_exl3::ldg_decode_lane<5>(tile, lane, b0, b1);
+-    const int g = lane >> 2, t = warp * 8 + (lane & 3);
++    const int g = lane >> 2, t = (warp ^ (g & 3)) * 8 + (lane & 3);
+     staging[g][t]     = ml5_exl3::pack2_f16_to_fp8_x128(b0[0]);
+     staging[g][t+4]   = ml5_exl3::pack2_f16_to_fp8_x128(b0[1]);
+     staging[g+8][t]   = ml5_exl3::pack2_f16_to_fp8_x128(b1[0]);
+     staging[g+8][t+4] = ml5_exl3::pack2_f16_to_fp8_x128(b1[1]);
+     __syncthreads();
+-    const int r = threadIdx.x >> 3, c = threadIdx.x & 7;
+-    reinterpret_cast<uint2*>(out_fp8 + (int64_t)(row + r) * K + col)[c] =
+-        reinterpret_cast<const uint2*>(&staging[r][0])[c];
++    if (threadIdx.x < 64) {
++      const int r = threadIdx.x >> 2, c = threadIdx.x & 3;
++      reinterpret_cast<uint4*>(out_fp8 + (int64_t)(row + r) * K + col)[c] =
++          reinterpret_cast<const uint4*>(&staging[r][0])[c ^ (r & 3)];
++    }
+     return;
+   }
+   ml5_exl3::exl3_dequant_to_fp8_body<5>(trellis, out_fp8, n0, N_tile, N_total, K);

@@ -27,3 +27,10 @@ jobs:
             git -C "$dest" apply "$patch"
           done
           git -C "$dest" diff --check
+          # Test each supported build option over a clean P25 series.
+          for patch in "$PWD"/patches/optional/{k5-columns,blackwell-*}.patch; do
+            git -C "$dest" apply --check "$patch"
+            git -C "$dest" apply "$patch"
+            git -C "$dest" diff --check
+            git -C "$dest" apply --reverse "$patch"
+          done

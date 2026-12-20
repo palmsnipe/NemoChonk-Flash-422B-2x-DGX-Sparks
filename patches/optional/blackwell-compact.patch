@@ -1,0 +1,158 @@
+diff --git a/p25/src/kernels/cuda/mistral5_dsa.cuh b/p25/src/kernels/cuda/mistral5_dsa.cuh
+index a9762a7..2e93d86 100644
+--- a/p25/src/kernels/cuda/mistral5_dsa.cuh
++++ b/p25/src/kernels/cuda/mistral5_dsa.cuh
+@@ -318,27 +318,48 @@ __device__ __forceinline__ void ml5_dsa_index_score_tc_fp8_impl(
+   const int lane = tid & 31;
+   const int g = lane >> 2;    // 0..7 == head h!
+   const int tid4 = lane & 3;  // 0..3 == key pair!
+ 
+-  int p[16];
+-  int last = -1;
+-#pragma unroll
+-  for (int j = 0; j < 16; ++j) {
+-    p[j] = (base + j < row_cnt) ? positions[first + j] : -1;
+-    last = max(last, p[j]);
+-  }
++  // Positions need not be monotonic. Avoid a dynamically indexed
++  // thread-local array by computing the tile maximum across the warp.
++  const int here = lane < 16 && base + lane < row_cnt ? positions[first + lane] : -1;
++  const int last = __reduce_max_sync(0xffffffffu, here);
+   if (last < topk || blockIdx.x * 64 > last) return;
+   const int64_t slot = (int64_t)slot_ids[first] * max_seq;
+ 
+-  __shared__ uint32_t sQ[128][33];
++  // Queries have reached registers when the key pipeline starts.
++  __shared__ union Scratch {
++    uint32_t q[128][33];
++    uint4 k[2][64][8];
++  } scratch;
++  auto& sQ = scratch.q;
+   __shared__ float sWQ[128];
+-  __shared__ uint32_t sK[64][33];
+-  __shared__ float sKs[64];
++  // Adapt TensorFold #10918 to P25's packed E4M3 MMA layout. A row has
++  // eight 16-byte sectors. The low row bits permute the sector banks.
++  auto& sK = scratch.k;
++  __shared__ float sKs[2][64];
++  const int stride = gridDim.x * 64;
++  auto stage = [&](int tile, int buf) {
++    const int sector = tid & 7;
++#pragma unroll
++    for (int kh = 0; kh < 2; ++kh) {
++      const int row = kh * 32 + (tid >> 3);
++      const int tk = tile + row;
++      const int64_t src = slot + min(tk, last);
++      const auto* in = reinterpret_cast<const uint4*>(k_idx_pool + src * 128) + sector;
++      const unsigned addr = __cvta_generic_to_shared(&sK[buf][row][sector ^ (row & 7)]);
++      asm volatile("cp.async.cg.shared.global [%0], [%1], 16, %2;" ::
++                   "r"(addr), "l"(in), "r"(tk <= last ? 16 : 0) : "memory");
++    }
++    if (tid < 64)
++      sKs[buf][tid] = tile + tid <= last ? __ldg(ks_idx_pool + slot + tile + tid) : 0.f;
++    asm volatile("cp.async.commit_group;" ::: "memory");
++  };
+ 
+   for (int row = warp; row < 128; row += 8) {
+     const int j = row >> 3;
+     const int h = row & 7;
+-    if (p[j] >= topk) {
++    if (__shfl_sync(0xffffffffu, here, j) >= topk) {
+       const __nv_bfloat16* qp = q_idx + (int64_t)(first + j) * 1024 + h * 128;
+       const uint2 raw = __ldg(reinterpret_cast<const uint2*>(qp) + lane);
+       const __nv_bfloat162* p2 = reinterpret_cast<const __nv_bfloat162*>(&raw);
+       const float2 f0 = __bfloat1622float2(p2[0]);
+@@ -360,9 +381,10 @@ __device__ __forceinline__ void ml5_dsa_index_score_tc_fp8_impl(
+ 
+   const int wm = warp;
+   const int q0 = wm * 2;
+   const int q1 = wm * 2 + 1;
+-  const int p0 = p[q0], p1 = p[q1];
++  const int p0 = __shfl_sync(0xffffffffu, here, q0);
++  const int p1 = __shfl_sync(0xffffffffu, here, q1);
+   const float wq0 = sWQ[q0 * 8 + g];
+   const float wq1 = sWQ[q1 * 8 + g];
+ 
+   uint32_t a0[4], a1[4], a2[4], a3[4];
+@@ -373,49 +395,37 @@ __device__ __forceinline__ void ml5_dsa_index_score_tc_fp8_impl(
+     a2[ks] = sQ[q0 * 8 + g][ks * 8 + tid4 + 4];
+     a3[ks] = sQ[q1 * 8 + g][ks * 8 + tid4 + 4];
+   }
+ 
+-  for (int t0 = blockIdx.x * 64; t0 <= last; t0 += gridDim.x * 64) {
+-    const int k_u4 = tid & 7;
+-#pragma unroll
+-    for (int kh = 0; kh < 2; ++kh) {
+-      const int k_row = kh * 32 + (tid >> 3);
+-      const int tk = t0 + k_row;
+-      if (tk <= last) {
+-        const uint4 raw = __ldg(reinterpret_cast<const uint4*>(k_idx_pool + (slot + tk) * 128) + k_u4);
+-        sK[k_row][k_u4 * 4 + 0] = raw.x;
+-        sK[k_row][k_u4 * 4 + 1] = raw.y;
+-        sK[k_row][k_u4 * 4 + 2] = raw.z;
+-        sK[k_row][k_u4 * 4 + 3] = raw.w;
+-        if (k_u4 == 0) sKs[k_row] = __ldg(ks_idx_pool + slot + tk);
+-      } else {
+-        sK[k_row][k_u4 * 4 + 0] = 0u;
+-        sK[k_row][k_u4 * 4 + 1] = 0u;
+-        sK[k_row][k_u4 * 4 + 2] = 0u;
+-        sK[k_row][k_u4 * 4 + 3] = 0u;
+-        if (k_u4 == 0) sKs[k_row] = 0.0f;
+-      }
+-    }
++  __syncthreads();  // all reads of scratch.q must finish before scratch.k
++  stage(blockIdx.x * 64, 0);
++  int buf = 0;
++  for (int t0 = blockIdx.x * 64; t0 <= last; t0 += stride, buf ^= 1) {
++    asm volatile("cp.async.wait_group 0;" ::: "memory");
++    // All warps have finished reading the previous tile before reuse.
+     __syncthreads();
+-
++    if (t0 + stride <= last) stage(t0 + stride, buf ^ 1);
++    const unsigned tile_addr = __cvta_generic_to_shared(&sK[buf][0][0]);
+ #pragma unroll
+     for (int nb = 0; nb < 4; ++nb) {
+       const int k_off = nb * 16;
+       float d00 = 0.f, d01 = 0.f, d02 = 0.f, d03 = 0.f;
+       float d10 = 0.f, d11 = 0.f, d12 = 0.f, d13 = 0.f;
+-      const int kn0 = k_off + g;
+-      const int kn1 = k_off + 8 + g;
++      // Each group of eight lanes supplies the addresses for one 8x8
++      // b16 matrix (four packed FP8 bytes per 32-bit register).
++      const int key_row = k_off + (lane & 7) + ((lane >> 4) * 8);
+ #pragma unroll
+       for (int ks = 0; ks < 4; ++ks) {
+-        const uint32_t b00 = sK[kn0][ks * 8 + tid4];
+-        const uint32_t b01 = sK[kn0][ks * 8 + tid4 + 4];
++        const unsigned offset = key_row * 128 + ((2 * ks + ((lane >> 3) & 1)) ^ (key_row & 7)) * 16;
++        uint32_t b00, b01, b10, b11;
++        asm volatile("ldmatrix.sync.aligned.m8n8.x4.shared.b16 {%0,%1,%2,%3}, [%4];"
++                     : "=r"(b00), "=r"(b01), "=r"(b10), "=r"(b11)
++                     : "r"(tile_addr + offset) : "memory");
+         asm volatile(
+           "mma.sync.aligned.m16n8k32.row.col.f32.e4m3.e4m3.f32 "
+           "{%0, %1, %2, %3}, {%4, %5, %6, %7}, {%8, %9}, {%0, %1, %2, %3};"
+           : "+f"(d00), "+f"(d01), "+f"(d02), "+f"(d03)
+           : "r"(a0[ks]), "r"(a1[ks]), "r"(a2[ks]), "r"(a3[ks]), "r"(b00), "r"(b01));
+-        const uint32_t b10 = sK[kn1][ks * 8 + tid4];
+-        const uint32_t b11 = sK[kn1][ks * 8 + tid4 + 4];
+         asm volatile(
+           "mma.sync.aligned.m16n8k32.row.col.f32.e4m3.e4m3.f32 "
+           "{%0, %1, %2, %3}, {%4, %5, %6, %7}, {%8, %9}, {%0, %1, %2, %3};"
+           : "+f"(d10), "+f"(d11), "+f"(d12), "+f"(d13)
+@@ -454,14 +464,13 @@ __device__ __forceinline__ void ml5_dsa_index_score_tc_fp8_impl(
+       const int col = k_off + tid4 * 2 + int(odd) + (high ? 8 : 0);
+       const int pos = second ? p1 : p0;
+       const int row = base + (second ? q1 : q0);
+       if (pos >= topk && t0 + col <= pos) {
+-        const float result = sum * sKs[col];
++        const float result = sum * sKs[buf][col];
+         scores_out[(int64_t)row * max_seq + t0 + col] = result;
+         if (histogram) atomicAdd(&histogram[row * 4096 + (ml5_f32_to_ordered_u32(result) >> 20)], 1u);
+       }
+     }
+-    __syncthreads();
+   }
+ }
+ 
+ __global__ void __launch_bounds__(256) tf_ml5_dsa_index_score_tc_fp8(

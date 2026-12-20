@@ -25,6 +25,32 @@ class RecipeTests(unittest.TestCase):
         for script in ROOT.glob('*.sh'):
             subprocess.run(['bash', '-n', str(script)], check=True)
 
+    def test_p25_build_options(self):
+        def select(trial='off', columns='0'):
+            return subprocess.run(
+                ['bash', '-euc', 'source tools/p25-patches.sh; printf "%s\\n" "${patch_list[@]}"'],
+                cwd=ROOT, capture_output=True, text=True,
+                env=dict(PATH=os.environ['PATH'], BLACKWELL_TRIAL=trial, K5_COLUMNS=columns))
+
+        series = sorted((ROOT/'patches/p25').glob('*.patch'))
+        self.assertTrue(series)
+        for trial in ('off', 'attention', 'compact', 'projection', 'experts'):
+            for columns in ('0', '1'):
+                result = select(trial, columns)
+                if columns == '1' and trial != 'off':
+                    self.assertNotEqual(result.returncode, 0)
+                    continue
+                self.assertEqual(result.returncode, 0, result.stderr)
+                expected = series.copy()
+                if columns == '1':
+                    expected.append(ROOT/'patches/optional/k5-columns.patch')
+                elif trial != 'off':
+                    expected.append(ROOT/f'patches/optional/blackwell-{trial}.patch')
+                self.assertEqual(list(map(Path, result.stdout.splitlines())), expected)
+                self.assertTrue(all(path.is_file() for path in expected))
+        self.assertNotEqual(select('unknown').returncode, 0)
+        self.assertNotEqual(select(columns='2').returncode, 0)
+
     def test_engine_profiles(self):
         with tempfile.TemporaryDirectory(dir='/tmp') as tmp:
             shutil.copy(ROOT/'config.sh', tmp)
