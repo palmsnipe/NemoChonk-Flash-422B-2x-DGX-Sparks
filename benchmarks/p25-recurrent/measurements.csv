@@ -1,0 +1,9 @@
+build,case,tokens,restored,recomputed,ttft_s,retrieval_correct,decode_tps_192
+fixed,cold,276555,0,276555,143.134,1,
+fixed,repeat,276555,276555,0,0.009,1,
+fixed,suffix-edit,276587,61440,215147,116.269,,33.854
+rolling,cold,276555,0,276555,147.228,1,
+rolling,repeat,276555,276555,0,0.014,1,
+rolling,suffix-edit,276587,276480,107,0.476,,37.37
+rolling,changed-code,276555,264192,12363,7.88,1,
+rolling,original-code,276555,264192,12363,7.846,1,

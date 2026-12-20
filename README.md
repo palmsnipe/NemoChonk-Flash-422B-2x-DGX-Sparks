@@ -13,6 +13,8 @@ Serve **NemoChonk-Flash-422B-A24B-Preview** with four independent sessions over 
 
 ## Performance on two DGX Sparks
 
+[Rolling recurrent checkpoints](benchmarks/p25-recurrent/README.md) cut time to first token from **116.27 s to 0.48 s** when editing the end of a 276K prompt. The server recomputed 107 tokens instead of 215,147 with the same checkpoint memory. A cold load measured 147.23 s versus 143.13 s before. The benefit depends on the location of the edit. Rebuild the server on both ranks to use this policy.
+
 The [sparse scoring and exact top-K update](benchmarks/p25-sparse/README.md) reduced combined GPU time for these two kernels by **14.9% at 128K** and **36.1% at 1M** on synthetic 64-row tiles. At 128K, cold time to first token measured **61.13 s** versus 62.57 s on the [previous W2 build](benchmarks/p25-fusion/README.md). A full cache hit took 6 ms. Mean cold four-client TTFT rose from 16.40 s to 17.40 s.
 
 Short-prompt median aggregate decode measured **30.20, 52.70 and 73.35 tok/s** with one, two and four clients. These medians were lower than the previous 32.22, 54.10 and 79.44. The short prompts stay below the sparse selection threshold. See the [per-run data](benchmarks/p25-sparse/decode.csv) for sampling variability. Rebuild the server and CUDA module together on both Sparks when upgrading.
