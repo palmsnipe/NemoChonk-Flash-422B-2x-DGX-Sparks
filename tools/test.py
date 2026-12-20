@@ -125,7 +125,15 @@ class RecipeTests(unittest.TestCase):
                     with self.assertRaisesRegex(RuntimeError, 'cached tokens'):
                         check_context.check('http://localhost', 'probe', cached)
 
+    def test_ledger_sizes(self):
+        for ctx in bench.CONTEXTS:
+            approximate = check_context.ENTRIES[ctx]*90+75
+            self.assertLess(approximate+72+128, ctx)
+            self.assertGreater(approximate, 0.98*ctx)
+        self.assertEqual(90*check_context.ENTRIES[131072]+75, 131025)
+
     def test_distinct_prompts(self):
+        self.assertEqual(len({bench.report(i) for i in range(4)}), 4)
         self.assertEqual(len({bench.prompt(i, True, 203601) for i in range(4)}), 4)
 
 

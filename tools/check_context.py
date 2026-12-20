@@ -7,13 +7,13 @@ import time
 import urllib.request
 
 from bench import HTTP, metrics
-from health import MODEL, validate
+from health import CONTEXTS, MODEL, validate
 
 CODES = ('OCHRE-7083', 'MARINE-1852', 'SIERRA-9267')
 
 
 # Three tokens per ledger entry with the pinned Tekken tokenizer, plus template overhead.
-ENTRIES = {524288: 5760, 622592: 6860, 1048576: 11590}
+ENTRIES = {131072: 1455, 524288: 5760, 622592: 6860, 1048576: 11590}
 
 
 def ledger(seed, context=622592):
@@ -27,7 +27,7 @@ def ledger(seed, context=622592):
             + '\nWhat are the shipping codes, green first then red then blue?')
 
 
-def check(base, prompt, cached, context=622592):
+def check(base, prompt, cached, context=622592, probe=None):
     with HTTP.open(base + '/health', timeout=10) as r:
         h = json.load(r)
     validate(h, context, idle=True)
@@ -68,16 +68,18 @@ def check(base, prompt, cached, context=622592):
     correct = tuple(re.findall(r'[A-Z]+-[0-9]{4}', ''.join(text))) == CODES
     print(json.dumps(dict(prompt_tokens=tokens, reused=hits, ttft_s=round(first-start, 3),
                           correct=correct)), flush=True)
-    if abs(tokens - (90*ENTRIES[context]+75)) > 128 or hits != (tokens if cached else 0) or not correct:
+    if abs(tokens - (90*ENTRIES[probe or context]+75)) > 128 or hits != (tokens if cached else 0) or not correct:
         raise RuntimeError('Check prompt size, cached tokens and retrieved codes')
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--base', default='http://127.0.0.1:8888')
-    parser.add_argument('--context', type=int, choices=tuple(ENTRIES), default=622592)
+    parser.add_argument('--context', type=int, choices=CONTEXTS, default=622592)
     parser.add_argument('--seed', type=int, default=71153)
+    parser.add_argument('--probe-128k', action='store_true', help='Use a shorter ledger on the same profile')
     args = parser.parse_args()
-    prompt = ledger(args.seed, args.context)
+    size = 131072 if args.probe_128k else args.context
+    prompt = ledger(args.seed, size)
     for cached in (False, True):
-        check(args.base.rstrip('/'), prompt, cached, args.context)
+        check(args.base.rstrip('/'), prompt, cached, args.context, size)

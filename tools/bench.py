@@ -15,6 +15,12 @@ TOPICS = ('how sailboats can travel upwind', 'the geology of Iceland',
 HTTP = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
+def report(i):
+    topic = ('moons of Jupiter', 'early computers', 'methods of food preservation', 'types of clouds')[i]
+    return (f'Write a detailed report about {topic}. Use at least 1200 words, '
+            'and begin with a numbered table of contents.')
+
+
 def prompt(i, long, seed):
     task = (f'Write a detailed essay about {TOPICS[i]}, including concrete examples. '
             'Continue until the output limit.')
@@ -33,10 +39,10 @@ def metrics(base):
 
 
 def stream(args, index, barrier):
-    content = prompt(index, args.long, args.seed)
+    content = report(index) if args.report else prompt(index, args.long, args.seed)
     body = dict(model=MODEL, messages=[dict(role='user', content=content)],
-                stream=True, temperature=1.0, top_p=1.0, min_p=0.005,
-                enable_thinking=True, max_tokens=args.tokens,
+                stream=True, temperature=0.01 if args.report else 1.0, top_p=1.0, min_p=0.005,
+                enable_thinking=not args.report, max_tokens=args.tokens,
                 stream_options={'include_usage': True})
     req = urllib.request.Request(args.base + '/v1/chat/completions',
                                  json.dumps(body).encode(), {'Content-Type': 'application/json'})
@@ -63,6 +69,8 @@ def stream(args, index, barrier):
     end = time.monotonic()
     if not (usage and finish and first):
         raise RuntimeError('Missing content, usage or finish reason')
+    if args.report and usage['completion_tokens'] != args.tokens:
+        raise RuntimeError('Report finished before the requested output length')
     if args.long and abs(usage['prompt_tokens'] - 131072) > 100:
         raise RuntimeError('Unexpected prompt size')
     return dict(prompt=usage['prompt_tokens'], tokens=usage['completion_tokens'],
@@ -93,7 +101,9 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--base', default='http://127.0.0.1:8888')
     parser.add_argument('--context', type=int, choices=CONTEXTS, default=524288)
-    parser.add_argument('--long', action='store_true')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--long', action='store_true')
+    mode.add_argument('--report', action='store_true', help='Short prompts at temperature 0.01 without thinking')
     parser.add_argument('--seed', type=int, default=203601)
     parser.add_argument('--tokens', type=int, default=400)
     parser.add_argument('waves', nargs='+', type=int, choices=[1, 2, 3, 4])
