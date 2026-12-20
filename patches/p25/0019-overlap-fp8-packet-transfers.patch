@@ -1,0 +1,169 @@
+diff --git a/p25/src/src/families/mistral5/cuda_engine.zig b/p25/src/src/families/mistral5/cuda_engine.zig
+index 43325d4..3b920cc 100644
+--- a/p25/src/src/families/mistral5/cuda_engine.zig
++++ b/p25/src/src/families/mistral5/cuda_engine.zig
+@@ -145,6 +145,8 @@ pub const Engine = struct {
+     options: astra.Options = .{},
+     cache: astra.WeightCache = .{},
+     branch: astra.Branch = .{},
++    // Stream and two events only. No new packet or GEMM allocations.
++    packet_lane: astra.Branch = .{},
+     dsa_start: usize = 0,
+     route_layer: usize = 0,
+     layer_samples: [128]LayerSample = @splat(.{}),
+@@ -426,6 +428,8 @@ pub const Engine = struct {
+         const stage = try envChoice("TF_M5_PREFILL_STAGE", 0);
+         const batch_verify = try envChoice("TF_M5_BATCH_VERIFY", 0);
+         const group_kv = try envChoice("TF_M5_GROUP_KV", 0);
++        const packets = try envChoice("TF_M5_PACKET_PIPELINE", 0);
++        if (packets > 1 or (packets != 0 and ar_fp8 == 0)) return error.BadExperimentFlag;
+         const pipeline = try envChoice("TF_M5_EXPERT_PIPELINE", 0);
+         const adaptive_shared = try envChoice("TF_M5_ADAPTIVE_SHARED", 0);
+         if (adaptive_shared > 1 or pipeline > 3) return error.BadExperimentFlag;
+@@ -472,7 +476,7 @@ pub const Engine = struct {
+         }, .{
+             .exl3_prefill_mode = exl3_prefill_mode,
+             .moe_prefill_tile = moe_prefill_tile,
+-            .shortcut_overlap = options.overlap,
++            .shortcut_overlap = options.overlap | (packets << 3),
+             .reserved0 = rebalance | (shard << 1) | (stage << 2) | (batch_verify << 3) | (group_kv << 4) | (pipeline << 5) | (adaptive_shared << 7),
+             .fast_paths = tp_comm.pathFlags(.{
+                 effective_fp8, ar2_overlap != 0, startup != 0, ar_fp8 != 0,
+@@ -766,6 +770,12 @@ pub const Engine = struct {
+             try self.comm.sendRecvBytes(self.stream, self.ar_fp8_send, self.ar_fp8_recv, 256);
+             try self.cuda.syncStream(self.stream);
+         }
++        if (packets != 0) {
++            self.packet_lane.stream = try self.cuda.createStreamWithPriority(true);
++            try cuda_api.check(self.cuda.cuEventCreate(&self.packet_lane.ready, 2));
++            try cuda_api.check(self.cuda.cuEventCreate(&self.packet_lane.done, 2));
++            try self.checkPackets();
++        }
+         self.sampled_shortlist = sampled_shortlist != 0;
+         if (exl3_prefill_mode != 0 or moe_prefill_tile != 0 or self.moe_mxfp8 or self.wide_bf16 or self.dsa_tc_fp8 or self.b1_unrot != 0 or self.b1_fused_act or self.b1_fused_amax or self.b1_autotune or self.mqa_f16 or self.gdp_fused or self.gdp_wy or self.ar2_overlap or self.stream_prio or self.ar_fp8) {
+             std.debug.print("Prefill fast paths active on rank {d}: exl3_mode={d} (min_b={d}), moe_tile={d}, moe_mxfp8={}, wide_bf16={}, dsa_tc_fp8={}, b1_unrot={d}, b1_fused_act={}, b1_fused_amax={}, b1_autotune={}, mqa_f16={}, gdp_fused={}, gdp_wy={}, ar2_overlap={}, stream_prio={}, ar_fp8={}, sampled_shortlist={}\n", .{
+@@ -864,6 +874,10 @@ pub const Engine = struct {
+     }
+ 
+     pub fn deinit(self: *Engine) void {
++        if (self.packet_lane.stream != null) {
++            self.cuda.syncStream(self.stream) catch {};
++            self.packet_lane.release(self);
++        }
+         if (self.branch.stream != null) {
+             self.cuda.syncStream(self.stream) catch {};
+             self.branch.release(self);
+@@ -1921,6 +1935,13 @@ pub const Engine = struct {
+         const pkt_bytes = half + n_blks * 2;
+         if (half == 0 or half > stride or half % 64 != 0 or pkt_bytes > self.ar_fp8_cap)
+             return error.InvalidReductionRange;
++        if (self.packet_lane.stream != null and half >= 4 * 1024 * 1024 and half % 128 == 0)
++            return self.pairPipeline(dev_ptr, stride, half);
++        return self.serialPair(dev_ptr, stride, half, pkt_bytes);
++    }
++
++    fn serialPair(self: *Engine, dev_ptr: CUdeviceptr, stride: usize, half: usize, pkt_bytes: usize) !void {
++        const n_blks = half >> 6;
+         const gx: u32 = @intCast((n_blks + 7) >> 3);
+         const my_off: usize = @as(usize, self.tp.rank) * stride * 2;
+         const peer_off: usize = @as(usize, 1 - self.tp.rank) * stride * 2;
+@@ -1953,6 +1974,99 @@ pub const Engine = struct {
+         }
+     }
+ 
++    const Packet = struct {
++        mine: CUdeviceptr,
++        peer: CUdeviceptr,
++        send: CUdeviceptr,
++        recv: CUdeviceptr,
++        size: usize,
++        count: i64,
++
++        fn launch(p: Packet, eng: *Engine, stream: CUstream, comptime op: enum { pack, add, unpack }) !void {
++            var x = p;
++            const grid: u32 = @intCast((x.count + 511) >> 9);
++            const k = switch (op) {
++                .pack => eng.k.ar_fp8_quant,
++                .add => eng.k.ar_fp8_add_requant,
++                .unpack => eng.k.ar_fp8_dequant,
++            };
++            var args = switch (op) {
++                .pack => [_]?*anyopaque{ &x.peer, &x.send, &x.count },
++                .add => [_]?*anyopaque{ &x.mine, &x.recv, &x.send, &x.count },
++                .unpack => [_]?*anyopaque{ &x.peer, &x.recv, &x.count },
++            };
++            try eng.cuda.launchOn(stream, k, .{ grid, 1, 1 }, .{ 256, 1, 1 }, 0, &args);
++        }
++    };
++
++    // Worker launches are queued before their companion exchange. Capture
++    // both events before inserting either wait to avoid a dependency cycle.
++    fn exchangePacket(self: *Engine, p: Packet) !void {
++        const lane = &self.packet_lane;
++        try cuda_api.check(self.cuda.cuEventRecord(lane.done, lane.stream));
++        try self.comm.sendRecvBytes(self.stream, p.send, p.recv, p.size);
++        try lane.fork(self);
++        try lane.join(self);
++    }
++
++    // Two independent chunks of the same rank-owned half. The packet cut
++    // is always between complete 64-element FP8 scale blocks.
++    fn pairPipeline(self: *Engine, ptr: CUdeviceptr, stride: usize, half: usize) !void {
++        const count = half / 2;
++        const bytes = count + count / 32;
++        const lane = &self.packet_lane;
++        errdefer self.cuda.syncStream(lane.stream) catch {};
++        var packets: [2]Packet = undefined;
++        for (&packets, 0..) |*p, i| p.* = .{
++            .mine = ptr + 2 * (self.tp.rank * stride + i * count),
++            .peer = ptr + 2 * ((1 - self.tp.rank) * stride + i * count),
++            .send = self.ar_fp8_send + i * bytes,
++            .recv = self.ar_fp8_recv + i * bytes,
++            .count = @intCast(count),
++            .size = bytes,
++        };
++        const a = packets[0];
++        const b = packets[1];
++        try a.launch(self, self.stream, .pack);
++        try lane.fork(self);
++        try b.launch(self, lane.stream, .pack);
++        try self.exchangePacket(a);
++        try a.launch(self, lane.stream, .add);
++        try self.exchangePacket(b);
++        try b.launch(self, lane.stream, .add);
++        try self.exchangePacket(a);
++        try a.launch(self, lane.stream, .unpack);
++        try self.exchangePacket(b);
++        try b.launch(self, self.stream, .unpack);
++    }
++
++    // Exercise both ranks with finite, rank-specific BF16 patterns in the
++    // existing scratch arena before graph capture or serving any requests.
++    fn checkPackets(self: *Engine) !void {
++        const ptr = self.tp_moe_buf;
++        const half: usize = 4 * 1024 * 1024 + 128;
++        const bytes = half * 4;
++        if (half + half / 32 > self.ar_fp8_cap or self.options.capacity() * (@as(usize, self.cfg.dim) + self.cfg.moe.expert_latent_dim) < 2 * half)
++            return error.InvalidReductionRange;
++        const buf = try self.a.alloc(u8, bytes);
++        defer self.a.free(buf);
++        var reference: [32]u8 = undefined;
++        for (0..3) |pass| {
++            var rng = std.Random.DefaultPrng.init(0x531a + @as(u64, self.tp.rank));
++            rng.random().bytes(buf);
++            for (0..bytes / 2) |i| buf[i * 2 + 1] = (buf[i * 2 + 1] & 0x83) | 0x3c;
++            try self.cuda.htod(ptr, buf);
++            try self.cuda.sync();
++            if (pass == 0) try self.serialPair(ptr, half, half, half + half / 32) else try self.pairPipeline(ptr, half, half);
++            try self.cuda.syncStream(self.stream);
++            try self.cuda.dtoh(buf, ptr);
++            var digest: [32]u8 = undefined;
++            std.crypto.hash.sha2.Sha256.hash(buf, &digest, .{});
++            if (pass == 0) reference = digest else if (!std.mem.eql(u8, &reference, &digest)) return error.PacketMismatch;
++        }
++        std.debug.print("[P25] FP8 packet check passed on rank {d}\n", .{self.tp.rank});
++    }
++
+     pub fn recordMoeWeights(self: *Engine, m: *const types.MoeWeights, B: i32, dim: i32) !void {
+         return types.recordMoeWeights(self, m, B, dim);
+     }

@@ -52,18 +52,27 @@ else
 fi
 case "$PROJECTION_CACHE_MIB" in
     1024|1536|2048) ;;
-    *) echo 'PROJECTION_CACHE_MIB must be 1024, 1536 or 2048 on P25.' >&2; return 1 ;;
+    6144) [[ "$KV_SHARD:$CONTEXT" == 1:524288 ]] || { echo '6 GiB requires the sharded 512K profile.' >&2; return 1; } ;;
+    *) echo 'Invalid projection cache size.' >&2; return 1 ;;
 esac
 GROUP_KV=${GROUP_KV:-$PREFILL_STAGE}
 if [[ ! "$GROUP_KV" =~ ^[01]$ || ( "$GROUP_KV" == 1 && "$PREFILL_STAGE" != 1 ) ]]; then
     echo 'GROUP_KV must be 0 or 1. Grouped transfers require PREFILL_STAGE=1.' >&2
     return 1
 fi
-# 0 = original join, 1 = late join, 2 = late join + pipelined FP8 exchange.
+# 0 = original join, 1 = late join, 2 = split exchange, 3 = earlier GDP fork and join after shared W1.
 EXPERT_PIPELINE=${EXPERT_PIPELINE:-0}
 ADAPTIVE_SHARED=${ADAPTIVE_SHARED:-0}
-[[ "$EXPERT_PIPELINE" =~ ^[012]$ ]] || { echo 'EXPERT_PIPELINE must be 0, 1 or 2.' >&2; return 1; }
+[[ "$EXPERT_PIPELINE" =~ ^[0123]$ ]] || { echo 'EXPERT_PIPELINE must be 0, 1, 2 or 3.' >&2; return 1; }
 [[ "$ADAPTIVE_SHARED" =~ ^[01]$ ]] || { echo 'ADAPTIVE_SHARED must be 0 or 1.' >&2; return 1; }
+# Use auto by default so NCCL picks its own network channel count.
+NET_CHANNELS=${NET_CHANNELS:-auto}
+case "$NET_CHANNELS" in
+    auto|4|8) ;;
+    *) echo 'NET_CHANNELS must be auto, 4 or 8.' >&2; return 1 ;;
+esac
+PACKET_PIPELINE=${PACKET_PIPELINE:-0}
+[[ "$PACKET_PIPELINE" =~ ^[01]$ ]] || { echo 'PACKET_PIPELINE must be 0 or 1.' >&2; return 1; }
 BATCH_VERIFY=${BATCH_VERIFY:-1}
 [[ "$BATCH_VERIFY" =~ ^[01]$ ]] || { echo 'BATCH_VERIFY must be 0 or 1.' >&2; return 1; }
 P25_PROFILE=${P25_PROFILE:-0}

@@ -45,10 +45,16 @@ class RecipeTests(unittest.TestCase):
             shutil.copy(ROOT/'local.sh.example', Path(tmp)/'local.sh')
             env = dict(HOME=os.environ['HOME'], PATH=os.environ['PATH'], PROFILE='max-context')
             for options, expected in [
-                ({}, '1 1 0 0 0'),
-                (dict(PROFILE='standard'), '1 0 0 0 0'),
-                (dict(BATCH_VERIFY='0', GROUP_KV='0', P25_PROFILE='1', EXPERT_PIPELINE='2', ADAPTIVE_SHARED='1'), '0 0 1 2 1'),
-                (dict(EXPERT_PIPELINE='3'), None),
+                ({}, '1 1 0 0 0 0'),
+                (dict(PROFILE='standard'), '1 0 0 0 0 0'),
+                (dict(BATCH_VERIFY='0', GROUP_KV='0', P25_PROFILE='1', EXPERT_PIPELINE='2', ADAPTIVE_SHARED='1'), '0 0 1 2 1 0'),
+                (dict(EXPERT_PIPELINE='3', PACKET_PIPELINE='1'), '1 1 0 3 0 1'),
+                (dict(EXPERT_PIPELINE='4'), None),
+                (dict(NET_CHANNELS='8'), '1 1 0 0 0 0'),
+                (dict(NET_CHANNELS='0'), None),
+                (dict(NET_CHANNELS='8 9'), None),
+                (dict(PACKET_PIPELINE='yes'), None),
+                (dict(PACKET_PIPELINE='2'), None),
                 (dict(ADAPTIVE_SHARED='true'), None),
                 (dict(PROFILE='standard', GROUP_KV='1'), None),
                 (dict(PREFILL_STAGE='0', GROUP_KV='1'), None),
@@ -58,7 +64,7 @@ class RecipeTests(unittest.TestCase):
             ]:
                 with self.subTest(options=options):
                     proc = subprocess.run(['bash', '-euc', 'source ./config.sh; '
-                        'echo "$BATCH_VERIFY $GROUP_KV $P25_PROFILE $EXPERT_PIPELINE $ADAPTIVE_SHARED"'],
+                        'echo "$BATCH_VERIFY $GROUP_KV $P25_PROFILE $EXPERT_PIPELINE $ADAPTIVE_SHARED $PACKET_PIPELINE"'],
                         cwd=tmp, env=env | options, text=True, capture_output=True)
                     if expected is None:
                         self.assertNotEqual(proc.returncode, 0)
@@ -114,6 +120,9 @@ class RecipeTests(unittest.TestCase):
                 (dict(PROFILE='max-context', PROJECTION_CACHE_MIB='1536'), '1 1048576 1 117 1 1536'),
                 (dict(PROFILE='max-context', PROJECTION_CACHE_MIB='2048'), '1 1048576 1 117 1 2048'),
                 (dict(PROFILE='performance', PREFILL_STAGE='0', PROJECTION_CACHE_MIB='1024'), '1 524288 1 117 0 1024'),
+                (dict(PROFILE='performance', PROJECTION_CACHE_MIB='6144'), '1 524288 1 117 1 6144'),
+                (dict(PROFILE='standard', PROJECTION_CACHE_MIB='6144'), None),
+                (dict(PROFILE='max-context', PROJECTION_CACHE_MIB='6144'), None),
                 (dict(PROFILE='mistyped'), None),
                 (dict(MTP_SINGLE_GRAPH='1'), None),
                 (dict(PROFILE='standard', PREFILL_STAGE='1'), None),

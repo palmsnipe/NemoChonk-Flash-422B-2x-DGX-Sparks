@@ -36,7 +36,12 @@ if ! grep -aqF TF_M5_ADAPTIVE_SHARED runtime/mistral5-server-tp2.dual; then
     echo 'P25 scheduling support missing. Rebuild the engine and sync both ranks.' >&2
     exit 1
 fi
-fast=(-e TF_M5_EXPERT_PIPELINE="$EXPERT_PIPELINE"
+if [[ "$PACKET_PIPELINE" == 1 || "$EXPERT_PIPELINE" == 3 || "$PROJECTION_CACHE_MIB" == 6144 ]] && ! grep -aqF TF_M5_PACKET_PIPELINE runtime/mistral5-server-tp2.dual; then
+    echo 'Rebuild and sync the P25 server before enabling the new options.' >&2
+    exit 1
+fi
+fast=(-e TF_M5_PACKET_PIPELINE="$PACKET_PIPELINE"
+      -e TF_M5_EXPERT_PIPELINE="$EXPERT_PIPELINE"
       -e TF_M5_ADAPTIVE_SHARED="$ADAPTIVE_SHARED"
       -e TF_M5_GROUP_KV="$GROUP_KV"
       -e TF_M5_BATCH_VERIFY="$BATCH_VERIFY"
@@ -48,6 +53,9 @@ fast=(-e TF_M5_EXPERT_PIPELINE="$EXPERT_PIPELINE"
       -e TF_M5_GDP_FUSED=1 -e TF_M5_GDP_WY=1 -e TF_M5_AR_FP8=1
       -e TF_M5_AR2_OVERLAP=0 -e TF_M5_STREAM_PRIO=1
       -e TF_M5_SAMPLED_TOPP_SPEC="$SAMPLED_TOPP_SPEC")
+if [[ "$NET_CHANNELS" != auto ]]; then
+    fast+=(-e NCCL_NCHANNELS_PER_NET_PEER="$NET_CHANNELS")
+fi
 name="nemochonk-p24-rank$rank"
 ./memguard.sh start "$name" "$MEMGUARD_GIB" "$PWD/logs/memguard.log" "$PWD/memguard.pid" 4 "$MEMGUARD_HARD_GIB"
 if ! docker run --label "nemochonk.recipe=$PWD" -d --name "$name" --gpus all --network host --ipc host \

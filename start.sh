@@ -22,11 +22,11 @@ if ss -ltnH "sport = :$PORT or sport = :$PEER_PORT" | grep -q .; then
   echo "An existing service occupies port $PORT or $PEER_PORT; stop it before starting." >&2
   exit 1
 fi
-echo "Starting $ENGINE: TP=2, $PARALLEL slots, $CONTEXT context each, $budget GiB per-rank budget, 10 GiB boot reserve, KV sharding=$KV_SHARD, prefill staging=$PREFILL_STAGE, MTP=$MTP, shared draft cap=$SHARED_MTP_DEPTH, prefill chunk=$PREFILL_CHUNK, projection cache=$PROJECTION_CACHE_MIB MiB per rank, batch verification=$BATCH_VERIFY, grouped KV=$GROUP_KV, expert pipeline=$EXPERT_PIPELINE, adaptive shared MTP=$ADAPTIVE_SHARED, profiling=$P25_PROFILE."
+echo "Starting $ENGINE: TP=2, $PARALLEL slots, $CONTEXT context each, $budget GiB per-rank budget, 10 GiB boot reserve, KV sharding=$KV_SHARD, prefill staging=$PREFILL_STAGE, MTP=$MTP, shared draft cap=$SHARED_MTP_DEPTH, prefill chunk=$PREFILL_CHUNK, projection cache=$PROJECTION_CACHE_MIB MiB per rank, batch verification=$BATCH_VERIFY, grouped KV=$GROUP_KV, expert pipeline=$EXPERT_PIPELINE, packet pipeline=$PACKET_PIPELINE, network channels=$NET_CHANNELS, adaptive shared MTP=$ADAPTIVE_SHARED, profiling=$P25_PROFILE."
 success=0
 trap 'if (( success == 0 )); then ./stop.sh || true; fi' EXIT
 ./run-rank.sh 0 "$budget"
-ssh -o BatchMode=yes "$WORKER" "PROFILE='${PROFILE:-}' EXPERT_PIPELINE='$EXPERT_PIPELINE' ADAPTIVE_SHARED='$ADAPTIVE_SHARED' GROUP_KV='$GROUP_KV' BATCH_VERIFY='$BATCH_VERIFY' P25_PROFILE='$P25_PROFILE' PROJECTION_CACHE_MIB='$PROJECTION_CACHE_MIB' ENGINE='$ENGINE' SAMPLED_TOPP_SPEC='$SAMPLED_TOPP_SPEC' KV_SHARD='$KV_SHARD' PREFILL_STAGE='$PREFILL_STAGE' CONTEXT='$CONTEXT' PREFILL_LATENCY='$PREFILL_LATENCY' bash '$PWD/run-rank.sh' 1 '$budget'"
+ssh -o BatchMode=yes "$WORKER" "PROFILE='${PROFILE:-}' NET_CHANNELS='$NET_CHANNELS' PACKET_PIPELINE='$PACKET_PIPELINE' EXPERT_PIPELINE='$EXPERT_PIPELINE' ADAPTIVE_SHARED='$ADAPTIVE_SHARED' GROUP_KV='$GROUP_KV' BATCH_VERIFY='$BATCH_VERIFY' P25_PROFILE='$P25_PROFILE' PROJECTION_CACHE_MIB='$PROJECTION_CACHE_MIB' ENGINE='$ENGINE' SAMPLED_TOPP_SPEC='$SAMPLED_TOPP_SPEC' KV_SHARD='$KV_SHARD' PREFILL_STAGE='$PREFILL_STAGE' CONTEXT='$CONTEXT' PREFILL_LATENCY='$PREFILL_LATENCY' bash '$PWD/run-rank.sh' 1 '$budget'"
 for (( attempt=0; attempt<180; attempt++ )); do
   [[ $(docker inspect -f '{{.State.Running}}' nemochonk-p24-rank0) == true ]]
   [[ $(ssh -o BatchMode=yes "$WORKER" "docker inspect -f '{{.State.Running}}' nemochonk-p24-rank1") == true ]]
