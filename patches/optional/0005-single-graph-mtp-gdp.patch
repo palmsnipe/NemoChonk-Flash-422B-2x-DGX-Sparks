@@ -1,6 +1,8 @@
+diff --git a/p24/src/kernels/cuda/mistral5_fast.cuh b/p24/src/kernels/cuda/mistral5_fast.cuh
+index 79c3dbd..613eefb 100644
 --- a/p24/src/kernels/cuda/mistral5_fast.cuh
 +++ b/p24/src/kernels/cuda/mistral5_fast.cuh
-@@ -236,10 +236,8 @@
+@@ -236,10 +236,8 @@ __global__ void __launch_bounds__(512) tf_ml5_gdp_chain_fused(
    float s[4][4];
  #pragma unroll
    for (int j = 0; j < 4; ++j) {
@@ -13,7 +15,7 @@
    }
  
    const int q_dim = n_heads * DK;
-@@ -279,11 +277,10 @@
+@@ -279,11 +277,10 @@ __global__ void __launch_bounds__(512) tf_ml5_gdp_chain_fused(
        // Tree-2 free sibling branch: last step branches from root (snap[0]) instead of step-1!
        const int64_t snap0_s_base = ((int64_t)seq * steps_per_seq * n_heads + hd) * DV * DK;
  #pragma unroll
@@ -29,7 +31,7 @@
        if (q_ch >= 0) {
          const __nv_bfloat16* st = q_conv_snaps + ((int64_t)seq * steps_per_seq * q_dim + q_ch) * 3;
          qc0 = __bfloat162float(st[0]); qc1 = __bfloat162float(st[1]); qc2 = __bfloat162float(st[2]);
-@@ -408,11 +405,9 @@
+@@ -408,11 +405,9 @@ __global__ void __launch_bounds__(512) tf_ml5_gdp_chain_fused(
  #endif
        const int64_t snap_s_base = (((int64_t)seq * steps_per_seq + step) * n_heads + hd) * DV * DK;
  #pragma unroll
@@ -44,7 +46,7 @@
        if (q_ch >= 0) {
          __nv_bfloat16* ds = q_conv_snaps + (((int64_t)seq * steps_per_seq + step) * q_dim + q_ch) * 3;
          ds[0] = __float2bfloat16(qc0); ds[1] = __float2bfloat16(qc1); ds[2] = __float2bfloat16(qc2);
-@@ -431,11 +426,9 @@
+@@ -431,11 +426,9 @@ __global__ void __launch_bounds__(512) tf_ml5_gdp_chain_fused(
  
    // Write final S and conv states back to global pool once.
  #pragma unroll
@@ -59,7 +61,7 @@
    if (q_ch >= 0) {
      __nv_bfloat16* st = q_conv_pool + ((int64_t)sl * q_dim + q_ch) * 3;
      st[0] = __float2bfloat16(qc0); st[1] = __float2bfloat16(qc1); st[2] = __float2bfloat16(qc2);
-@@ -581,6 +574,32 @@
+@@ -581,6 +574,32 @@ __global__ void tf_ml5_gdp_rollback_all(const Ml5RollbackLayer* table,
                    sl, seq, accept_idx, steps_per_seq, n_heads);
  }
  
@@ -92,9 +94,11 @@
  // Packs (cur_tids[S], drafts[0..2][S]) into verify_tids[S*4] and shifts mtp_pos by +1 on GPU (zero CPU sync).
  __global__ void tf_ml5_mtp_advance_step(
      const int32_t* __restrict__ draft_out,
+diff --git a/p24/src/kernels/cuda/mistral5_prefill.cuh b/p24/src/kernels/cuda/mistral5_prefill.cuh
+index 84eaaf0..26fce5c 100644
 --- a/p24/src/kernels/cuda/mistral5_prefill.cuh
 +++ b/p24/src/kernels/cuda/mistral5_prefill.cuh
-@@ -659,15 +659,28 @@
+@@ -659,15 +659,28 @@ __global__ void tf_ml5_sample_topp_bf16(
    if (tid == 0) out_ids[b] = s_idx[0];
  }
  
@@ -131,7 +135,7 @@
    const int tid = threadIdx.x;
    __shared__ float sm[256];
    __shared__ int32_t si[256];
-@@ -676,7 +689,7 @@
+@@ -676,7 +689,7 @@ __global__ void tf_ml5_mtp_verify_sample(
  
    for (int k = 0; k < depth; ++k) {
      const __nv_bfloat16* bl = base_logits + (int64_t)k * V;
@@ -140,37 +144,29 @@
      const int32_t d_id = draft_ids[k];
  
      // Max of base and draft logits.
+diff --git a/p24/src/src/families/mistral5/cuda_engine.zig b/p24/src/src/families/mistral5/cuda_engine.zig
+index ebfaadd..6b1baa0 100644
 --- a/p24/src/src/families/mistral5/cuda_engine.zig
 +++ b/p24/src/src/families/mistral5/cuda_engine.zig
-@@ -121,8 +121,8 @@
+@@ -121,7 +121,7 @@ pub const Engine = struct {
      verify_graphs_short: [MAX_VERIFY_SEQS]?cuda_api.CUgraphExec = @splat(null),
      verify_sampled_graph: ?cuda_api.CUgraphExec = null,
      shared_mtp_cap: u8 = 0,
 -    shared_target_graphs: [MAX_VERIFY_SEQS][2]?cuda_api.CUgraphExec = @splat(@splat(null)),
--    shared_four_short_graphs: [2]?cuda_api.CUgraphExec = @splat(null),
 +    shared_round_graphs: [MAX_VERIFY_SEQS][2]?cuda_api.CUgraphExec = @splat(@splat(null)),
-+    shared_short_graphs: [MAX_VERIFY_SEQS][2]?cuda_api.CUgraphExec = @splat(@splat(null)),
+     shared_short_graphs: [MAX_VERIFY_SEQS][2]?cuda_api.CUgraphExec = @splat(@splat(null)),
      verify_k_graphs: [NGRAM_VERIFY_K]?cuda_api.CUgraphExec = @splat(null),
      verify_k_graphs_short: [NGRAM_VERIFY_K]?cuda_api.CUgraphExec = @splat(null),
-     verify_tree_graphs_short: [NGRAM_VERIFY_K]?cuda_api.CUgraphExec = @splat(null),
-@@ -698,10 +698,12 @@
-         for (self.decode_greedy_graphs) |mg| if (mg) |g| {
-             _ = self.cuda.cuGraphExecDestroy(g);
-         };
--        for (self.shared_four_short_graphs) |mg| if (mg) |g| {
--            _ = self.cuda.cuGraphExecDestroy(g);
--        };
+@@ -718,7 +718,7 @@ pub const Engine = struct {
+                 _ = self.cuda.cuGraphExecDestroy(g);
+             };
+         }
 -        for (self.shared_target_graphs) |pair| {
-+        for (self.shared_short_graphs) |pair| {
-+            for (pair) |mg| if (mg) |g| {
-+                _ = self.cuda.cuGraphExecDestroy(g);
-+            };
-+        }
 +        for (self.shared_round_graphs) |pair| {
              for (pair) |mg| if (mg) |g| {
                  _ = self.cuda.cuGraphExecDestroy(g);
              };
-@@ -785,11 +787,11 @@
+@@ -802,11 +802,11 @@ pub const Engine = struct {
          return exec;
      }
  
@@ -184,7 +180,7 @@
          var graph: cuda_api.CUgraph = undefined;
          try cuda_api.check(self.cuda.cuStreamEndCapture(self.stream, &graph));
          defer _ = self.cuda.cuGraphDestroy(graph);
-@@ -802,7 +804,7 @@
+@@ -819,7 +819,7 @@ pub const Engine = struct {
          if (self.short_decode and self.dsa_indexer_enabled) {
              self.decode_short[0] = try self.shortGraph(1, true);
              self.decode_short[1] = try self.shortGraph(1, false);
@@ -193,20 +189,20 @@
          }
          for (1..self.num_slots + 1) |bs| {
              // Sampled decode graph (writes full logits_buf for top_p / min_p sampling)
-@@ -831,9 +833,9 @@
+@@ -848,9 +848,9 @@ pub const Engine = struct {
                  const depth = mtp_mod.sharedDepth(ns, self.shared_mtp_cap);
                  if (depth == 0) continue;
                  for (0..2) |i| {
 -                    self.shared_target_graphs[ns - 1][i] = try self.captureSharedTarget(ns, depth, i == 0, false);
--                    if (ns == MAX_VERIFY_SEQS and self.short_decode and self.dsa_indexer_enabled) {
--                        self.shared_four_short_graphs[i] = try self.captureSharedTarget(ns, depth, i == 0, true);
+-                    if ((ns == MAX_VERIFY_SEQS or self.kv_shard) and self.short_decode and self.dsa_indexer_enabled) {
+-                        self.shared_short_graphs[ns - 1][i] = try self.captureSharedTarget(ns, depth, i == 0, true);
 +                    self.shared_round_graphs[ns - 1][i] = try self.captureRound(ns, depth, i == 0, false);
 +                    if (self.short_decode and self.dsa_indexer_enabled) {
 +                        self.shared_short_graphs[ns - 1][i] = try self.captureRound(ns, depth, i == 0, true);
                      }
                  }
              }
-@@ -865,15 +867,8 @@
+@@ -882,15 +882,8 @@ pub const Engine = struct {
              try cuda_api.check(self.cuda.cuGraphInstantiateWithFlags(&exec, graph, 0));
              self.verify_graphs[ns - 1] = exec;
          }
@@ -224,9 +220,11 @@
  
          // Zero-draft-cost Suffix N-gram B==1 verify graph (8 tokens in one shot!) + Adaptive verify graphs K=2..8!
          for (2..NGRAM_VERIFY_K + 1) |k| {
+diff --git a/p24/src/src/families/mistral5/cuda_mtp.zig b/p24/src/src/families/mistral5/cuda_mtp.zig
+index 136993b..b2363a5 100644
 --- a/p24/src/src/families/mistral5/cuda_mtp.zig
 +++ b/p24/src/src/families/mistral5/cuda_mtp.zig
-@@ -939,8 +939,74 @@
+@@ -939,8 +939,74 @@ pub fn forwardMtpBatch(
      }
  }
  
@@ -303,7 +301,7 @@
  pub fn forwardSharedMtp(
      self: anytype,
      wire: *const SharedWire,
-@@ -953,13 +1019,12 @@
+@@ -953,13 +1019,12 @@ pub fn forwardSharedMtp(
      const k = depth + 1;
      const rows = n * k;
      const dim_bytes: usize = self.cfg.dim * 2;
@@ -318,7 +316,7 @@
      for (0..n) |i| {
          const slot: usize = @intCast(slots[i]);
          try self.cuda.dtodAsync(self.mtp.h_cur + i * dim_bytes, self.mtp.slot_base_h + slot * dim_bytes, dim_bytes, self.stream);
-@@ -969,7 +1034,7 @@
+@@ -969,7 +1034,7 @@ pub fn forwardSharedMtp(
              v_slots[i * k + j] = slots[i];
              v_pos[i * k + j] = wire.positions[i] + @as(i32, @intCast(j));
          }
@@ -327,7 +325,7 @@
      }
      try self.cuda.htodAsync(self.mtp.d_mtp_slots, std.mem.sliceAsBytes(slots), self.stream);
      try self.cuda.htodAsync(self.mtp.d_mtp_tids, std.mem.sliceAsBytes(wire.tokens[0..n]), self.stream);
-@@ -982,42 +1047,14 @@
+@@ -982,42 +1047,14 @@ pub fn forwardSharedMtp(
      // The short path still writes every indexer key. Mixed or long slots
      // keep the normal sparse projection and score selection kernels.
      const short = self.short_decode and self.dsa_indexer_enabled and sharedShort(wire.positions[0..n], depth, self.cfg.dsa.topk);
@@ -359,7 +357,7 @@
 -    }
 -
 -    self.prefill_skip_dsa_topk = false;
--    const short_graph = if (short and n == MAX_VERIFY_SEQS) self.shared_four_short_graphs[@intFromBool(!greedy)] else null;
+-    const short_graph = if (short) self.shared_short_graphs[n - 1][@intFromBool(!greedy)] else null;
 -    const graph = short_graph orelse self.shared_target_graphs[n - 1][@intFromBool(!greedy)];
 +    if (!greedy) try types.uploadSampling(self, wire.temps[0..n], wire.top_ps[0..n], wire.min_ps[0..n], seeds[0..rows]);
 +    const graph = if (short) self.shared_short_graphs[n - 1][@intFromBool(!greedy)] else self.shared_round_graphs[n - 1][@intFromBool(!greedy)];
@@ -374,7 +372,7 @@
      }
  
      var h_toks: [tp_plan.max_verify_rows]i32 = @splat(0);
-@@ -1037,22 +1074,6 @@
+@@ -1037,22 +1074,6 @@ pub fn forwardSharedMtp(
              h_nacc[i] = @intCast(accepted);
          }
      } else {
@@ -397,7 +395,7 @@
          try self.cuda.dtohAsync(std.mem.sliceAsBytes(h_toks[0..rows]), self.mtp.d_sample_out, self.stream);
          try self.cuda.dtohAsync(std.mem.sliceAsBytes(h_nacc[0..n]), self.mtp.d_sample_nacc, self.stream);
          try self.cuda.syncStream(self.stream);
-@@ -1084,7 +1105,6 @@
+@@ -1084,7 +1105,6 @@ pub fn forwardSharedMtp(
              }
          }
          out_counts[i] = accepted + 1;
@@ -405,7 +403,7 @@
          const base_h = self.mtp.verify_base_h + i * k * dim_bytes;
          try self.cuda.dtodAsync(self.mtp.slot_base_h + slot * dim_bytes, base_h + accepted * dim_bytes, dim_bytes, self.stream);
          if (accepted > 0) {
-@@ -1097,6 +1117,7 @@
+@@ -1097,6 +1117,7 @@ pub fn forwardSharedMtp(
              catch_count += 1;
          }
      }
@@ -413,7 +411,7 @@
      if (catch_count != 0) {
          try launchMtpCatchupAsync(self, catch_tokens[0..catch_count], catch_slots[0..catch_count], catch_pos[0..catch_count]);
      }
-@@ -1460,8 +1481,6 @@
+@@ -1461,8 +1482,6 @@ pub fn forwardMtpSampledWithSeeds(
  ) !void {
      const sl: usize = @intCast(slot);
      const dim_bytes: usize = self.cfg.dim * 2;
@@ -422,7 +420,7 @@
  
      try self.cuda.dtodAsync(self.mtp.h_cur, self.mtp.slot_base_h + sl * dim_bytes, dim_bytes, self.stream);
      const step_pos = [_]i32{pos - 1};
-@@ -1481,56 +1500,15 @@
+@@ -1482,56 +1501,15 @@ pub fn forwardMtpSampledWithSeeds(
      try self.cuda.htodAsync(self.d_slot_ids, std.mem.sliceAsBytes(&v_slots), self.stream);
      try self.cuda.htodAsync(self.d_positions, std.mem.sliceAsBytes(&v_pos), self.stream);
  
@@ -485,9 +483,11 @@
      }
  
      var h_toks: [VERIFY_K]i32 = undefined;
+diff --git a/p24/src/src/families/mistral5/cuda_types.zig b/p24/src/src/families/mistral5/cuda_types.zig
+index 4c54605..dc45013 100644
 --- a/p24/src/src/families/mistral5/cuda_types.zig
 +++ b/p24/src/src/families/mistral5/cuda_types.zig
-@@ -79,6 +79,7 @@
+@@ -79,6 +79,7 @@ pub const Kernels = struct {
      gdp_prefill_recur: CUfunction,
      gdp_gated_rms_norm_batch: CUfunction,
      gdp_rollback_all: CUfunction,
@@ -495,7 +495,7 @@
      dsa_index_score_fp8_nq2: CUfunction,
      dsa_index_score_fp8_nq4: CUfunction,
      tc_score: CUfunction,
-@@ -123,7 +124,7 @@
+@@ -123,7 +124,7 @@ pub const Kernels = struct {
      add_bf16: CUfunction,
      argmax_bf16_batch: CUfunction,
      sample_topp_bf16: CUfunction,
@@ -504,7 +504,7 @@
      embed_lookup_vp_bf16: CUfunction,
      streams_from_bf16: CUfunction,
      mtp_prep_input_emb: CUfunction,
-@@ -218,6 +219,7 @@
+@@ -218,6 +219,7 @@ pub const Kernels = struct {
              .gdp_prefill_recur = try c.getFn(mod, "tf_ml5_gdp_prefill_recur"),
              .gdp_gated_rms_norm_batch = try c.getFn(mod, "tf_ml5_gdp_gated_rms_norm_batch"),
              .gdp_rollback_all = try c.getFn(mod, "tf_ml5_gdp_rollback_all"),
@@ -512,7 +512,7 @@
              .dsa_index_score_fp8_nq2 = try c.getFn(mod, "tf_ml5_dsa_index_score_fp8_nq2"),
              .dsa_index_score_fp8_nq4 = try c.getFn(mod, "tf_ml5_dsa_index_score_fp8_nq4"),
              .tc_score = try c.getFn(mod, "tf_ml5_tc_score"),
-@@ -262,7 +264,7 @@
+@@ -262,7 +264,7 @@ pub const Kernels = struct {
              .add_bf16 = try c.getFn(mod, "tf_ml5_add_bf16"),
              .argmax_bf16_batch = try c.getFn(mod, "tf_ml5_argmax_bf16_batch"),
              .sample_topp_bf16 = try c.getFn(mod, "tf_ml5_sample_topp_bf16"),
@@ -521,7 +521,7 @@
              .embed_lookup_vp_bf16 = try c.getFn(mod, "tf_ml5_embed_lookup_vp_bf16"),
              .streams_from_bf16 = try c.getFn(mod, "tf_ml5_streams_from_bf16"),
              .mtp_prep_input_emb = try c.getFn(mod, "tf_ml5_mtp_prep_input_emb"),
-@@ -680,7 +682,7 @@
+@@ -683,7 +685,7 @@ pub fn allocRuntimeBuffers(self: anytype) !void {
      self.d_temps = try self.trackAlloc(MAX_DECODE_SLOTS * 4);
      self.d_top_ps = try self.trackAlloc(MAX_DECODE_SLOTS * 4);
      self.d_min_ps = try self.trackAlloc(MAX_DECODE_SLOTS * 4);
@@ -530,7 +530,7 @@
      if (self.has_exl3) {
          const max_exl3_k: usize = @max(@max(2 * dim, loc_dense_h), @max(@max(loc_shared_h, loc_mqa_h * cfg.head_dim), hidden_e));
          const xh_elems: usize = @max(mb * max_exl3_k, mb * @as(usize, cfg.moe.num_experts_per_tok) * latent);
-@@ -1244,16 +1246,26 @@
+@@ -1247,16 +1249,26 @@ pub fn launchSampleTopp(
      out_ids: CUdeviceptr,
      B: i32,
  ) !void {

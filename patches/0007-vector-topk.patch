@@ -1,0 +1,92 @@
+diff --git a/p24/src/kernels/cuda/mistral5_dsa.cuh b/p24/src/kernels/cuda/mistral5_dsa.cuh
+index bb35cb7..9f071b6 100644
+--- a/p24/src/kernels/cuda/mistral5_dsa.cuh
++++ b/p24/src/kernels/cuda/mistral5_dsa.cuh
+@@ -379,44 +379,57 @@ __global__ void __launch_bounds__(512) tf_ml5_dsa_topk_select(
+ 
+   const uint32_t thresh = prefix;
+ #if defined(TF_M5_DSA_SINGLE_PASS)
+-  // rem is the exact number of threshold ties required. Traverse from
+-  // newest to oldest, writing strictly greater hits from right to left.
++  // Scan consecutive groups of 64 keys per warp in reverse chronological
++  // order. Pack greater and equal counts into two independent 16-bit lanes.
++  // At most 1024 items contribute, so the low half never carries.
+   const uint32_t gt_count = (uint32_t)topk - rem;
+   uint32_t left = gt_count, filled = 0;
+-  __shared__ uint32_t tie_cnt[16], tie_off[16], tie_total;
+-  for (int base = (pos / 512) * 512; base >= 0; base -= 512) {
+-    const int t = base + (511 - tid);
+-    const uint32_t key = t <= pos ? ml5_f32_to_ordered_u32(__ldg(scores + t)) : 0u;
+-    const bool gt = t <= pos && key > thresh;
+-    const bool eq = t <= pos && key == thresh && filled < rem;
+-    const uint32_t bg = __ballot_sync(0xffffffffu, gt);
+-    const uint32_t be = __ballot_sync(0xffffffffu, eq);
+-    if (lane == 0) {
+-      s_warp_cnt[warp] = __popc(bg);
+-      tie_cnt[warp] = __popc(be);
++  constexpr int V = 2;
++  constexpr int span = 512 * V;
++  for (int base = (pos / span) * span; base >= 0; base -= span) {
++    const int first = base + span - 1 - warp * (32 * V) - lane;
++    uint32_t masks[V], packed = 0;
++    const uint32_t lower = (1u << lane) - 1u;
++    #pragma unroll
++    for (int i = 0; i < V; ++i) {
++      const int t = first - i * 32;
++      const uint32_t key = t <= pos ? ml5_f32_to_ordered_u32(__ldg(scores + t)) : 0u;
++      const bool gt = t <= pos && key > thresh;
++      const bool eq = t <= pos && key == thresh && filled < rem;
++      const uint32_t bg = __ballot_sync(0xffffffffu, gt);
++      const uint32_t be = __ballot_sync(0xffffffffu, eq);
++      // Each position is either strictly above or tied, never both.
++      masks[i] = gt ? 0x80000000u | ((packed & 65535u) + __popc(bg & lower))
++                    : eq ? 0x40000000u | ((packed >> 16) + __popc(be & lower)) : 0u;
++      packed += __popc(bg) + (__popc(be) << 16);
+     }
++    if (lane == 0) s_warp_cnt[warp] = packed;
+     __syncthreads();
+-    if (tid == 0) {
+-      uint32_t g = 0, e = 0;
+-#pragma unroll
+-      for (int w = 0; w < 16; ++w) {
+-        s_warp_off[w] = g;
+-        tie_off[w] = e;
+-        g += s_warp_cnt[w];
+-        e += tie_cnt[w];
++    if (warp == 0) {
++      const uint32_t n = lane < 16 ? s_warp_cnt[lane] : 0u;
++      uint32_t scan = n;
++      #pragma unroll
++      for (int step = 1; step < 16; step *= 2) {
++        const uint32_t prev = __shfl_up_sync(0xffffffffu, scan, step);
++        if (lane >= step) scan += prev;
+       }
+-      s_total = g;
+-      tie_total = e;
++      if (lane < 16) s_warp_off[lane] = scan - n;
++      if (lane == 15) s_total = scan;
+     }
+     __syncthreads();
+-    const uint32_t lower = (1u << lane) - 1u;
+-    if (gt) out[left - 1 - s_warp_off[warp] - __popc(bg & lower)] = t;
+-    if (eq) {
+-      const uint32_t at = filled + tie_off[warp] + __popc(be & lower);
+-      if (at < rem) out[gt_count + at] = t;
++    const uint32_t before = s_warp_off[warp], total = s_total;
++    #pragma unroll
++    for (int i = 0; i < V; ++i) {
++      const uint32_t at = masks[i] & 65535u;
++      if (masks[i] >> 31) {
++        out[left - 1 - (before & 65535u) - at] = first - i * 32;
++      } else if (masks[i]) {
++        const uint32_t tie = filled + (before >> 16) + at;
++        if (tie < rem) out[gt_count + tie] = first - i * 32;
++      }
+     }
+-    left -= s_total;
+-    filled += tie_total;
++    left -= total & 65535u;
++    filled += total >> 16;
+     __syncthreads();
+     if (!left && filled >= rem) break;
+   }

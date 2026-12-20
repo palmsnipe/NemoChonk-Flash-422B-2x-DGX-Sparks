@@ -1,0 +1,28 @@
+name: Recipe checks
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  host:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Test profiles, launch safeguards and API validation
+        run: python3 tools/test.py
+      - name: Verify the patch series against the pinned engine
+        run: |
+          set -euo pipefail
+          pin=$(sed -n 's/^pin=//p' build.sh)
+          [[ "$pin" =~ ^[0-9a-f]{40}$ ]]
+          dest=$(mktemp -d)
+          git init -q "$dest"
+          git -C "$dest" fetch --depth=1 https://github.com/Alexbob0/mistral-5-flash-nemochonk-422b-2x-spark.git "$pin"
+          git -C "$dest" checkout -q --detach FETCH_HEAD
+          for patch in "$PWD"/patches/*.patch "$PWD"/patches/optional/*.patch; do
+            git -C "$dest" apply --check "$patch"
+            git -C "$dest" apply "$patch"
+          done
+          git -C "$dest" diff --check
