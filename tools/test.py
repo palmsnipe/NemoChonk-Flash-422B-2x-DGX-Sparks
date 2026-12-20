@@ -12,6 +12,7 @@ from unittest.mock import patch
 import bench
 import check_context
 import check_recurrent
+import compare_p25
 import p25_events
 import soak
 
@@ -76,6 +77,22 @@ class RecipeTests(unittest.TestCase):
                     else:
                         self.assertEqual(proc.returncode, 0, proc.stderr)
                         self.assertEqual(proc.stdout.strip(), expected)
+
+    def test_quality_only(self):
+        from types import SimpleNamespace
+        from hashlib import sha256
+        health = dict(status='ok', warming=False, model='NemoChonk-Flash-422B-A24B-Preview',
+                      context_length=1048576, pool_tokens=4194304, lanes=4,
+                      requests_running=0, requests_waiting=0)
+        suite = SimpleNamespace(health=lambda base: health)
+        quality = SimpleNamespace(tasks=[('example', 'prompt', 'test')],
+                                  run=lambda prompt, think: 'test', grade=lambda a, b: a == b)
+        with patch('sys.argv', ['compare_p25.py', '.', '--quality-only']), \
+                patch.object(compare_p25, 'load', side_effect=[suite, quality]), \
+                patch('sys.stdout', new_callable=io.StringIO) as output:
+            compare_p25.main()
+        self.assertEqual(json.loads(output.getvalue()), dict(case='example', ok=True,
+                         digest=sha256(b'test').hexdigest()))
 
     def test_p25_events(self):
         pref = '[PREFILL_PROF_EV r=0 off={} B=10 spans=1 drop=0] total=2.2ms stage=0.2'

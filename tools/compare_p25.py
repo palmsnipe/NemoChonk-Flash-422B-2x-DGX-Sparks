@@ -26,6 +26,8 @@ def main():
     parser.add_argument('directory', type=Path, help='p25/bench from the pinned P25 checkout')
     parser.add_argument('--base', default='http://127.0.0.1:8888')
     parser.add_argument('--context', default=1048576, type=int)
+    parser.add_argument('--quality-only', action='store_true',
+                        help='Check the twelve fixed answers and emit their hashes without running the throughput suite')
     args = parser.parse_args()
     base = args.base.rstrip('/')
     suite = load(args.directory, 'bench_suite', '411eaad7757e65fbc5d0ab99649d37bffaebf327b5afc2d505d8db7f19ce91a4')
@@ -34,7 +36,12 @@ def main():
     for name, prompt, expected in quality.tasks:
         validate(suite.health(base), args.context, idle=True)
         answer = quality.run(prompt, False)
-        print(json.dumps(dict(case=name, ok=quality.grade(answer, expected))), flush=True)
+        row = dict(case=name, ok=quality.grade(answer, expected))
+        if args.quality_only:
+            row['digest'] = sha256(answer.encode()).hexdigest()
+        print(json.dumps(row), flush=True)
+    if args.quality_only:
+        return
 
     tasks = list(suite.CASES.items())
     if len(tasks) != 4:
