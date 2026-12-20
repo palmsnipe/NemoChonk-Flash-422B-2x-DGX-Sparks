@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 import bench
 import check_context
+import check_recurrent
 import p25_events
 import soak
 
@@ -210,6 +211,20 @@ class RecipeTests(unittest.TestCase):
                     with self.assertRaisesRegex(RuntimeError, 'cached tokens'):
                         check_context.check('http://localhost', 'probe', cached)
 
+    def test_recurrent_branch(self):
+        for hits, correct, valid in ((264192, True, True), (61440, True, False),
+                                     (276480, True, False), (264192, False, False)):
+            result = dict(prompt_tokens=276555, reused=hits, ttft_s=0.1, correct=correct)
+            with patch.object(check_recurrent, 'retrieve', return_value=result) as fetch, \
+                    patch('builtins.print'):
+                args = ('http://localhost', 'probe', ('alpha', 'beta', 'gamma'), 'edit')
+                if valid:
+                    check_recurrent.branch(*args)
+                else:
+                    with self.assertRaisesRegex(RuntimeError, 'branch'):
+                        check_recurrent.branch(*args)
+                fetch.assert_called_once_with(args[0], args[1], 1048576, args[2])
+
     def test_ledger_sizes(self):
         for ctx in bench.CONTEXTS:
             approximate = check_context.ENTRIES[ctx]*90+75
@@ -217,6 +232,7 @@ class RecipeTests(unittest.TestCase):
             self.assertGreater(approximate, 0.98*ctx)
         self.assertEqual(90*check_context.ENTRIES[131072]+75, 131025)
         self.assertEqual(90*check_context.ENTRIES[262144]+75, 262155)
+        self.assertEqual(90*check_context.ENTRIES[check_recurrent.SIZE]+75, 276555)
 
     def test_soak_rejects_evictions(self):
         miss = dict(prompt_tokens_total=28000)

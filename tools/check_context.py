@@ -27,7 +27,7 @@ def ledger(seed, context=622592):
             + '\nWhat are the shipping codes, green first then red then blue?')
 
 
-def check(base, prompt, cached, context=622592, probe=None):
+def retrieve(base, prompt, context, codes=CODES):
     with HTTP.open(base + '/health', timeout=10) as r:
         h = json.load(r)
     validate(h, context, idle=True)
@@ -65,10 +65,16 @@ def check(base, prompt, cached, context=622592, probe=None):
         raise RuntimeError('Incomplete stream')
     tokens = usage['prompt_tokens']
     hits = after['prompt_tokens_cached_total'] - before['prompt_tokens_cached_total']
-    correct = tuple(re.findall(r'[A-Z]+-[0-9]{4}', ''.join(text))) == CODES
-    print(json.dumps(dict(prompt_tokens=tokens, reused=hits, ttft_s=round(first-start, 3),
-                          correct=correct)), flush=True)
-    if abs(tokens - (90*ENTRIES[probe or context]+75)) > 128 or hits != (tokens if cached else 0) or not correct:
+    correct = tuple(re.findall(r'[A-Z]+-[0-9]{4}', ''.join(text))) == codes
+    return dict(prompt_tokens=tokens, reused=hits, ttft_s=round(first-start, 3), correct=correct)
+
+
+def check(base, prompt, cached, context=622592, probe=None):
+    result = retrieve(base, prompt, context)
+    print(json.dumps(result), flush=True)
+    tokens = result['prompt_tokens']
+    if (abs(tokens - (90*ENTRIES[probe or context]+75)) > 128
+            or result['reused'] != (tokens if cached else 0) or not result['correct']):
         raise RuntimeError('Check prompt size, cached tokens and retrieved codes')
 
 

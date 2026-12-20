@@ -1,0 +1,113 @@
+diff --git a/p25/src/src/families/mistral5/cuda_prefix.zig b/p25/src/src/families/mistral5/cuda_prefix.zig
+index eaf0f4f..f28a25c 100644
+--- a/p25/src/src/families/mistral5/cuda_prefix.zig
++++ b/p25/src/src/families/mistral5/cuda_prefix.zig
+@@ -56,9 +56,24 @@ pub const SlotPrefix = struct {
+ 
+     pub fn pointFor(self: *SlotPrefix, pos: usize, stride: usize, tail: usize) ?*Checkpoint {
+         if (self.points.len == 0 or pos == 0) return null;
+-        if (pos % stride == 0 and pos / stride < self.points.len)
+-            return &self.points[pos / stride - 1];
+-        if (pos == tail) return &self.points[self.points.len - 1];
++        const grid = self.points.len - 1; // Keep the tool-return tail independent.
++        if (grid != 0 and stride != 0 and pos % stride == 0) {
++            const chunk = pos / stride;
++            if (chunk <= grid) return &self.points[chunk - 1];
++
++            // Retain chunk 1, the even chunks and the old grid limit.
++            // With ten grid entries this leaves chunks 3, 5, 7 and 9
++            // available for recent boundaries. Fill holes after a rewind
++            // before evicting the oldest. Both ranks use only local positions.
++            var oldest: ?*Checkpoint = null;
++            for (self.points[0..grid], 1..) |*cp, index| {
++                if (grid >= 4 and (index == 1 or index % 2 == 0 or index == grid)) continue;
++                if (cp.pos == pos) return cp;
++                if (oldest == null or cp.pos < oldest.?.pos) oldest = cp;
++            }
++            return oldest;
++        }
++        if (pos == tail) return &self.points[grid];
+         return null;
+     }
+ };
+@@ -454,3 +469,80 @@ test "adaptive active-decode slice preserves grid checkpoints and final thinking
+         }
+     }
+ }
++
++test "long prompts preserve anchors and only rotate expendable grid states" {
++    const stride = 6144;
++    var points: [11]Checkpoint = @splat(.{});
++    var sp: SlotPrefix = .{ .points = &points };
++    for (1..46) |i| {
++        const cp = sp.pointFor(i * stride, stride, 0).?;
++        cp.pos = i * stride;
++        if (i <= 10) try std.testing.expect(cp == &points[i - 1]);
++    }
++    for ([_]usize{ 1, 2, 4, 6, 8, 10 }) |i| try std.testing.expectEqual(i * stride, points[i - 1].pos);
++    for (42..46) |i| try std.testing.expectEqual(i * stride, sp.pointFor(i * stride, stride, 0).?.pos);
++    const tail: usize = 276553;
++    const suffix = sp.pointFor(tail, stride, tail).?;
++    try std.testing.expect(suffix == &points[10]);
++    suffix.pos = tail;
++    // Rewind across a branch and make sure new points fill the holes.
++    sp.discardAfter(43 * stride);
++    for (points) |cp| try std.testing.expect(cp.pos <= 43 * stride);
++    for (44..46) |i| {
++        const cp = sp.pointFor(i * stride, stride, 0).?;
++        try std.testing.expectEqual(0, cp.pos);
++        cp.pos = i * stride;
++    }
++    for (42..46) |i| try std.testing.expectEqual(i * stride, sp.pointFor(i * stride, stride, 0).?.pos);
++}
++
++test "position lookup restores the latest common state without crossing an edit" {
++    const a = std.testing.allocator;
++    var points: [11]Checkpoint = @splat(.{});
++    var slots = [_]SlotPrefix{.{ .points = &points, .snap_valid = true }};
++    var cache: PrefixCache = .{ .slots = &slots, .exact_prompt = true };
++    const sp = &slots[0];
++    const tokens = try a.alloc(u32, 276555);
++    defer a.free(tokens);
++    @memset(tokens, 7);
++    try sp.snap_tokens.appendSlice(a, tokens);
++    defer sp.snap_tokens.deinit(a);
++    for (1..46) |i| sp.pointFor(i * 6144, 6144, 0).?.pos = i * 6144;
++    sp.pointFor(276553, 6144, 276553).?.pos = 276553;
++    try std.testing.expectEqual(tokens.len, cache.findBestIdle(&.{true}, tokens).?.matched);
++    for ([_]usize{ 276553, 276551, 276479, 61441, 12288, 6143 }, [_]usize{ 276553, 276480, 270336, 61440, 12288, 0 }) |edit, expected| {
++        tokens[edit] = 9;
++        const match = cache.findBestIdle(&.{true}, tokens).?;
++        try std.testing.expectEqual(expected, match.matched);
++        if (expected > 0) try std.testing.expect(sp.saved(expected) != null);
++        tokens[edit] = 7;
++    }
++    cache.invalidateSlot(0);
++    try std.testing.expectEqual(0, cache.findBestIdle(&.{true}, tokens).?.matched);
++    for (points) |cp| try std.testing.expectEqual(0, cp.pos);
++}
++
++test "small budgets and sliced prefill never consume the reserved tail" {
++    var storage: [23]Checkpoint = undefined;
++    for (0..storage.len + 1) |count| {
++        @memset(storage[0..count], .{});
++        var slot: SlotPrefix = .{ .points = storage[0..count] };
++        try std.testing.expect(slot.pointFor(0, 0, 0) == null);
++        try std.testing.expect(slot.pointFor(7, 0, 0) == null);
++        if (count == 0) {
++            try std.testing.expect(slot.pointFor(7, 8, 7) == null);
++            continue;
++        }
++        slot.pointFor(7, 8, 7).?.pos = 7;
++        for (1..1370) |pos| {
++            const cp = slot.pointFor(pos, 8, 0);
++            if (pos % 8 != 0 or count == 1) {
++                try std.testing.expect(cp == null);
++            } else {
++                try std.testing.expect(cp.? != &storage[count - 1]);
++                cp.?.pos = pos;
++            }
++        }
++        try std.testing.expectEqual(7, storage[count - 1].pos);
++    }
++}
