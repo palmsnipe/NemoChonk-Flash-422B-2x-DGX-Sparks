@@ -1,0 +1,6 @@
+build,labels,fixed,matched,head_min_GiB,worker_min_GiB
+baseline,20,10,12,6.228,6.582
+candidate,20,10,12,6.202,6.493
+short,20,10,12,6.338,6.516
+control,20,10,12,6.247,6.431
+repeat,20,10,12,6.256,6.523

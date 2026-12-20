@@ -22,6 +22,8 @@ A separate single-client test with **131,025 uncached tokens** averaged **61.17 
 
 In the [EXL3 pipeline tests](benchmarks/p25-pipeline/README.md), overlapping weight preparation with prefill increased cold latency from 64.24 to 66.05 seconds with profiling off. The pipeline remains opt-in. Skipping a final synchronization in the grouped expert kernels saved 0.3% in isolated tests, with no clear end-to-end decode gain.
 
+The [draft verification tests](benchmarks/p25-draft/README.md) reduced the isolated four-stream verifier from 1.82 to 0.52 ms. Shorter solo chains raised draft acceptance from 36.9% to 45.3%. Four-client throughput reached 77.44–80.16 tok/s across two starts, versus 80.90 originally. Both changes remain opt-in.
+
 The [K5 projection tests](benchmarks/p25-columns/README.md) found faster isolated kernels, but the four-client median changed from 78.49 to 77.68 tok/s under sampling and from 76.48 to 76.95 tok/s with greedy decoding. All 21 greedy replies matched. The original kernels remain the default.
 
 ## Choose a profile

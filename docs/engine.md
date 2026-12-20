@@ -47,7 +47,17 @@ The default build applies the [four-slot patch](../patches/p25/0001-four-slot-sh
 
 Sampled MTP now passes each request’s temperature, top-p and min-p to both drafting and verification. A single request uses the native sampled path. Two through four compatible streams use our shared verifier with up to two drafts per stream. Mixed greedy and sampled batches or requests with too little room for a full verification step use ordinary decoding. During active generation, incoming prefills run in slices up to 2,048 tokens to reduce stalls.
 
-By default, the [batched sampling patch](../patches/p25/0005-batched-sampled-verification.patch) writes draft logits in step order and verifies compatible sampled streams in one CUDA launch. Each stream keeps its own seed, sampling parameters, acceptance count and rollback. Set `BATCH_VERIFY=0` for the scalar reference. This changes how the acceptance check runs. The target model already evaluates several sequences together.
+With `SPEC_POLICY=0`, the [batched sampling patch](../patches/p25/0005-batched-sampled-verification.patch) writes draft logits in step order and verifies compatible sampled streams in one CUDA launch. Each stream keeps its own seed, sampling parameters, acceptance count and rollback. Set `BATCH_VERIFY=0` for the scalar reference. This changes how the acceptance check runs. The target model already evaluates several sequences together.
+
+The [parallel rejection patch](../patches/p25/0022-parallel-mtp-rejection.patch) adds two policies for sampled MTP. Rebuild and sync both ranks with `./prepare.sh` before enabling them. Set `SPEC_POLICY` on the head. Both ranks check the same value in the startup handshake.
+
+| Policy | Solo sampled drafts | Shared draft cap | Verification with `BATCH_VERIFY=1` |
+|---|---:|---:|---|
+| `0` | 4 | 2 | Legacy scalar for solo and one block per stream for shared |
+| `1` | 4 | 2 | Parallel row reductions followed by ordered rejection sampling |
+| `2` | 3 | 2 | Same as 1 with one fewer solo target row |
+
+These caps assume the standard shared depth setting. Greedy decoding is unchanged. Parallel verification uses one CUDA block for each target and proposal distribution, including the bonus target. Each block stores the row maximum, argmax, nucleus cutoff and normalizer in a 16-byte record. A second kernel uses those records in order and stops at the first rejection. The target forward pass still evaluates all candidate rows. Policy 2 reduces this work when only one stream is active, including at the end of a multi-client wave. A different chain length can change seeded sampled replies. Compare [acceptance, round time and decode rates](../benchmarks/p25-draft/README.md) together.
 
 The [KV transfer patch](../patches/p25/0006-group-kv-staging.patch) groups the six existing NCCL broadcasts of a sparse layer’s history. Both ranks validate the regions before the first transfer. Grouping is on by default with staged sharded prefill and adds no staging buffers. Set `GROUP_KV=0` for individual broadcasts. The ranks check that both optimization flags agree at startup.
 
