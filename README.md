@@ -65,7 +65,27 @@ During concurrent cold prefills the optional policy favors the shortest remainin
 
 In a **CPU scheduler simulation**, four equal 128K prompts took 88 chunks in either policy. Mean completion moved from 86.5 to 58.75 chunks. The simulation excludes GPU timing and decode cost. The option is off by default pending a live two-rank comparison.
 
-## Measurements and reproduction
+## Tensor Core sparse attention scoring
+
+The third patch accelerates the attention indexer on full 64-row tiles of a single sequence during prefill, starting at 32,768 positions. The engine assigns eligible tiles to both ranks. Short prompts, partial tiles, mixed-slot verification and decode use the original kernels. No additional weight files, configuration or global GPU buffers are needed.
+
+The scorer uses BF16 Tensor Core operations with FP32 accumulation. A two-pass radix search estimates the cutoff for 2,048 keys. Scores close to the cutoff are recomputed in the original FP32 order before the existing selector handles ranking and ties. Raw scores can differ from the reference. The validation target is the ordered list of selected keys.
+
+Across both GB10s, 78 synthetic cases through 524,288 positions matched the reference on all 4,849,664 selected index positions. A separate comparison build ran both implementations on the same input tensors during a 128K prefill and recorded no differences across more than 2.4 billion index positions. Two retrieval prompts of 66,058 and 105,658 tokens returned the same codes. These checks cover the tested inputs. Even the original engine sometimes produces different free-form wording on repeated requests.
+
+### 128K prefill comparison
+
+With the standard scheduler and independent prompts, mean time to first token fell by roughly 6% in the Tensor Core run. The table compares one cold wave against an earlier baseline with identical seeds. Cached decode is the median of three repeated waves with 400 generated tokens per stream and full prompt reuse. The scoring change does not target decode.
+
+| Streams | Cold TTFT before → after | Cached aggregate decode before → after |
+|---:|---:|---:|
+| 1 | 98.38 → 92.61 s | 24.24 → 24.40 tok/s |
+| 2 | 196.66 → 184.33 s | 43.16 → 41.27 tok/s |
+| 4 | 386.04 → 363.09 s | 61.48 → 60.34 tok/s |
+
+See the [benchmark report and reproduction commands](benchmarks/tensor-core-dsa/README.md), [per-stream measurements](benchmarks/tensor-core-dsa/per-stream.csv) and [JSON summary](benchmarks/tensor-core-dsa/summary.json).
+
+## Earlier measurements and reproduction
 
 On the reference pair, four cold 128K requests took 391 s on average to first token. The engine processed 524,285 uncached tokens over about 393 s of prefill. The table uses repeated synthetic prompts with 100% reuse, three waves of 400 generated tokens per stream, temperature 1, top_p 1, min_p 0.005 and thinking enabled. TTFT includes the first nonempty reasoning or content event. Decode is total completion tokens divided by elapsed time from the first such event to the final stream ending.
 
@@ -87,7 +107,7 @@ For an uncached trial choose a new `--seed` or restart first. Inspect `prompt_to
 
 ## Provenance and validation
 
-- [P24](https://github.com/Alexbob0/mistral-5-flash-nemochonk-422b-2x-spark) builds on [TensorFold](https://github.com/ashhart/TensorFold) and [David Kinnes’ fork](https://github.com/davidkinnes/TensorFold). The first patch adds concurrent native speculation, slot-local rollback, wider EXL3 verification, sparse attention changes, explicit listener binding and updated resource estimates. It draws on TensorFold [#10647](https://github.com/ashhart/TensorFold/pull/10647) and [#10746](https://github.com/ashhart/TensorFold/pull/10746). The second patch adds the optional scheduler and its tests.
+- [P24](https://github.com/Alexbob0/mistral-5-flash-nemochonk-422b-2x-spark) builds on [TensorFold](https://github.com/ashhart/TensorFold) and [David Kinnes’ fork](https://github.com/davidkinnes/TensorFold). The first patch adds concurrent native speculation, slot-local rollback, wider EXL3 verification, sparse attention changes, explicit listener binding and updated resource estimates. It draws on TensorFold [#10647](https://github.com/ashhart/TensorFold/pull/10647) and [#10746](https://github.com/ashhart/TensorFold/pull/10746). The second patch adds the optional scheduler and its tests. The third patch implements Tensor Core sparse index scoring and cutoff correction for the P24 prefill path.
 - [MiaAI Lab](https://github.com/MiaAI-Lab/DeepSeek-V4.1-Flash-1214-2x-DGX-Sparks) provided the watchdog and the toolchain reference. See [NOTICE](NOTICE), [upstream notices](attribution/) and [third-party credits](THIRD_PARTY_NOTICES.md).
-- The pinned build and host tests were exercised using an existing CUDA 13.3 / Zig 0.17.0 toolchain image. Both rank manifests matched the reference installation, and all 152 executable CUDA sections matched. Both hosts passed the read-only preflight. A completely fresh Docker build, automatic initial deployment and experimental scheduler still need end-to-end validation.
+- The pinned build and host tests were exercised using an existing CUDA 13.3 / Zig 0.17.0 toolchain image. Both rank manifests matched the reference installation, and the Tensor Core build preserved all 152 existing executable CUDA sections while adding three new kernels. Both hosts passed the read-only preflight. A completely fresh Docker build, automatic initial deployment and experimental scheduler still need end-to-end validation.
 - Recipe and patches are distributed under [Apache-2.0](LICENSE), subject to retained third-party notices. Model weights, tokenizer and containers have their own terms and are fetched separately.

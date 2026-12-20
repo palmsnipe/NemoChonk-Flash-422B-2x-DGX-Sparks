@@ -1,0 +1,242 @@
+--- a/p24/src/kernels/cuda/mistral5_dsa.cuh
++++ b/p24/src/kernels/cuda/mistral5_dsa.cuh
+@@ -480,3 +480,192 @@
+ }
+ 
+ } // extern "C"
++
++// TP2 prefill only. Each block scores 8 queries (64 heads) against 128 keys.
++// E4M3 values convert exactly to BF16. The original FP32 order is recovered
++// at the selection boundary below. Keep scalar decode and ragged tiles.
++__device__ __forceinline__ uint32_t ml5_tc_unpack(unsigned short u) {
++    __half2_raw hr = __nv_cvt_fp8x2_to_halfraw2(u,__NV_E4M3);
++    float2 v = __half22float2(__half2(hr));
++    __nv_bfloat162_raw br = __floats2bfloat162_rn(v.x, v.y);
++    return (unsigned)br.x | ((unsigned)br.y << 16);
++}
++extern "C" __global__ void __launch_bounds__(256) tf_ml5_tc_score(
++    const __nv_bfloat16* q, const float* w, const uint8_t* keys, const float* scales,
++    const int* slots, const int* pos, float* scores,
++    int off, int rows, int stride, int heads, int topk) {
++    const int y = blockIdx.y*8, row = off+y;
++    if (y>=rows) return;
++    const int tid=threadIdx.x, lane=tid&31, group=lane>>2, pair=lane&3;
++    int last=0;
++    #pragma unroll
++    for(int j=0;j<8;j++) last=max(last,pos[row+j]);
++    if(last<topk || blockIdx.x*128>last) return;
++    const long long base=(long long)slots[row]*stride;
++    __shared__ unsigned Q[64][68];
++    __shared__ float W[64], staged[8][128];
++    #pragma unroll
++    for(int t=tid;t<64*64;t+=256)
++        Q[t/64][t%64]=reinterpret_cast<const unsigned*>(q+row*1024)[t];
++    if(tid<64) W[tid]=w[row*8+tid];
++    __syncthreads();
++    for(int x0=blockIdx.x*128;x0<=last;x0+=gridDim.x*128) {
++        int x=x0+(tid>>5)*16;
++        float d[8][4]={};
++        const auto K=reinterpret_cast<const unsigned short*>(keys+base*128);
++        const int k0=min(x+group,last)*64, k1=min(x+group+8,last)*64;
++        #pragma unroll
++        for(int b=0;b<64;b+=8){
++            const int u=b+pair;
++            const unsigned a0=ml5_tc_unpack(K[k0+u]),a1=ml5_tc_unpack(K[k1+u]);
++            const unsigned a2=ml5_tc_unpack(K[k0+u+4]),a3=ml5_tc_unpack(K[k1+u+4]);
++            #pragma unroll
++            for(int j=0;j<8;j++){
++                unsigned q0=Q[8*j+group][u],q1=Q[8*j+group][u+4];
++                asm volatile("mma.sync.aligned.m16n8k16.row.col.f32.bf16.bf16.f32 "
++                    "{%0,%1,%2,%3},{%4,%5,%6,%7},{%8,%9},{%0,%1,%2,%3};"
++                    : "+f"(d[j][0]),"+f"(d[j][1]),"+f"(d[j][2]),"+f"(d[j][3])
++                    : "r"(a0),"r"(a1),"r"(a2),"r"(a3),"r"(q0),"r"(q1));
++            }
++        }
++        #pragma unroll
++        for(int i=0;i<2;i++){
++            const int t=x+group+8*i;
++            const float scale=scales[base+min(t,last)];
++            #pragma unroll
++            for(int j=0;j<8;j++){
++                float s=W[j*8+2*pair]*fmaxf(0.f,d[j][i*2]*scale);
++                s=fmaf(W[j*8+2*pair+1],fmaxf(0.f,d[j][i*2+1]*scale),s);
++                s+=__shfl_xor_sync(0xffffffff,s,1);
++                s+=__shfl_xor_sync(0xffffffff,s,2);
++                if(pair==0) staged[j][t-x0]=s;
++            }
++        }
++        __syncthreads();
++        #pragma unroll
++        for(int loc=tid;loc<1024;loc+=256) {
++            int j=loc>>7, t=x0+(loc&127);
++            if(t<=pos[row+j]) scores[(long long)(y+j)*stride+t]=staged[j][loc&127];
++        }
++        __syncthreads();
++    }
++}
++
++// Approximate Kth cutoff via the first 22 bits of the ordered FP32 key.
++// The final selector still processes all 32 bits, with P24's original tie order.
++// Store two scratch floats in the transient top-K output. No additional KV RAM.
++// For the correction band, use the bound |key[i]| <= 448 * max_scale,
++// summed over all heads, including negative weights. Allow both scores and
++// the order statistic to move, and cover the whole truncated bucket.
++extern "C" __global__ void __launch_bounds__(512) tf_ml5_tc_band(
++    const __nv_bfloat16* q, const float* w, const float* scales, const int* slots,
++    const int* pos, const float* input, int* tmp,int off,int stride,int topk){
++    const int tid=threadIdx.x, warp=tid>>5,lane=tid&31;
++    const int r=off+blockIdx.x;
++    if(pos[r]<topk) return;
++    const int n=pos[r]+1;
++    const float* scores=input+(long long)blockIdx.x*stride;
++    const float* sc=scales+(long long)slots[r]*stride;
++    __shared__ unsigned hist[2048],counts[16],prefix,remain;
++    __shared__ float ms[16],bs[16];
++    float m=0.f,b=0.f;
++    for(int i=tid;i<1024;i+=512) b+=fabsf(__bfloat162float(q[r*1024+i])*w[r*8+i/128]);
++    for(int i=tid;i<n;i+=512) m=fmaxf(m,sc[i]);
++    for(int i=16;i;i>>=1) {
++        m=fmaxf(m,__shfl_down_sync(0xffffffff,m,i));
++        b+=__shfl_down_sync(0xffffffff,b,i);
++    }
++    if(lane==0){ms[warp]=m;bs[warp]=b;}
++    unsigned key=0,mask=0,rem=topk;
++    #pragma unroll
++    for(int pass=0;pass<2;pass++){
++        const int shift=21-11*pass;
++        for(int i=tid;i<2048;i+=512) hist[i]=0;
++        __syncthreads();
++        for(int i=tid;i<n/4;i+=512) {
++            float4 a=reinterpret_cast<const float4*>(scores)[i];
++            float f[4]={a.x,a.y,a.z,a.w};
++            #pragma unroll
++            for(int j=0;j<4;j++){
++                unsigned k=ml5_f32_to_ordered_u32(f[j]);
++                if((k&mask)==key) atomicAdd(hist+((k>>shift)&2047),1u);
++            }
++        }
++        if(tid<(n&3)){
++            unsigned k=ml5_f32_to_ordered_u32(scores[(n&~3)+tid]);
++            if((k&mask)==key) atomicAdd(hist+((k>>shift)&2047),1u);
++        }
++        __syncthreads();
++        unsigned hi=2047-tid*4;
++        unsigned count=hist[hi]+hist[hi-1]+hist[hi-2]+hist[hi-3],scan=count;
++        for(int step=1;step<32;step*=2){
++            unsigned prev=__shfl_up_sync(0xffffffff,scan,step);
++            if(lane>=step)scan+=prev;
++        }
++        if(lane==31) counts[warp]=scan;
++        __syncthreads();
++        unsigned before=scan-count;
++        for(int i=0;i<warp;i++) before+=counts[i];
++        if(before<rem && before+count>=rem){
++            for(int j=0;j<4;j++){
++                unsigned v=hist[hi-j];
++                if(before+v>=rem){
++                    prefix=key|((hi-j)<<shift);
++                    remain=rem-before;
++                    break;
++                }
++                before+=v;
++            }
++        }
++        __syncthreads();
++        key=prefix;rem=remain;mask|=2047u<<shift;
++        __syncthreads();
++    }
++    if(!tid) {
++        float max_s=0.f,l1=0.f;
++        for(int i=0;i<16;i++){max_s=fmaxf(max_s,ms[i]); l1+=bs[i];}
++        int* out=tmp+(long long)r*topk;
++        const unsigned signmask=(key>>31)?0x80000000u:0xffffffffu;
++        float cutoff=__uint_as_float(key^signmask);
++        float edge=__uint_as_float((key|1023u)^signmask);
++        float width=l1*max_s*(448.f/16384.f)+fabsf(edge-cutoff)+1.e-30f;
++        out[0]=__float_as_int(cutoff);
++        out[1]=__float_as_int(width);
++    }
++}
++
++// One 256-thread CTA per key tile, no new global allocation. Recompute
++// scores around the boundary, even when a tie spans many query positions.
++extern "C" __global__ void __launch_bounds__(256) tf_ml5_tc_refine(
++    const __nv_bfloat16* q, const float* w, const uint8_t* keys, const float* scales,
++    const int* slots, const int* pos, float* scores,const int* tmp,int off,int stride,int topk) {
++    const int r=off+blockIdx.y,tid=threadIdx.x,last=pos[r];
++    if(last<topk || blockIdx.x*256>last) return;
++    const int* limits=tmp+(long long)r*topk;
++    const float cut=__int_as_float(limits[0]), width=__int_as_float(limits[1]);
++    const long long slot=(long long)slots[r]*stride;
++    float* row=scores+(long long)blockIdx.y*stride;
++    for(int t=blockIdx.x*256+tid;t<=last;t+=gridDim.x*256) {
++        if(isfinite(cut) && isfinite(row[t]) && fabsf(row[t]-cut)>width) continue;
++        float accum[8]={};
++        const uint4* key=reinterpret_cast<const uint4*>(keys+(slot+t)*128);
++        #pragma unroll 2
++        for(int b=0;b<8;b++){
++            const uint4 raw=key[b];
++            #pragma unroll
++            for(int i=0;i<16;i++){
++                __nv_fp8_e4m3 a; a.__x=reinterpret_cast<const uint8_t*>(&raw)[i];
++                const float k=(float)a;
++                #pragma unroll
++                for(int h=0;h<8;h++) accum[h]=fmaf(__bfloat162float(q[(r*8+h)*128+b*16+i]),k,accum[h]);
++            }
++        }
++        float score=0.f;
++        #pragma unroll
++        for(int h=0;h<8;h++){
++            const float d=accum[h]*scales[slot+t];
++            if(d>0.f) score=fmaf(w[r*8+h],d,score);
++        }
++        row[t]=score;
++    }
++}
+--- a/p24/src/src/families/mistral5/cuda_types.zig
++++ b/p24/src/src/families/mistral5/cuda_types.zig
+@@ -81,6 +81,9 @@
+     gdp_rollback_all: CUfunction,
+     dsa_index_score_fp8_nq2: CUfunction,
+     dsa_index_score_fp8_nq4: CUfunction,
++    tc_score: CUfunction,
++    tc_band: CUfunction,
++    tc_refine: CUfunction,
+     exl3_moe_w1_k2_prefill: CUfunction,
+     exl3_moe_w1_k3_prefill: CUfunction,
+     exl3_moe_w1_k2_prefill_m32: CUfunction,
+@@ -217,6 +220,9 @@
+             .gdp_rollback_all = try c.getFn(mod, "tf_ml5_gdp_rollback_all"),
+             .dsa_index_score_fp8_nq2 = try c.getFn(mod, "tf_ml5_dsa_index_score_fp8_nq2"),
+             .dsa_index_score_fp8_nq4 = try c.getFn(mod, "tf_ml5_dsa_index_score_fp8_nq4"),
++            .tc_score = try c.getFn(mod, "tf_ml5_tc_score"),
++            .tc_band = try c.getFn(mod, "tf_ml5_tc_band"),
++            .tc_refine = try c.getFn(mod, "tf_ml5_tc_refine"),
+             .exl3_moe_w1_k2_prefill = try c.getFn(mod, "tf_ml5_exl3_moe_w1_k2_prefill"),
+             .exl3_moe_w1_k3_prefill = try c.getFn(mod, "tf_ml5_exl3_moe_w1_k3_prefill"),
+             .exl3_moe_w1_k2_prefill_m32 = try c.getFn(mod, "tf_ml5_exl3_moe_w1_k2_prefill_m32"),
+@@ -2530,7 +2536,23 @@
+                 4 => eng.k.dsa_index_score_fp8_nq4,
+                 else => eng.k.dsa_index_score_fp8,
+             };
+-            try eng.cuda.launchOn(eng.stream, kernel, .{ score_gx, @intCast(@divTrunc(rc + nq - 1, nq)), 1 }, .{ 256, 1, 1 }, 0, &args);
++            // Only full single-slot prefill tiles. Preserve decode, graph
++            // replay, partial tails and the original short-context kernels.
++            const tc = eager and nq == 4 and rc == 64 and topk == 2048 and limit >= 32768 and @mod(ms, 4) == 0;
++            if (tc) {
++                const Notice = struct { var seen = std.atomic.Value(bool).init(false); };
++                if (!Notice.seen.load(.monotonic) and !Notice.seen.swap(true, .monotonic))
++                    std.debug.print("[DSA] Tensor Core prefill with FP32 correction, rank={d}, extent={d}\n", .{ eng.tp.rank, extent });
++                var idx = eng.dsa_topk_idx;
++                const count: u32 = @intCast(rc);
++                var band_args = [_]?*anyopaque{ &pq, &pw, &pkis, &psl, &ppos, &psc, &idx, &pro, &pms, &ptk };
++                var refine_args = [_]?*anyopaque{ &pq, &pw, &pkic, &pkis, &psl, &ppos, &psc, &idx, &pro, &pms, &ptk };
++                try eng.cuda.launchOn(eng.stream, eng.k.tc_score, .{ 2 * score_gx, count / 8, 1 }, .{ 256, 1, 1 }, 0, &args);
++                try eng.cuda.launchOn(eng.stream, eng.k.tc_band, .{ count, 1, 1 }, .{ 512, 1, 1 }, 0, &band_args);
++                try eng.cuda.launchOn(eng.stream, eng.k.tc_refine, .{ score_gx, count, 1 }, .{ 256, 1, 1 }, 0, &refine_args);
++            } else {
++                try eng.cuda.launchOn(eng.stream, kernel, .{ score_gx, @intCast(@divTrunc(rc + nq - 1, nq)), 1 }, .{ 256, 1, 1 }, 0, &args);
++            }
+         }
+         {
+             var psc = eng.dsa_scores;

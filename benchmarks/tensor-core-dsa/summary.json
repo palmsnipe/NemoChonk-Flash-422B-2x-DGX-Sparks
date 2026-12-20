@@ -1,0 +1,216 @@
+{
+  "standard": {
+    "1": {
+      "cold": {
+        "ttft": [
+          98.376
+        ],
+        "avg": 98.376,
+        "end_s": 114.328,
+        "earliest_complete": 114.328,
+        "max_gap": 0.116,
+        "tokens": 131074.0,
+        "cached": 0,
+        "prefill_tps": 1333.81,
+        "gen_overall_tps": 3.5,
+        "aggregate_window_tps": 25.075
+      },
+      "warm": {
+        "waves": 3,
+        "ttft": 0.109,
+        "mean_ttft": 0.116,
+        "max_ttft": 0.131,
+        "rates": [
+          24.841,
+          24.026,
+          24.238
+        ],
+        "aggregate": 24.238,
+        "per_stream": 24.238,
+        "max_gap": 0.192,
+        "reuse": 1.0,
+        "accepted_pct": 36.26,
+        "overlap": 16.102
+      }
+    },
+    "2": {
+      "cold": {
+        "ttft": [
+          195.633,
+          197.677
+        ],
+        "avg": 196.655,
+        "end_s": 216.61,
+        "earliest_complete": 215.793,
+        "max_gap": 2.044,
+        "tokens": 262145.0,
+        "cached": 0,
+        "prefill_tps": 1327.48,
+        "gen_overall_tps": 3.69,
+        "aggregate_window_tps": 38.137
+      },
+      "warm": {
+        "waves": 3,
+        "ttft": 0.161,
+        "mean_ttft": 0.162,
+        "max_ttft": 0.218,
+        "rates": [
+          43.165,
+          42.756,
+          44.057
+        ],
+        "aggregate": 43.165,
+        "per_stream": 21.99,
+        "max_gap": 0.115,
+        "reuse": 1.0,
+        "accepted_pct": 60.85,
+        "overlap": 17.746
+      }
+    },
+    "4": {
+      "cold": {
+        "ttft": [
+          380.288,
+          382.325,
+          389.73,
+          391.815
+        ],
+        "avg": 386.039,
+        "end_s": 417.76,
+        "earliest_complete": 416.952,
+        "max_gap": 5.357,
+        "tokens": 524285.0,
+        "cached": 0,
+        "prefill_tps": 1340.0,
+        "gen_overall_tps": 3.83,
+        "aggregate_window_tps": 42.699
+      },
+      "warm": {
+        "waves": 3,
+        "ttft": 0.273,
+        "mean_ttft": 0.282,
+        "max_ttft": 0.478,
+        "rates": [
+          58.762,
+          62.742,
+          61.481
+        ],
+        "aggregate": 61.481,
+        "per_stream": 15.723,
+        "max_gap": 0.159,
+        "reuse": 1.0,
+        "accepted_pct": 60.14,
+        "overlap": 24.313
+      }
+    }
+  },
+  "final": {
+    "1": {
+      "cold": {
+        "ttft": [
+          92.613
+        ],
+        "avg": 92.613,
+        "end_s": 108.471,
+        "earliest_complete": 108.471,
+        "max_gap": 0.113,
+        "tokens": 131074.0,
+        "cached": 0,
+        "prefill_tps": 1416.87,
+        "gen_overall_tps": 3.69,
+        "aggregate_window_tps": 25.225
+      },
+      "warm": {
+        "waves": 3,
+        "ttft": 0.108,
+        "mean_ttft": 0.108,
+        "max_ttft": 0.11,
+        "rates": [
+          24.402,
+          26.518,
+          24.111
+        ],
+        "aggregate": 24.402,
+        "per_stream": 24.402,
+        "max_gap": 0.15,
+        "reuse": 1.0,
+        "accepted_pct": 37.32,
+        "overlap": 15.084
+      }
+    },
+    "2": {
+      "cold": {
+        "ttft": [
+          183.392,
+          185.274
+        ],
+        "avg": 184.333,
+        "end_s": 203.878,
+        "earliest_complete": 203.458,
+        "max_gap": 1.882,
+        "tokens": 262145.0,
+        "cached": 0,
+        "prefill_tps": 1416.44,
+        "gen_overall_tps": 3.92,
+        "aggregate_window_tps": 39.052
+      },
+      "warm": {
+        "waves": 3,
+        "ttft": 0.163,
+        "mean_ttft": 0.162,
+        "max_ttft": 0.215,
+        "rates": [
+          41.266,
+          40.162,
+          44.047
+        ],
+        "aggregate": 41.266,
+        "per_stream": 21.631,
+        "max_gap": 0.114,
+        "reuse": 1.0,
+        "accepted_pct": 57.74,
+        "overlap": 17.66
+      }
+    },
+    "4": {
+      "cold": {
+        "ttft": [
+          352.991,
+          364.554,
+          366.456,
+          368.357
+        ],
+        "avg": 363.089,
+        "end_s": 393.391,
+        "earliest_complete": 390.369,
+        "max_gap": 4.845,
+        "tokens": 524285.0,
+        "cached": 0,
+        "prefill_tps": 1425.84,
+        "gen_overall_tps": 4.07,
+        "aggregate_window_tps": 39.603
+      },
+      "warm": {
+        "waves": 3,
+        "ttft": 0.278,
+        "mean_ttft": 0.286,
+        "max_ttft": 0.485,
+        "rates": [
+          60.343,
+          58.293,
+          61.226
+        ],
+        "aggregate": 60.343,
+        "per_stream": 15.647,
+        "max_gap": 0.156,
+        "reuse": 1.0,
+        "accepted_pct": 58.73,
+        "overlap": 24.098
+      }
+    }
+  },
+  "min_available_gib": {
+    "head": 10.599,
+    "worker": 10.958
+  }
+}
