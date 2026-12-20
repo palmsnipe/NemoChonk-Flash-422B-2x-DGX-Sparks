@@ -1,0 +1,38 @@
+diff --git a/p25/src/kernels/cuda/mistral5_exl3.cuh b/p25/src/kernels/cuda/mistral5_exl3.cuh
+index e474a56..bee5de2 100644
+--- a/p25/src/kernels/cuda/mistral5_exl3.cuh
++++ b/p25/src/kernels/cuda/mistral5_exl3.cuh
+@@ -1427,6 +1427,33 @@ __global__ void __launch_bounds__(128) tf_ml5_exl3_dequant_k4_to_fp8(
+ 
+ __global__ void __launch_bounds__(128) tf_ml5_exl3_dequant_k5_to_fp8(
+     const uint32_t* __restrict__ trellis, uint8_t* __restrict__ out_fp8, int n0, int N_tile, int N_total, int K) {
++  // Four warps decode neighboring K tiles, then the CTA stores full rows
++  // in 8-byte vectors. This keeps the [N, K] layout and FP8 rounding.
++  // Original grid (K/16, ceil(N_tile/64)). Each group of four CTAs
++  // covers one 64x64 square. Keep the scalar stores for partial tiles.
++  if ((K & 63) == 0 && (N_tile & 63) == 0 &&
++      (reinterpret_cast<uintptr_t>(out_fp8) & 7) == 0) {
++    // Four extra halfwords per row stagger the shared memory banks.
++    __shared__ __align__(16) uint16_t staging[16][36];
++    const int row = blockIdx.y * 64 + (blockIdx.x & 3) * 16;
++    const int col = (blockIdx.x >> 2) * 64;
++    const int warp = threadIdx.x >> 5, lane = threadIdx.x & 31;
++    const int tile_k = (col >> 4) + warp;
++    const int tile_n = (n0 + row) >> 4;
++    const uint32_t* tile = trellis + ((int64_t)tile_k * (N_total >> 4) + tile_n) * ml5_exl3::tile_words<5>();
++    uint32_t b0[2], b1[2];
++    ml5_exl3::ldg_decode_lane<5>(tile, lane, b0, b1);
++    const int g = lane >> 2, t = warp * 8 + (lane & 3);
++    staging[g][t]     = ml5_exl3::pack2_f16_to_fp8_x128(b0[0]);
++    staging[g][t+4]   = ml5_exl3::pack2_f16_to_fp8_x128(b0[1]);
++    staging[g+8][t]   = ml5_exl3::pack2_f16_to_fp8_x128(b1[0]);
++    staging[g+8][t+4] = ml5_exl3::pack2_f16_to_fp8_x128(b1[1]);
++    __syncthreads();
++    const int r = threadIdx.x >> 3, c = threadIdx.x & 7;
++    reinterpret_cast<uint2*>(out_fp8 + (int64_t)(row + r) * K + col)[c] =
++        reinterpret_cast<const uint2*>(&staging[r][0])[c];
++    return;
++  }
+   ml5_exl3::exl3_dequant_to_fp8_body<5>(trellis, out_fp8, n0, N_tile, N_total, K);
+ }
+ __global__ void __launch_bounds__(128) tf_ml5_exl3_dequant_k6_to_fp8(
