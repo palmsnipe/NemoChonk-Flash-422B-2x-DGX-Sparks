@@ -1,0 +1,27 @@
+diff --git a/p25/src/kernels/cuda/mistral5_exl3.cuh b/p25/src/kernels/cuda/mistral5_exl3.cuh
+index 22abdc7..4269a5d 100644
+--- a/p25/src/kernels/cuda/mistral5_exl3.cuh
++++ b/p25/src/kernels/cuda/mistral5_exl3.cuh
+@@ -1081,6 +1081,22 @@ __global__ void tf_ml5_moe_reduce_slots_f32_to_bf16(
+   if (tok >= B || col >= N) return;
+   float sum = 0.0f;
+   const int base = tok * topk;
++  // Native decode uses ten routes, four fixed splits, 1536 columns.
++  // Hoist the masks and expose independent loads without changing the
++  // FP32 sum order. Negative routes are absent on this rank.
++  if (B <= 16 && topk == 10 && SK == 4 && N == 1536) {
++    const float* p = partials_f32 + base * 4 * 1536 + col;
++#pragma unroll
++    for (int s = 0; s < 10; ++s) {
++      if (top_ids[base + s] >= 0) {
++#pragma unroll
++        for (int sp = 0; sp < 4; ++sp)
++          sum = __fadd_rn(sum, p[(s * 4 + sp) * 1536]);
++      }
++    }
++    out[tok * 1536 + col] = __float2bfloat16(sum);
++    return;
++  }
+   for (int s = 0; s < topk; ++s) {
+     if (top_ids[base + s] >= 0) {
+       const int64_t p_sk = (int64_t)(base + s) * SK;
