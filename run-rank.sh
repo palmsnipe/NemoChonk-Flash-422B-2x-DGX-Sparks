@@ -44,7 +44,12 @@ if [[ "$PROJECTION_PIPELINE" == 1 || "$TRACE_TARGET" == 1 ]] && ! grep -aqF TF_M
     echo 'Rebuild and sync the P25 server before using projection overlap or target traces.' >&2
     exit 1
 fi
-fast=(-e TF_M5_PROJECTION_PIPELINE="$PROJECTION_PIPELINE"
+if [[ "$SPEC_POLICY" != 0 ]] && ! grep -aqF TF_M5_SPEC_POLICY runtime/mistral5-server-tp2.dual; then
+    echo 'Rebuild and sync both ranks before changing speculative verification.' >&2
+    exit 1
+fi
+fast=(-e TF_M5_SPEC_POLICY="$SPEC_POLICY"
+      -e TF_M5_PROJECTION_PIPELINE="$PROJECTION_PIPELINE"
       -e TF_M5_TRACE_TARGET="$TRACE_TARGET"
       -e TF_M5_PACKET_PIPELINE="$PACKET_PIPELINE"
       -e TF_M5_EXPERT_PIPELINE="$EXPERT_PIPELINE"

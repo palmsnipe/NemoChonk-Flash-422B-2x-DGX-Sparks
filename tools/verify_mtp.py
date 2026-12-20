@@ -1,6 +1,7 @@
-"""Compare P25's scalar and batched rejection kernels on an idle GPU."""
+"""Compare P25's scalar, batched and parallel rejection kernels on an idle GPU."""
 import argparse
 import ctypes as ct
+from statistics import median
 import random
 import struct
 from array import array
@@ -19,6 +20,11 @@ class Driver:
         self.call('cuModuleLoad', ct.byref(self.module), path.encode())
         self.scalar = self.kernel(b'tf_ml5_mtp_verify_sample')
         self.batch = self.kernel(b'tf_ml5_mtp_verify_sample_batch')
+        self.reduce = self.kernel(b'tf_ml5_mtp_row_stats')
+        self.prepared = self.kernel(b'tf_ml5_mtp_verify_prepared')
+        self.start, self.end = P(), P()
+        for ev in (self.start, self.end):
+            self.call('cuEventCreate', ct.byref(ev), 0)
         self.allocations = []
 
     def call(self, name, *args):
@@ -47,6 +53,16 @@ class Driver:
     def run(self, func, blocks, *params):
         addresses = (P * len(params))(*map(ct.addressof, params))
         self.call('cuLaunchKernel', func, blocks, 1, 1, 256, 1, 1, 0, None, addresses, None)
+
+    def time(self, run, repeats):
+        self.call('cuEventRecord', self.start, None)
+        for _ in range(repeats):
+            run()
+        self.call('cuEventRecord', self.end, None)
+        self.call('cuEventSynchronize', self.end)
+        elapsed = ct.c_float()
+        self.call('cuEventElapsedTime', ct.byref(elapsed), self.start, self.end)
+        return elapsed.value * 1000 / repeats
 
     def clear(self):
         while self.allocations:
@@ -101,6 +117,19 @@ def compare(gpu, n, d, vocab, trial, soft=False):
     got, lengths = gpu.get(outputs, n*k), gpu.get(counts, n)
     if any(not 0 <= m <= d for m in lengths) or (not soft and lengths != expected):
         raise RuntimeError(f'accept counts {lengths} vs {expected}')
+    rows = n * (2*d+1)
+    scratch = gpu.put(array('i', [0]) * (4*rows))
+    fast_out = gpu.put(array('i', [-1]) * (n*k))
+    fast_counts = gpu.put(array('i', [-1]) * n)
+    shape = I(n), I(vocab), I(d)
+
+    def parallel():
+        gpu.run(gpu.reduce, rows, qdev, pdev, *samplers, scratch, *shape)
+        gpu.run(gpu.prepared, n, qdev, pdev, idev, *samplers, sd, fast_out, fast_counts, *shape, scratch)
+
+    parallel()
+    if gpu.get(fast_counts, n) != lengths or gpu.get(fast_out, n*k) != got:
+        raise RuntimeError(f'parallel mismatch {n=} {d=} {vocab=} {trial=} {soft=}')
     for i in range(n):
         seq = array('H')
         for j in range(d):
@@ -113,6 +142,15 @@ def compare(gpu, n, d, vocab, trial, soft=False):
         m = lengths[i] + 1
         if gpu.get(count, 1)[0] != lengths[i] or gpu.get(out, m) != got[i*k:i*k+m]:
             raise RuntimeError(f'batched mismatch {n=} {d=} {vocab=} {trial=} {i=}')
+    if vocab == 262144 and soft and trial == 0:
+        def legacy():
+            gpu.run(gpu.batch, n, qdev, pdev, idev, *samplers, sd, outputs, counts, *shape)
+
+        timings = [[], []]
+        for turn in range(8):
+            for j in (turn % 2, 1 - turn % 2):
+                timings[j].append(gpu.time((legacy, parallel)[j], 12))
+        print(f'{n=} {d=} legacy_us={median(timings[0]):.2f} parallel_us={median(timings[1]):.2f}')
     gpu.clear()
 
 
@@ -121,11 +159,11 @@ if __name__ == '__main__':
     parser.add_argument('cubin')
     gpu = Driver(parser.parse_args().cubin)
     total = 0
-    for size in (1024, 262144):
-        for streams in (2, 3, 4):
-            for depth in (1, 2, 3):
+    for size in (1024, 1031, 262144):
+        for streams in (1, 2, 3, 4):
+            for depth in range(1, 5 if streams == 1 else 4):
                 for index in range(depth+1):
                     compare(gpu, streams, depth, size, index)
                     compare(gpu, streams, depth, size, index, soft=True)
                     total += 2*streams
-    print(f'{total} scalar/batched stream comparisons passed')
+    print(f'{total} scalar/batched/parallel stream comparisons passed')

@@ -1,0 +1,528 @@
+diff --git a/p25/src/kernels/cuda/mistral5_prefill.cuh b/p25/src/kernels/cuda/mistral5_prefill.cuh
+index 5ed7d80..6760b25 100644
+--- a/p25/src/kernels/cuda/mistral5_prefill.cuh
++++ b/p25/src/kernels/cuda/mistral5_prefill.cuh
+@@ -961,10 +961,53 @@ __global__ void tf_ml5_mtp_verify_sample(
+   }
+ }
+ 
++// Independent nucleus reductions for all target and draft rows. The next
++// launch on the same stream consumes these in the original rejection order.
++struct Ml5MtpStats { float mx, tau, z; int32_t id; };
++static_assert(sizeof(Ml5MtpStats) == 16, "Zig allocates 16 bytes per row");
++__global__ void tf_ml5_mtp_row_stats(
++    const __nv_bfloat16* draft_logits, const __nv_bfloat16* base_logits,
++    const float* temps, const float* top_ps, const float* min_ps,
++    Ml5MtpStats* stats, int S, int V, int depth) {
++  const int row = blockIdx.x;
++  const int split = S * (depth + 1);
++  if (row >= split + S * depth) return;
++  const int seq = row < split ? row / (depth + 1) : (row - split) % S;
++  const auto* bl = row < split ? base_logits + (int64_t)row * V
++                               : draft_logits + (int64_t)(row - split) * V;
++  const int tid = threadIdx.x;
++  __shared__ float sm[256];
++  __shared__ int32_t si[256];
++  const float temp = temps[seq], top_p = top_ps[seq], min_p = min_ps[seq];
++  const float inv_t = 1.0f / fmaxf(temp, 1e-5f);
++  float mb = -1e30f;
++  int32_t mi = 0x7fffffff;
++  for (int i = tid; i < V; i += 256) {
++    const float v = __bfloat162float(__ldg(bl + i));
++    if (v > mb || (v == mb && i < mi)) { mb = v; mi = i; }
++  }
++  sm[tid] = mb; si[tid] = mi; __syncthreads();
++  for (int s = 128; s > 0; s >>= 1) {
++    if (tid < s) {
++      const float ov = sm[tid + s];
++      const int32_t oi = si[tid + s];
++      if (ov > sm[tid] || (ov == sm[tid] && oi < si[tid])) { sm[tid] = ov; si[tid] = oi; }
++    }
++    __syncthreads();
++  }
++  const float max_b = sm[0];
++  const int32_t m_id = si[0];
++  __syncthreads();
++  const float thresh_b = (min_p > 0.0f) ? (max_b + temp * logf(min_p)) : -1e30f;
++  float tb = thresh_b, Zb = 0.0f;
++  ml5_find_topp_cutoff_and_z(bl, V, max_b, inv_t, thresh_b, top_p, sm, tb, Zb);
++  if (tid == 0) stats[row] = {max_b, tb, Zb, m_id};
++}
++
+ // Batched (S <= 4, grid={S,1,1}) lossless GPU speculative rejection verifier for sampled MTP!
+ // draft_logits is interleaved [k * S + seq, V]; base_logits is contiguous [seq * (depth+1) + k, V];
+ // draft_ids is interleaved [k * S + seq]; out_tokens is [seq * (depth+1) + k]; out_n_acc is [seq].
+-__global__ void tf_ml5_mtp_verify_sample_batch(
++__device__ __forceinline__ void ml5_verify_rows(
+     const __nv_bfloat16* __restrict__ draft_logits,
+     const __nv_bfloat16* __restrict__ base_logits,
+     const int32_t* __restrict__ draft_ids,
+@@ -974,7 +1017,8 @@ __global__ void tf_ml5_mtp_verify_sample_batch(
+     const uint64_t* __restrict__ seeds,
+     int32_t* __restrict__ out_tokens,
+     int32_t* __restrict__ out_n_acc,
+-    int S, int V, int depth) {
++    int S, int V, int depth,
++    const Ml5MtpStats* stats) {
+   const int seq = blockIdx.x;
+   if (seq >= S) return;
+   const int tid = threadIdx.x;
+@@ -995,60 +1039,69 @@ __global__ void tf_ml5_mtp_verify_sample_batch(
+     const __nv_bfloat16* dl = draft_logits + (int64_t)(k * S + seq) * V;
+     const int32_t d_id = draft_ids[k * S + seq];
+ 
+-    float mb = -1e30f, md = -1e30f;
+-    int32_t mbi = 0x7fffffff;
+-    if ((V & 7) == 0) {
+-      const uint4* bl8 = reinterpret_cast<const uint4*>(bl);
+-      const uint4* dl8 = reinterpret_cast<const uint4*>(dl);
+-      const int v8 = V >> 3;
+-      for (int i8 = tid; i8 < v8; i8 += 256) {
+-        const uint4 rb = __ldg(bl8 + i8);
+-        const uint4 rd = __ldg(dl8 + i8);
+-        const __nv_bfloat162* pb = reinterpret_cast<const __nv_bfloat162*>(&rb);
+-        const __nv_bfloat162* pd = reinterpret_cast<const __nv_bfloat162*>(&rd);
+-        const int base_i = i8 << 3;
+-#pragma unroll
+-        for (int q = 0; q < 4; ++q) {
+-          const float2 fb = __bfloat1622float2(pb[q]);
+-          const float2 fd = __bfloat1622float2(pd[q]);
+-          const int i0 = base_i + (q << 1);
+-          if (fb.x > mb || (fb.x == mb && i0 < mbi)) { mb = fb.x; mbi = i0; }
+-          if (fb.y > mb || (fb.y == mb && (i0 + 1) < mbi)) { mb = fb.y; mbi = i0 + 1; }
+-          md = fmaxf(md, fmaxf(fd.x, fd.y));
+-        }
+-      }
++    float max_b, max_d, tb, td, Zb, Zd;
++    int32_t max_b_id;
++    if (stats) {
++      const auto base = stats[seq * vk + k];
++      const auto draft = stats[S * vk + k * S + seq];
++      max_b = base.mx; tb = base.tau; Zb = base.z; max_b_id = base.id;
++      max_d = draft.mx; td = draft.tau; Zd = draft.z;
+     } else {
+-      for (int i = tid; i < V; i += 256) {
+-        const float vb = __bfloat162float(__ldg(bl + i));
+-        const float vd = __bfloat162float(__ldg(dl + i));
+-        if (vb > mb || (vb == mb && i < mbi)) { mb = vb; mbi = i; }
+-        md = fmaxf(md, vd);
++      float mb = -1e30f, md = -1e30f;
++      int32_t mbi = 0x7fffffff;
++      if ((V & 7) == 0) {
++        const uint4* bl8 = reinterpret_cast<const uint4*>(bl);
++        const uint4* dl8 = reinterpret_cast<const uint4*>(dl);
++        const int v8 = V >> 3;
++        for (int i8 = tid; i8 < v8; i8 += 256) {
++          const uint4 rb = __ldg(bl8 + i8);
++          const uint4 rd = __ldg(dl8 + i8);
++          const __nv_bfloat162* pb = reinterpret_cast<const __nv_bfloat162*>(&rb);
++          const __nv_bfloat162* pd = reinterpret_cast<const __nv_bfloat162*>(&rd);
++          const int base_i = i8 << 3;
++  #pragma unroll
++          for (int q = 0; q < 4; ++q) {
++            const float2 fb = __bfloat1622float2(pb[q]);
++            const float2 fd = __bfloat1622float2(pd[q]);
++            const int i0 = base_i + (q << 1);
++            if (fb.x > mb || (fb.x == mb && i0 < mbi)) { mb = fb.x; mbi = i0; }
++            if (fb.y > mb || (fb.y == mb && (i0 + 1) < mbi)) { mb = fb.y; mbi = i0 + 1; }
++            md = fmaxf(md, fmaxf(fd.x, fd.y));
++          }
++        }
++      } else {
++        for (int i = tid; i < V; i += 256) {
++          const float vb = __bfloat162float(__ldg(bl + i));
++          const float vd = __bfloat162float(__ldg(dl + i));
++          if (vb > mb || (vb == mb && i < mbi)) { mb = vb; mbi = i; }
++          md = fmaxf(md, vd);
++        }
+       }
+-    }
+-    sm[tid] = mb; si[tid] = mbi; __syncthreads();
+-    for (int s = 128; s > 0; s >>= 1) {
+-      if (tid < s) {
+-        const float ov = sm[tid + s];
+-        const int32_t oi = si[tid + s];
+-        if (ov > sm[tid] || (ov == sm[tid] && oi < si[tid])) { sm[tid] = ov; si[tid] = oi; }
++      sm[tid] = mb; si[tid] = mbi; __syncthreads();
++      for (int s = 128; s > 0; s >>= 1) {
++        if (tid < s) {
++          const float ov = sm[tid + s];
++          const int32_t oi = si[tid + s];
++          if (ov > sm[tid] || (ov == sm[tid] && oi < si[tid])) { sm[tid] = ov; si[tid] = oi; }
++        }
++        __syncthreads();
+       }
++      max_b = sm[0];
++      max_b_id = si[0];
++      __syncthreads();
++      sm[tid] = md; __syncthreads();
++      for (int s = 128; s > 0; s >>= 1) { if (tid < s) sm[tid] = fmaxf(sm[tid], sm[tid + s]); __syncthreads(); }
++      max_d = sm[0];
+       __syncthreads();
+-    }
+-    const float max_b = sm[0];
+-    const int32_t max_b_id = si[0];
+-    __syncthreads();
+-    sm[tid] = md; __syncthreads();
+-    for (int s = 128; s > 0; s >>= 1) { if (tid < s) sm[tid] = fmaxf(sm[tid], sm[tid + s]); __syncthreads(); }
+-    const float max_d = sm[0];
+-    __syncthreads();
+ 
+-    const float thresh_b = (min_p > 0.0f) ? (max_b + temp * logf(min_p)) : -1e30f;
+-    const float thresh_d = (min_p > 0.0f) ? (max_d + temp * logf(min_p)) : -1e30f;
+-    float tb = thresh_b, Zb = 0.0f;
+-    float td = thresh_d, Zd = 0.0f;
+-    ml5_find_topp_cutoff_and_z(bl, V, max_b, inv_t, thresh_b, top_p, sm, tb, Zb);
+-    ml5_find_topp_cutoff_and_z(dl, V, max_d, inv_t, thresh_d, top_p, sm, td, Zd);
++      const float thresh_b = (min_p > 0.0f) ? (max_b + temp * logf(min_p)) : -1e30f;
++      const float thresh_d = (min_p > 0.0f) ? (max_d + temp * logf(min_p)) : -1e30f;
++      tb = thresh_b; Zb = 0.0f;
++      td = thresh_d; Zd = 0.0f;
++      ml5_find_topp_cutoff_and_z(bl, V, max_b, inv_t, thresh_b, top_p, sm, tb, Zb);
++      ml5_find_topp_cutoff_and_z(dl, V, max_d, inv_t, thresh_d, top_p, sm, td, Zd);
+ 
++    }
+     if (tid == 0) {
+       const float vb = __bfloat162float(__ldg(bl + d_id));
+       const float vd = __bfloat162float(__ldg(dl + d_id));
+@@ -1060,7 +1113,9 @@ __global__ void tf_ml5_mtp_verify_sample_batch(
+     }
+     __syncthreads();
+ 
+-    if (!s_accept) {
++    const int accepted = s_accept;
++    __syncthreads();  // all warps must read before the next decision
++    if (!accepted) {
+       float best_g = -1e30f;
+       int32_t best_i = max_b_id;
+       for (int i = tid; i < V; i += 256) {
+@@ -1094,27 +1149,34 @@ __global__ void tf_ml5_mtp_verify_sample_batch(
+ 
+   // All `depth` drafts accepted -> sample bonus token from base_logits[seq * vk + depth]
+   const __nv_bfloat16* bl = base_logits + (int64_t)(seq * vk + depth) * V;
+-  float mb = -1e30f;
+-  int32_t mi = 0x7fffffff;
+-  for (int i = tid; i < V; i += 256) {
+-    const float v = __bfloat162float(__ldg(bl + i));
+-    if (v > mb || (v == mb && i < mi)) { mb = v; mi = i; }
+-  }
+-  sm[tid] = mb; si[tid] = mi; __syncthreads();
+-  for (int s = 128; s > 0; s >>= 1) {
+-    if (tid < s) {
+-      const float ov = sm[tid + s];
+-      const int32_t oi = si[tid + s];
+-      if (ov > sm[tid] || (ov == sm[tid] && oi < si[tid])) { sm[tid] = ov; si[tid] = oi; }
++  float max_b, tb;
++  int32_t m_id;
++  if (stats) {
++    const auto bonus = stats[seq * vk + depth];
++    max_b = bonus.mx; tb = bonus.tau; m_id = bonus.id;
++  } else {
++    float mb = -1e30f;
++    int32_t mi = 0x7fffffff;
++    for (int i = tid; i < V; i += 256) {
++      const float v = __bfloat162float(__ldg(bl + i));
++      if (v > mb || (v == mb && i < mi)) { mb = v; mi = i; }
++    }
++    sm[tid] = mb; si[tid] = mi; __syncthreads();
++    for (int s = 128; s > 0; s >>= 1) {
++      if (tid < s) {
++        const float ov = sm[tid + s];
++        const int32_t oi = si[tid + s];
++        if (ov > sm[tid] || (ov == sm[tid] && oi < si[tid])) { sm[tid] = ov; si[tid] = oi; }
++      }
++      __syncthreads();
+     }
++    max_b = sm[0];
++    m_id = si[0];
+     __syncthreads();
++    const float thresh_b = (min_p > 0.0f) ? (max_b + temp * logf(min_p)) : -1e30f;
++    tb = thresh_b; float Zb = 0.0f;
++    ml5_find_topp_cutoff_and_z(bl, V, max_b, inv_t, thresh_b, top_p, sm, tb, Zb);
+   }
+-  const float max_b = sm[0];
+-  const int32_t m_id = si[0];
+-  __syncthreads();
+-  const float thresh_b = (min_p > 0.0f) ? (max_b + temp * logf(min_p)) : -1e30f;
+-  float tb = thresh_b, Zb = 0.0f;
+-  ml5_find_topp_cutoff_and_z(bl, V, max_b, inv_t, thresh_b, top_p, sm, tb, Zb);
+   float best_g = -1e30f;
+   int32_t best_i = m_id;
+   for (int i = tid; i < V; i += 256) {
+@@ -1140,4 +1202,35 @@ __global__ void tf_ml5_mtp_verify_sample_batch(
+   }
+ }
+ 
++__global__ void tf_ml5_mtp_verify_sample_batch(
++    const __nv_bfloat16* __restrict__ draft_logits,
++    const __nv_bfloat16* __restrict__ base_logits,
++    const int32_t* __restrict__ draft_ids,
++    const float* __restrict__ temps,
++    const float* __restrict__ top_ps,
++    const float* __restrict__ min_ps,
++    const uint64_t* __restrict__ seeds,
++    int32_t* __restrict__ out_tokens,
++    int32_t* __restrict__ out_n_acc,
++    int S, int V, int depth) {
++  ml5_verify_rows(draft_logits, base_logits, draft_ids, temps, top_ps, min_ps,
++                  seeds, out_tokens, out_n_acc, S, V, depth, nullptr);
++}
++
++__global__ void tf_ml5_mtp_verify_prepared(
++    const __nv_bfloat16* __restrict__ draft_logits,
++    const __nv_bfloat16* __restrict__ base_logits,
++    const int32_t* __restrict__ draft_ids,
++    const float* __restrict__ temps,
++    const float* __restrict__ top_ps,
++    const float* __restrict__ min_ps,
++    const uint64_t* __restrict__ seeds,
++    int32_t* __restrict__ out_tokens,
++    int32_t* __restrict__ out_n_acc,
++    int S, int V, int depth,
++    const Ml5MtpStats* stats) {
++  ml5_verify_rows(draft_logits, base_logits, draft_ids, temps, top_ps, min_ps,
++                  seeds, out_tokens, out_n_acc, S, V, depth, stats);
++}
++
+ }  // extern "C"
+diff --git a/p25/src/src/families/mistral5/cuda_engine.zig b/p25/src/src/families/mistral5/cuda_engine.zig
+index 971e69d..2018d8d 100644
+--- a/p25/src/src/families/mistral5/cuda_engine.zig
++++ b/p25/src/src/families/mistral5/cuda_engine.zig
+@@ -261,6 +261,7 @@ pub const Engine = struct {
+     gdp_norm_out: CUdeviceptr = 0,
+     kv_shard: bool = false,
+     prefill_stage: bool = false,
++    spec_policy: u8 = 0,
+     batch_verify: bool = false,
+     group_kv: bool = false,
+     expert_pipeline: u8 = 0,
+@@ -432,6 +433,8 @@ pub const Engine = struct {
+ 
+         const shard = try envChoice("TF_M5_KV_SHARD", 0);
+         const stage = try envChoice("TF_M5_PREFILL_STAGE", 0);
++        const policy = try envChoice("TF_M5_SPEC_POLICY", 0);
++        if (policy > 2) return error.BadExperimentFlag;
+         const batch_verify = try envChoice("TF_M5_BATCH_VERIFY", 0);
+         const group_kv = try envChoice("TF_M5_GROUP_KV", 0);
+         const project = try envChoice("TF_M5_PROJECTION_PIPELINE", 0);
+@@ -485,7 +488,7 @@ pub const Engine = struct {
+         }, .{
+             .exl3_prefill_mode = exl3_prefill_mode,
+             .moe_prefill_tile = moe_prefill_tile,
+-            .shortcut_overlap = options.overlap | (packets << 3) | (project << 4) | (trace << 5),
++            .shortcut_overlap = options.overlap | (packets << 3) | (project << 4) | (trace << 5) | (policy << 6),
+             .reserved0 = rebalance | (shard << 1) | (stage << 2) | (batch_verify << 3) | (group_kv << 4) | (pipeline << 5) | (adaptive_shared << 7),
+             .fast_paths = tp_comm.pathFlags(.{
+                 effective_fp8, ar2_overlap != 0, startup != 0, ar_fp8 != 0,
+@@ -595,6 +598,7 @@ pub const Engine = struct {
+             .comm = comm,
+             .mtp_enabled = mtp_enabled,
+             .shared_mtp_cap = shared_cap,
++            .spec_policy = policy,
+             .batch_verify = batch_verify != 0,
+             .group_kv = group_kv != 0,
+             .expert_pipeline = pipeline,
+@@ -745,7 +749,7 @@ pub const Engine = struct {
+         self.prefix.exact_prompt = exact != 0;
+         self.draft_confirm = confirm != 0;
+         std.debug.print("[P25] expert_pipeline={d} adaptive_shared={d}\n", .{ pipeline, adaptive_shared });
+-        std.debug.print("[P25] batch_verify={d} group_kv={d} profile={d}\n", .{ batch_verify, group_kv, profile_prefill });
++        std.debug.print("[P25] spec_policy={d} batch_verify={d} group_kv={d} profile={d}\n", .{ policy, batch_verify, group_kv, profile_prefill });
+         self.profile_draft = profile != 0 and tp.rank == 0;
+         self.profile_prefill = profile_prefill;
+         if (profile_prefill == 2) {
+@@ -1067,7 +1071,7 @@ pub const Engine = struct {
+                 self.decode_short[bs - 1][0] = try self.shortGraph(@intCast(bs), 1, true);
+                 self.decode_short[bs - 1][1] = try self.shortGraph(@intCast(bs), 1, false);
+             }
+-            if (self.mtp_enabled) self.sampled_short = try self.shortGraph(1, VERIFY_K, false);
++            if (self.mtp_enabled) self.sampled_short = try self.shortGraph(1, @intCast(self.sampledDepth() + 1), false);
+             if (self.mtp_enabled and self.num_slots == 2 and 8 <= tp_plan.max_verify_rows) {
+                 self.verify_b2_sampled_short = try self.shortGraph(2, 4, false);
+             }
+@@ -1142,9 +1146,9 @@ pub const Engine = struct {
+                 }
+             }
+         }
+-        // Sampled B==1 MTP-5 verify graph: VERIFY_K-token base forward writing full logits_buf.
++        // Solo sampled graph includes one target bonus row.
+         try cuda_api.check(self.cuda.cuStreamBeginCapture_v2(self.stream, 0));
+-        try self.recordBatch(1, @intCast(VERIFY_K), true, true, false);
++        try self.recordBatch(1, @intCast(self.sampledDepth() + 1), true, true, false);
+         var sg: cuda_api.CUgraph = undefined;
+         try cuda_api.check(self.cuda.cuStreamEndCapture(self.stream, &sg));
+         defer _ = self.cuda.cuGraphDestroy(sg);
+@@ -2637,6 +2641,10 @@ pub const Engine = struct {
+         }
+     }
+ 
++    pub fn sampledDepth(self: *const Engine) usize {
++        return if (self.spec_policy == 2) 3 else MTP_DEPTH;
++    }
++
+     pub fn sharedDepth(self: *const Engine, seqs: usize) usize {
+         if (!self.mtp_enabled or !self.mtp.w.loaded) return 0;
+         return mtp_mod.sharedDepth(seqs, self.shared_mtp_cap);
+diff --git a/p25/src/src/families/mistral5/cuda_mtp.zig b/p25/src/src/families/mistral5/cuda_mtp.zig
+index 827295c..bd74837 100644
+--- a/p25/src/src/families/mistral5/cuda_mtp.zig
++++ b/p25/src/src/families/mistral5/cuda_mtp.zig
+@@ -144,6 +144,7 @@ pub const MtpRuntime = struct {
+     d_all_drafts: CUdeviceptr = 0,
+     draft_logits: CUdeviceptr = 0,
+     d_sample_out: CUdeviceptr = 0,
++    d_verify_stats: CUdeviceptr = 0,
+     d_sample_nacc: CUdeviceptr = 0,
+     prev_chunk_h: CUdeviceptr = 0,
+     // A speculative catch-up can still be queued when the next ordinary decode is submitted.
+@@ -311,6 +312,7 @@ pub fn allocRuntime(eng: anytype) !void {
+     eng.mtp.d_all_drafts = try eng.trackAlloc(MTP_DEPTH * MAX_VERIFY_SEQS * 4);
+     eng.mtp.draft_logits = try eng.trackAlloc(max_b * @as(usize, cfg.vocab_size) * 2);
+     eng.mtp.d_sample_out = try eng.trackAlloc(max_b * 4);
++    eng.mtp.d_verify_stats = try eng.trackAlloc(16 * MAX_VERIFY_SEQS * (2 * MTP_DEPTH + 1));
+     eng.mtp.d_sample_nacc = try eng.trackAlloc(MAX_VERIFY_SEQS * 4);
+     eng.mtp.prev_chunk_h = try eng.trackAlloc(dim * 2);
+ }
+@@ -975,6 +977,14 @@ fn verifySampleBatch(self: anytype, n: usize, depth: usize) !void {
+     var pS: i32 = @intCast(n);
+     var pv: i32 = @intCast(self.cfg.vocab_size);
+     var pd: i32 = @intCast(depth);
++    if (self.spec_policy != 0) {
++        var scratch = self.mtp.d_verify_stats;
++        var reduce = [_]?*anyopaque{ &pdl, &pbl, &pt, &ptp, &pmp, &scratch, &pS, &pv, &pd };
++        try self.cuda.launchOn(self.stream, self.k.mtp_row_stats, .{ @intCast(n * (2 * depth + 1)), 1, 1 }, .{ 256, 1, 1 }, 0, &reduce);
++        var prepared = [_]?*anyopaque{ &pdl, &pbl, &pdi, &pt, &ptp, &pmp, &psd, &pot, &pna, &pS, &pv, &pd, &scratch };
++        try self.cuda.launchOn(self.stream, self.k.mtp_verify_prepared, .{ @intCast(n), 1, 1 }, .{ 256, 1, 1 }, 0, &prepared);
++        return;
++    }
+     var args = [_]?*anyopaque{ &pdl, &pbl, &pdi, &pt, &ptp, &pmp, &psd, &pot, &pna, &pS, &pv, &pd };
+     try self.cuda.launchOn(self.stream, self.k.mtp_verify_sample_batch, .{ @intCast(n), 1, 1 }, .{ 256, 1, 1 }, 0, &args);
+ }
+@@ -1536,7 +1546,7 @@ pub fn forwardNgramVerify(
+     }
+ }
+ 
+-/// Lossless sampled MTP-3 speculative decode for B==1 using explicit deterministic seeds[4] (lockstep across TP ranks).
++/// Lossless sampled speculative decode for B==1 using fixed-width seeds (lockstep across TP ranks).
+ pub fn forwardMtpSampledWithSeeds(
+     self: anytype,
+     slot: i32,
+@@ -1549,6 +1559,7 @@ pub fn forwardMtpSampledWithSeeds(
+     out_tokens: *[VERIFY_K]u32,
+     out_count: *usize,
+ ) !void {
++    const depth = self.sampledDepth();
+     const sl: usize = @intCast(slot);
+     const dim_bytes: usize = self.cfg.dim * 2;
+     const vocab: usize = self.cfg.vocab_size;
+@@ -1572,15 +1583,15 @@ pub fn forwardMtpSampledWithSeeds(
+     try self.cuda.htodAsync(self.d_slot_ids, std.mem.sliceAsBytes(&v_slots), self.stream);
+     try self.cuda.htodAsync(self.d_positions, std.mem.sliceAsBytes(&v_pos), self.stream);
+ 
+-    self.prefill_skip_dsa_topk = self.short_decode and pos + @as(i32, VERIFY_K - 1) < self.cfg.dsa.topk;
++    self.prefill_skip_dsa_topk = self.short_decode and pos + @as(i32, @intCast(depth)) < self.cfg.dsa.topk;
+     defer self.prefill_skip_dsa_topk = false;
+-    // 1. Draft tokens on GPU with sampled logits saved in mtp.draft_logits[0..2].
++    // 1. Draft tokens on GPU with sampled logits saved in mtp.draft_logits.
+     const t_arr = [_]f32{temp};
+     const tp_arr = [_]f32{top_p};
+     const mp_arr = [_]f32{min_p};
+     var sd_arrs: [MTP_DEPTH][1]u64 = undefined;
+-    for (0..MTP_DEPTH) |d| sd_arrs[d] = .{seeds[d]};
+-    for (0..MTP_DEPTH) |d| {
++    for (0..depth) |d| sd_arrs[d] = .{seeds[d]};
++    for (0..depth) |d| {
+         const h_in = if (d % 2 == 0) self.mtp.h_cur else self.mtp.h_next;
+         const h_out = if (d % 2 == 0) self.mtp.h_next else self.mtp.h_cur;
+         try recordMtpLayer(self, h_in, h_out, 1, false);
+@@ -1598,22 +1609,26 @@ pub fn forwardMtpSampledWithSeeds(
+         var pad = self.mtp.d_all_drafts;
+         var pS: i32 = 1;
+         var pst: i32 = @intCast(d);
+-        var pvk: i32 = @intCast(VERIFY_K);
++        var pvk: i32 = @intCast(depth + 1);
+         var args = [_]?*anyopaque{ &pdo, &pmt, &pmp, &pvt, &pad, &pS, &pst, &pvk };
+         try self.cuda.launchOn(self.stream, self.k.mtp_advance_step, .{ 1, 1, 1 }, .{ 32, 1, 1 }, 0, &args);
+     }
+ 
+-    // 2. Run 4-token base verify (CUDA Graph when captured, else eager) writing full logits_buf[0..3].
+-    const use_short = self.short_decode and pos + @as(i32, VERIFY_K - 1) < self.cfg.dsa.topk;
++    // 2. Verify depth + 1 target rows.
++    const use_short = self.short_decode and pos + @as(i32, @intCast(depth)) < self.cfg.dsa.topk;
+     const sampled = if (use_short and self.sampled_short != null) self.sampled_short else self.verify_sampled_graph;
+     if (sampled) |sg| {
+         try cuda_api.check(self.cuda.cuGraphLaunch(sg, self.stream));
+     } else {
+-        try self.runVerifyStepEager(1, false);
++        try self.runVerifyStepEagerDepth(1, depth, false);
+     }
+ 
+     // 3. Exact GPU speculative rejection sampling (copies only 20 bytes back to CPU!).
+-    {
++    if (self.spec_policy != 0 and self.batch_verify) {
++        // Draft sampling already populated the temperature and cutoff buffers.
++        try self.cuda.htodAsync(self.d_seeds, std.mem.asBytes(&seeds[MTP_DEPTH]), self.stream);
++        try verifySampleBatch(self, 1, depth);
++    } else {
+         var pdl = self.mtp.draft_logits;
+         var pbl = self.logits_buf;
+         var pdi = self.mtp.d_all_drafts;
+@@ -1624,7 +1639,7 @@ pub fn forwardMtpSampledWithSeeds(
+         var pot = self.mtp.d_sample_out;
+         var pna = self.mtp.d_sample_nacc;
+         var pv: i32 = @intCast(vocab);
+-        var pd: i32 = @intCast(MTP_DEPTH);
++        var pd: i32 = @intCast(depth);
+         var args = [_]?*anyopaque{ &pdl, &pbl, &pdi, &pt, &ptp, &pmp, &psd, &pot, &pna, &pv, &pd };
+         try self.cuda.launchOn(self.stream, self.k.mtp_verify_sample, .{ 1, 1, 1 }, .{ 256, 1, 1 }, 0, &args);
+     }
+@@ -1643,11 +1658,11 @@ pub fn forwardMtpSampledWithSeeds(
+         try self.comm.broadcastDecision(std.mem.asBytes(&h_nacc));
+     }
+ 
+-    const n_acc: usize = @intCast(@max(0, @min(h_nacc, @as(i32, @intCast(MTP_DEPTH)))));
++    const n_acc: usize = @intCast(@max(0, @min(h_nacc, @as(i32, @intCast(depth)))));
+     for (0..n_acc + 1) |k| out_tokens[k] = @intCast(h_toks[k]);
+     out_count.* = n_acc + 1;
+ 
+-    try rollbackSlot(self, sl, 0, n_acc);
++    try rollbackSlotSteps(self, sl, 0, n_acc, depth + 1);
+     try self.cuda.dtodAsync(self.mtp.slot_base_h + sl * dim_bytes, self.mtp.verify_base_h + n_acc * dim_bytes, dim_bytes, self.stream);
+     if (n_acc > 0) {
+         var r_tids: [MTP_DEPTH]i32 = undefined;
+diff --git a/p25/src/src/families/mistral5/cuda_types.zig b/p25/src/src/families/mistral5/cuda_types.zig
+index 9691cce..4cb7227 100644
+--- a/p25/src/src/families/mistral5/cuda_types.zig
++++ b/p25/src/src/families/mistral5/cuda_types.zig
+@@ -135,6 +135,8 @@ pub const Kernels = struct {
+     sample_topp_bf16: CUfunction,
+     mtp_verify_sample: CUfunction,
+     mtp_verify_sample_batch: CUfunction,
++    mtp_row_stats: CUfunction,
++    mtp_verify_prepared: CUfunction,
+     embed_lookup_vp_bf16: CUfunction,
+     streams_from_bf16: CUfunction,
+     mtp_prep_input_emb: CUfunction,
+@@ -310,6 +312,8 @@ pub const Kernels = struct {
+             .sample_topp_bf16 = try c.getFn(mod, "tf_ml5_sample_topp_bf16"),
+             .mtp_verify_sample = try c.getFn(mod, "tf_ml5_mtp_verify_sample"),
+             .mtp_verify_sample_batch = try c.getFn(mod, "tf_ml5_mtp_verify_sample_batch"),
++            .mtp_row_stats = try c.getFn(mod, "tf_ml5_mtp_row_stats"),
++            .mtp_verify_prepared = try c.getFn(mod, "tf_ml5_mtp_verify_prepared"),
+             .embed_lookup_vp_bf16 = try c.getFn(mod, "tf_ml5_embed_lookup_vp_bf16"),
+             .streams_from_bf16 = try c.getFn(mod, "tf_ml5_streams_from_bf16"),
+             .mtp_prep_input_emb = try c.getFn(mod, "tf_ml5_mtp_prep_input_emb"),
+diff --git a/p25/src/src/families/mistral5/scheduler.zig b/p25/src/src/families/mistral5/scheduler.zig
+index b6d4a04..f6857a7 100644
+--- a/p25/src/src/families/mistral5/scheduler.zig
++++ b/p25/src/src/families/mistral5/scheduler.zig
+@@ -617,7 +617,7 @@ pub const Scheduler = struct {
+             drafted = engine_mod.MTP_DEPTH;
+             @memcpy(out[0..count], rows[0][0..count]);
+         } else {
+-            drafted = engine_mod.MTP_DEPTH;
++            drafted = self.eng.sampledDepth();
+             try self.eng.forwardMtpSampled(slot, tid, pos, r.temperature, r.top_p, r.min_p, &r.rng, out[0..engine_mod.VERIFY_K], &count);
+         }
+         const end = std.Io.Clock.awake.now(self.io);

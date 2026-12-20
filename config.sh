@@ -74,6 +74,9 @@ esac
 PACKET_PIPELINE=${PACKET_PIPELINE:-0}
 [[ "$PACKET_PIPELINE" =~ ^[01]$ ]] || { echo 'PACKET_PIPELINE must be 0 or 1.' >&2; return 1; }
 BATCH_VERIFY=${BATCH_VERIFY:-1}
+# 0 legacy, 1 parallel rejection, 2 also use three solo sampled drafts.
+SPEC_POLICY=${SPEC_POLICY:-0}
+[[ "$SPEC_POLICY" =~ ^[012]$ ]] || { echo 'SPEC_POLICY must be 0, 1 or 2.' >&2; return 1; }
 [[ "$BATCH_VERIFY" =~ ^[01]$ ]] || { echo 'BATCH_VERIFY must be 0 or 1.' >&2; return 1; }
 PROJECTION_PIPELINE=${PROJECTION_PIPELINE:-0}
 TRACE_TARGET=${TRACE_TARGET:-0}

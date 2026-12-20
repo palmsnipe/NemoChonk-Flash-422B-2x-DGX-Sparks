@@ -45,6 +45,9 @@ def stream(args, index, barrier):
                 stream=True, temperature=0.01 if args.report else 1.0, top_p=1.0, min_p=0.005,
                 enable_thinking=not args.report, max_tokens=args.tokens,
                 stream_options={'include_usage': True})
+    sample_seed = getattr(args, 'sample_seed', None)
+    if sample_seed is not None:
+        body['seed'] = sample_seed + index
     if args.nucleus:
         body.update(temperature=0.7, top_p=0.95)
     greedy = getattr(args, 'greedy', False)
@@ -58,7 +61,7 @@ def stream(args, index, barrier):
                                  json.dumps(body).encode(), {'Content-Type': 'application/json'})
     barrier.wait(30)
     start = time.monotonic()
-    digest = hashlib.sha256() if greedy else None
+    digest = hashlib.sha256() if greedy or sample_seed is not None else None
     first = usage = finish = None
     with HTTP.open(req, timeout=3600) as r:
         for line in r:
@@ -74,6 +77,7 @@ def stream(args, index, barrier):
                 finish = choice.get('finish_reason') or finish
                 d = choice.get('delta', {})
                 if digest is not None:
+                    digest.update((d.get('reasoning_content') or '').encode())
                     digest.update((d.get('content') or '').encode())
                 if first is None and (d.get('content') or d.get('reasoning_content')):
                     first = time.monotonic()
@@ -127,10 +131,15 @@ if __name__ == '__main__':
     parser.add_argument('--nucleus', action='store_true',
                         help='Use temperature 0.7 and top-p 0.95 on the same prompt')
     parser.add_argument('--seed', type=int, default=203601)
+    parser.add_argument('--sample-seed', type=int,
+                        help='Pass a repeatable seed per wave and stream, and hash the streamed response')
     parser.add_argument('--tokens', type=int, default=400)
     parser.add_argument('waves', nargs='+', type=int, choices=[1, 2, 3, 4])
     opts = parser.parse_args()
     if opts.nucleus and (opts.report or opts.stress or opts.greedy):
         parser.error('--nucleus cannot be combined with --report, --stress or --greedy')
-    for count in opts.waves:
+    first_seed = opts.sample_seed
+    for i, count in enumerate(opts.waves):
+        if first_seed is not None:
+            opts.sample_seed = first_seed + 4 * i
         wave(opts, count)

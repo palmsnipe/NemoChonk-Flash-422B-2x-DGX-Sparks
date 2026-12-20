@@ -27,6 +27,9 @@ GID_INDEX=3
 # TRACE_TARGET=${TRACE_TARGET:-0}
 # Shared sampled MTP. Use 0 for the per-stream verifier.
 # BATCH_VERIFY=${BATCH_VERIFY:-1}
+# SPEC_POLICY=1 computes sampling cutoffs in parallel, 2 also shortens
+# the solo sampled draft chain to three. Use 0 for legacy verification.
+# SPEC_POLICY=1
 # Grouping follows PREFILL_STAGE. Uncomment for individual broadcasts.
 # GROUP_KV=${GROUP_KV:-0}
 # Optional prefill schedules. 1 delays the join, 2 also splits FP8 exchange.

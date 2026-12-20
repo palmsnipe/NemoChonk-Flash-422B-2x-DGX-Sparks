@@ -61,6 +61,11 @@ class RecipeTests(unittest.TestCase):
                 (dict(PROFILE='standard', GROUP_KV='1'), None),
                 (dict(PREFILL_STAGE='0', GROUP_KV='1'), None),
                 (dict(BATCH_VERIFY='true'), None),
+                (dict(SPEC_POLICY='0'), '1 1 0 0 0 0'),
+                (dict(SPEC_POLICY='1'), '1 1 0 0 0 0'),
+                (dict(SPEC_POLICY='2'), '1 1 0 0 0 0'),
+                (dict(SPEC_POLICY='3'), None),
+                (dict(SPEC_POLICY='1 2'), None),
                 (dict(GROUP_KV='2'), None),
                 (dict(PROJECTION_PIPELINE='1'), '1 1 0 0 0 0'),
                 (dict(PROJECTION_PIPELINE='2'), None),
@@ -113,6 +118,15 @@ class RecipeTests(unittest.TestCase):
             self.assertEqual(result['reply_sha256'], sha256(b'ab').hexdigest())
             del opts.greedy
             self.assertNotIn('reply_sha256', bench.stream(opts, 0, Mock()))
+            self.assertNotIn('seed', json.loads(request.call_args.args[0].data))
+            opts.sample_seed = 0
+            opts.nucleus = True
+            events[0] = events[0].replace(b'"content"', b'"reasoning_content"')
+            result = bench.stream(opts, 2, Mock())
+            body = json.loads(request.call_args.args[0].data)
+            self.assertEqual(body['seed'], 2)
+            self.assertEqual(body['top_p'], .95)
+            self.assertEqual(result['reply_sha256'], sha256(b'ab').hexdigest())
 
     def test_projection_launch_sizes(self):
         from unittest.mock import Mock
