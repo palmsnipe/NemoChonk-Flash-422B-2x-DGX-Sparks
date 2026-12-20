@@ -46,6 +46,10 @@ def stream(args, index, barrier):
                 stream_options={'include_usage': True})
     if args.nucleus:
         body.update(temperature=0.7, top_p=0.95)
+    if args.stress:
+        # Force varied continuations to exercise low-acceptance scheduling.
+        # This is a stress workload, not a recommended chat preset.
+        body.update(temperature=1.6, top_p=1.0, min_p=0, enable_thinking=False)
     req = urllib.request.Request(args.base + '/v1/chat/completions',
                                  json.dumps(body).encode(), {'Content-Type': 'application/json'})
     barrier.wait(30)
@@ -105,6 +109,8 @@ if __name__ == '__main__':
     parser.add_argument('--context', type=int, choices=CONTEXTS, default=524288)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--long', action='store_true')
+    mode.add_argument('--stress', action='store_true',
+                      help='Exercise low draft acceptance at temperature 1.6 without thinking')
     mode.add_argument('--report', action='store_true', help='Short prompts at temperature 0.01 without thinking')
     parser.add_argument('--nucleus', action='store_true',
                         help='Use temperature 0.7 and top-p 0.95 on the same prompt')
@@ -112,7 +118,7 @@ if __name__ == '__main__':
     parser.add_argument('--tokens', type=int, default=400)
     parser.add_argument('waves', nargs='+', type=int, choices=[1, 2, 3, 4])
     opts = parser.parse_args()
-    if opts.nucleus and opts.report:
-        parser.error('--nucleus cannot be combined with the fixed --report sampling policy')
+    if opts.nucleus and (opts.report or opts.stress):
+        parser.error('--nucleus cannot be combined with --report or --stress')
     for count in opts.waves:
         wave(opts, count)
