@@ -1,0 +1,171 @@
+diff --git a/p25/src/src/families/mistral5/cuda_engine.zig b/p25/src/src/families/mistral5/cuda_engine.zig
+index 3e21965..474c052 100644
+--- a/p25/src/src/families/mistral5/cuda_engine.zig
++++ b/p25/src/src/families/mistral5/cuda_engine.zig
+@@ -253,6 +253,7 @@ pub const Engine = struct {
+     gdp_norm_out: CUdeviceptr = 0,
+     kv_shard: bool = false,
+     prefill_stage: bool = false,
++    batch_verify: bool = false,
+     prefill_slot: usize = 0,
+     stage_pool: MqaPool = .{},
+     stage_ids: CUdeviceptr = 0,
+@@ -420,6 +421,8 @@ pub const Engine = struct {
+ 
+         const shard = try envChoice("TF_M5_KV_SHARD", 0);
+         const stage = try envChoice("TF_M5_PREFILL_STAGE", 0);
++        const batch_verify = try envChoice("TF_M5_BATCH_VERIFY", 0);
++        if (batch_verify > 1) return error.BadExperimentFlag;
+         if (shard > 1 or stage > 1 or stage > shard) return error.BadExperimentFlag;
+         if (shard == 1 and (tp.size != 2 or comm.backend != .nccl or !dsa_indexer_enabled or
+             !mtp_dsa_indexer_enabled or !mtp_enabled or !opts.check_memory_budget or
+@@ -461,7 +464,7 @@ pub const Engine = struct {
+             .exl3_prefill_mode = exl3_prefill_mode,
+             .moe_prefill_tile = moe_prefill_tile,
+             .shortcut_overlap = options.overlap,
+-            .reserved0 = rebalance | (shard << 1) | (stage << 2),
++            .reserved0 = rebalance | (shard << 1) | (stage << 2) | (batch_verify << 3),
+             .fast_paths = tp_comm.pathFlags(.{
+                 effective_fp8, ar2_overlap != 0, startup != 0, ar_fp8 != 0,
+                 gdp_wy != 0, gdp_fused != 0, stream_prio != 0, moe_mxfp8 != 0,
+@@ -570,6 +573,7 @@ pub const Engine = struct {
+             .comm = comm,
+             .mtp_enabled = mtp_enabled,
+             .shared_mtp_cap = shared_cap,
++            .batch_verify = batch_verify != 0,
+             .kv_shard = shard != 0,
+             .prefill_stage = stage != 0,
+             .dsa_nq = nq,
+@@ -715,6 +719,7 @@ pub const Engine = struct {
+         self.prefix = try prefix_mod.PrefixCache.init(&self);
+         self.prefix.exact_prompt = exact != 0;
+         self.draft_confirm = confirm != 0;
++        std.debug.print("[verify] batch={d}\n", .{batch_verify});
+         self.profile_draft = profile != 0 and tp.rank == 0;
+         self.profile_prefill = profile_prefill;
+         if (profile_prefill == 2) {
+diff --git a/p25/src/src/families/mistral5/cuda_mtp.zig b/p25/src/src/families/mistral5/cuda_mtp.zig
+index 8224e1c..9c5c3eb 100644
+--- a/p25/src/src/families/mistral5/cuda_mtp.zig
++++ b/p25/src/src/families/mistral5/cuda_mtp.zig
+@@ -960,6 +960,25 @@ pub fn forwardMtpBatchDepth(
+     }
+ }
+ 
++// One block per sequence. The existing verifier consumes interleaved
++// draft ids and logits but sequence-major target rows and results.
++fn verifySampleBatch(self: anytype, n: usize, depth: usize) !void {
++    var pdl = self.mtp.draft_logits;
++    var pbl = self.logits_buf;
++    var pdi = self.mtp.d_all_drafts;
++    var pt = self.d_temps;
++    var ptp = self.d_top_ps;
++    var pmp = self.d_min_ps;
++    var psd = self.d_seeds;
++    var pot = self.mtp.d_sample_out;
++    var pna = self.mtp.d_sample_nacc;
++    var pS: i32 = @intCast(n);
++    var pv: i32 = @intCast(self.cfg.vocab_size);
++    var pd: i32 = @intCast(depth);
++    var args = [_]?*anyopaque{ &pdl, &pbl, &pdi, &pt, &ptp, &pmp, &psd, &pot, &pna, &pS, &pv, &pd };
++    try self.cuda.launchOn(self.stream, self.k.mtp_verify_sample_batch, .{ @intCast(n), 1, 1 }, .{ 256, 1, 1 }, 0, &args);
++}
++
+ /// Eager draft chains, one shared target graph and rank-zero acceptance.
+ /// Every slot gets an independent sampler and GDP/conv rollback.
+ pub fn forwardSharedMtp(
+@@ -1015,13 +1034,17 @@ pub fn forwardSharedMtp(
+         const h_out = if (j % 2 == 0) self.mtp.h_next else self.mtp.h_cur;
+         try recordMtpLayer(self, h_in, h_out, @intCast(n), greedy);
+         if (!greedy) {
+-            try types.launchLmHeadFullLogits(self, h_out, self.logits_buf, @intCast(n));
+-            // The existing rejection kernel consumes contiguous draft rows
+-            // per sequence, while a draft step emits a row per live slot.
+-            for (0..n) |i| {
+-                try self.cuda.dtodAsync(self.mtp.draft_logits + (i * depth + j) * vocab_bytes, self.logits_buf + i * vocab_bytes, vocab_bytes, self.stream);
++            // The batched verifier reads draft logits in [step, stream, vocab]
++            // order, just like d_all_drafts. Write there directly. The scalar
++            // fallback still needs [stream, step, vocab] and a scatter.
++            const dst = if (self.batch_verify) self.mtp.draft_logits + j * n * vocab_bytes else self.logits_buf;
++            try types.launchLmHeadFullLogits(self, h_out, dst, @intCast(n));
++            if (!self.batch_verify) {
++                for (0..n) |i| {
++                    try self.cuda.dtodAsync(self.mtp.draft_logits + (i * depth + j) * vocab_bytes, dst + i * vocab_bytes, vocab_bytes, self.stream);
++                }
+             }
+-            try types.launchSampleTopp(self, self.logits_buf, wire.temps[0..n], wire.top_ps[0..n], wire.min_ps[0..n], seeds[j][0..n], self.mtp.d_mtp_out_ids, @intCast(n));
++            try types.launchSampleTopp(self, dst, wire.temps[0..n], wire.top_ps[0..n], wire.min_ps[0..n], seeds[j][0..n], self.mtp.d_mtp_out_ids, @intCast(n));
+         }
+         var pdo = self.mtp.d_mtp_out_ids;
+         var pmt = self.mtp.d_mtp_tids;
+@@ -1066,21 +1089,31 @@ pub fn forwardSharedMtp(
+         }
+     } else {
+         try self.cuda.zeroAsync(self.mtp.d_sample_out, rows * @sizeOf(i32), self.stream);
+-        for (0..n) |i| {
+-            var pdl = self.mtp.draft_logits + i * depth * vocab_bytes;
+-            var pbl = self.logits_buf + i * k * vocab_bytes;
+-            // The GPU packed current token + drafts sequence-major above.
+-            var pdi = self.d_token_ids + (i * k + 1) * @sizeOf(i32);
+-            var pt = wire.temps[i];
+-            var pp = wire.top_ps[i];
+-            var pmp = wire.min_ps[i];
+-            var psd = wire.seeds[i] ^ (@as(u64, depth) *% 0x9E3779B97F4A7C15);
+-            var pot = self.mtp.d_sample_out + i * k * @sizeOf(i32);
+-            var pna = self.mtp.d_sample_nacc + i * @sizeOf(i32);
+-            var pv: i32 = @intCast(self.cfg.vocab_size);
+-            var pd: i32 = @intCast(depth);
+-            var args = [_]?*anyopaque{ &pdl, &pbl, &pdi, &pt, &pp, &pmp, &psd, &pot, &pna, &pv, &pd };
+-            try self.cuda.launchOn(self.stream, self.k.mtp_verify_sample, .{ 1, 1, 1 }, .{ 256, 1, 1 }, 0, &args);
++        // Keep each stream's verification seed independent of draft draws.
++        var verify_seeds: [MAX_VERIFY_SEQS]u64 = undefined;
++        for (0..n) |i| verify_seeds[i] = wire.seeds[i] ^ (@as(u64, depth) *% 0x9E3779B97F4A7C15);
++        if (self.batch_verify) {
++            // launchSampleTopp uploaded the per-slot temperature, top-p and
++            // min-p on this stream. The target graph writes only the logits.
++            try self.cuda.htodAsync(self.d_seeds, std.mem.sliceAsBytes(verify_seeds[0..n]), self.stream);
++            try verifySampleBatch(self, n, depth);
++        } else {
++            for (0..n) |i| {
++                var pdl = self.mtp.draft_logits + i * depth * vocab_bytes;
++                var pbl = self.logits_buf + i * k * vocab_bytes;
++                // The GPU packed current token + drafts sequence-major above.
++                var pdi = self.d_token_ids + (i * k + 1) * @sizeOf(i32);
++                var pt = wire.temps[i];
++                var pp = wire.top_ps[i];
++                var pmp = wire.min_ps[i];
++                var psd = verify_seeds[i];
++                var pot = self.mtp.d_sample_out + i * k * @sizeOf(i32);
++                var pna = self.mtp.d_sample_nacc + i * @sizeOf(i32);
++                var pv: i32 = @intCast(self.cfg.vocab_size);
++                var pd: i32 = @intCast(depth);
++                var args = [_]?*anyopaque{ &pdl, &pbl, &pdi, &pt, &pp, &pmp, &psd, &pot, &pna, &pv, &pd };
++                try self.cuda.launchOn(self.stream, self.k.mtp_verify_sample, .{ 1, 1, 1 }, .{ 256, 1, 1 }, 0, &args);
++            }
+         }
+         if (timed) try cuda_api.check(self.cuda.cuEventRecord(events[3], self.stream));
+         try self.cuda.dtohAsync(std.mem.sliceAsBytes(h_toks[0..rows]), self.mtp.d_sample_out, self.stream);
+@@ -1697,22 +1730,7 @@ pub fn forwardMtpSampledB2WithSeeds(
+     // 3. Batched lossless GPU speculative rejection sampling (2 CTAs in parallel!).
+     const v_seeds = [_]u64{ seeds[0][depth], seeds[1][depth] };
+     try self.cuda.htodAsync(self.d_seeds, std.mem.sliceAsBytes(&v_seeds), self.stream);
+-    {
+-        var pdl = self.mtp.draft_logits;
+-        var pbl = self.logits_buf;
+-        var pdi = self.mtp.d_all_drafts;
+-        var pt = self.d_temps;
+-        var ptp = self.d_top_ps;
+-        var pmp = self.d_min_ps;
+-        var psd = self.d_seeds;
+-        var pot = self.mtp.d_sample_out;
+-        var pna = self.mtp.d_sample_nacc;
+-        var pS: i32 = 2;
+-        var pv: i32 = @intCast(vocab);
+-        var pd: i32 = @intCast(depth);
+-        var args = [_]?*anyopaque{ &pdl, &pbl, &pdi, &pt, &ptp, &pmp, &psd, &pot, &pna, &pS, &pv, &pd };
+-        try self.cuda.launchOn(self.stream, self.k.mtp_verify_sample_batch, .{ 2, 1, 1 }, .{ 256, 1, 1 }, 0, &args);
+-    }
++    try verifySampleBatch(self, 2, depth);
+ 
+     var h_toks: [2 * vk]i32 = undefined;
+     var h_nacc: [2]i32 = .{ 0, 0 };

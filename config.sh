@@ -54,6 +54,8 @@ case "$PROJECTION_CACHE_MIB" in
     1024|1536|2048) ;;
     *) echo 'PROJECTION_CACHE_MIB must be 1024, 1536 or 2048 on P25.' >&2; return 1 ;;
 esac
+BATCH_VERIFY=${BATCH_VERIFY:-1}
+[[ "$BATCH_VERIFY" =~ ^[01]$ ]] || { echo 'BATCH_VERIFY must be 0 or 1.' >&2; return 1; }
 P25_PROFILE=${P25_PROFILE:-0}
 [[ "$P25_PROFILE" =~ ^[01]$ ]] || { echo 'P25_PROFILE must be 0 or 1.' >&2; return 1; }
 SAMPLED_TOPP_SPEC=${SAMPLED_TOPP_SPEC:-1}

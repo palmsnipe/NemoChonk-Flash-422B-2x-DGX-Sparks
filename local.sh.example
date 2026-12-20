@@ -19,3 +19,5 @@ GID_INDEX=3
 # SAMPLED_TOPP_SPEC=${SAMPLED_TOPP_SPEC:-1}
 # Sample CUDA event times for prefill and shared sampled verification.
 # P25_PROFILE=${P25_PROFILE:-0}
+# Shared sampled MTP. Use 0 for the per-stream verifier.
+# BATCH_VERIFY=${BATCH_VERIFY:-1}
