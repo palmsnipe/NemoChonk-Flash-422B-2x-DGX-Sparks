@@ -1,0 +1,300 @@
+diff --git a/p24/src/src/families/mistral5/cuda_engine.zig b/p24/src/src/families/mistral5/cuda_engine.zig
+index 668eb29..43a5e2c 100644
+--- a/p24/src/src/families/mistral5/cuda_engine.zig
++++ b/p24/src/src/families/mistral5/cuda_engine.zig
+@@ -160,6 +160,8 @@ pub const Engine = struct {
+     gdp_g: CUdeviceptr = 0,
+     gdp_out: CUdeviceptr = 0,
+     gdp_norm_out: CUdeviceptr = 0,
++    kv_shard: bool = false,
++    peer_q: CUdeviceptr = 0,
+     mqa_q: CUdeviceptr = 0,
+     mqa_k: CUdeviceptr = 0,
+     mqa_v: CUdeviceptr = 0,
+@@ -306,6 +308,12 @@ pub const Engine = struct {
+         const moe_prefill_tile = try parseMoePrefillTile(envSlice("TF_M5_MOE_PREFILL"));
+         if (fused > 1 or short > 1 or exact > 1 or interleave > 1 or confirm > 1 or profile > 1 or profile_prefill > 1) return error.BadExperimentFlag;
+ 
++        const shard = try envChoice("TF_M5_KV_SHARD", 0);
++        if (shard > 1) return error.BadExperimentFlag;
++        if (shard == 1 and (tp.size != 2 or comm.backend != .nccl or !dsa_indexer_enabled or
++            !mtp_dsa_indexer_enabled or !mtp_enabled or !opts.check_memory_budget or
++            max_seq > cfg.max_position_embeddings or clamped_slots != 4 or cfg.countKind(.sparse_mqa) != 12))
++            return error.UnsupportedShardProfile;
+         const rebalance = try envChoice("TF_M5_REBALANCE", 0);
+         if (rebalance > 1 or (rebalance == 1 and (tp.size != 2 or std.c.getenv("TF_M5_HESSIAN_DIR") != null))) return error.BadExperimentFlag;
+         const options = astra.Options{
+@@ -339,7 +347,7 @@ pub const Engine = struct {
+             .exl3_prefill_mode = exl3_prefill_mode,
+             .moe_prefill_tile = moe_prefill_tile,
+             .shortcut_overlap = options.overlap,
+-            .reserved0 = rebalance,
++            .reserved0 = rebalance | (shard << 1),
+             .exl3_prefill_min_b = @intCast(exl3_prefill_min_b),
+             .cubin_hash_lo = cubin_hash_lo,
+         });
+@@ -360,6 +368,7 @@ pub const Engine = struct {
+                 opts.host_ram_bytes,
+                 opts.ram_reserve_bytes,
+                 .{
++                    .kv_shard = shard != 0,
+                     .astra = options,
+                     .prefix_stride = if (!mtp_enabled or mtp_dsa_indexer_enabled) chunk else 0,
+                     .w1 = scan.layer_w1_exl3_k,
+@@ -371,6 +380,11 @@ pub const Engine = struct {
+                     .exl3_prefill_dequant = exl3_prefill_mode != 0,
+                 },
+             );
++            const gib_bytes: f64 = 1073741824;
++            std.debug.print("[KV] rank={d} sharded={} trunk_pools={d} replicated_mtp={} kv_GiB={d:.3} budget_including_reserve_GiB={d:.3}\n", .{
++                tp.rank, shard != 0, tp_plan.localPools(shard != 0, tp.rank, cfg.countKind(.sparse_mqa)), mtp_enabled,
++                @as(f64, @floatFromInt(budget.kv_bytes)) / gib_bytes, @as(f64, @floatFromInt(budget.total_bytes)) / gib_bytes,
++            });
+             tp_plan.checkMemoryBudget(budget) catch |err| {
+                 const gib: f64 = @floatFromInt(@as(u64, 1) << 30);
+                 std.debug.print("Memory budget exceeded on rank {d}: weights={d:.2} GiB + kv={d:.2} GiB + rt={d:.2} GiB + reserve={d:.2} GiB = {d:.2} GiB > {d:.2} GiB\n", .{
+@@ -432,6 +446,7 @@ pub const Engine = struct {
+             .comm = comm,
+             .mtp_enabled = mtp_enabled,
+             .shared_mtp_cap = shared_cap,
++            .kv_shard = shard != 0,
+             .dsa_nq = nq,
+             .fused_rollback = fused != 0,
+             .short_decode = short != 0,
+@@ -1359,18 +1374,10 @@ pub const Engine = struct {
+         return false;
+     }
+ 
+-    fn recordSparseMqa(self: *Engine, l: *const LayerWeights, B: i32, dim: i32, fuse_ww: ?WideConnWeights, single_slot: bool) !bool {
+-        const m = &l.mqa;
+-        const mp = &self.mqa_pools[l.mqa_pool_idx];
+-        const loc_mqa_h: u32 = self.tp.localMqaHeads(&self.cfg);
+-        const q_total: i32 = @intCast(loc_mqa_h * self.cfg.head_dim);
+-        const hd: i32 = @intCast(self.cfg.head_dim);
+-        try types.gemmFp8(self, m.wq, self.norm_buf, self.mqa_q, B, q_total, dim);
++    fn writeOwnedKv(self: *Engine, m: *const types.SparseMqaWeights, mp: *const MqaPool, B: i32, dim: i32, hd: i32, run_topk: bool, single_slot: bool) !void {
+         try types.gemmFp8Reuse(self, m.wk, self.norm_buf, self.mqa_k, B, hd, dim);
+         try types.gemmFp8Reuse(self, m.wv, self.norm_buf, self.mqa_v, B, hd, dim);
+-        const use_dsa = self.dsa_indexer_enabled;
+-        const run_topk = use_dsa and !self.prefill_skip_dsa_topk;
+-        if (use_dsa) {
++        if (self.dsa_indexer_enabled) {
+             const t_dsa0 = self.profBegin();
+             try types.recordDsaKvAndIndexer(
+                 self,
+@@ -1403,9 +1410,12 @@ pub const Engine = struct {
+             var args = [_]?*anyopaque{ &pk, &pv, &pkc, &pks, &pvc, &pvs, &psl, &ppos, &pB, &pms, &phd };
+             try self.cuda.launchOn(self.stream, self.k.kv_write_fp8_batch, .{ @intCast(B), 1, 1 }, .{ 256, 1, 1 }, 0, &args);
+         }
++    }
++
++    fn attendOwned(self: *Engine, mp: *const MqaPool, B: i32, hd: i32, loc_mqa_h: u32, run_topk: bool, query: CUdeviceptr) !void {
+         {
+             const t_mqa0 = self.profBegin();
+-            var pq = self.mqa_q;
++            var pq = query;
+             var pkc = mp.k_pool;
+             var pks = mp.ks_pool;
+             var pvc = mp.v_pool;
+@@ -1446,6 +1456,33 @@ pub const Engine = struct {
+             }
+             self.profEnd(&self.prof.mqa_attn_ns, t_mqa0);
+         }
++    }
++
++    fn recordSparseMqa(self: *Engine, l: *const LayerWeights, B: i32, dim: i32, fuse_ww: ?WideConnWeights, single_slot: bool) !bool {
++        const m = &l.mqa;
++        const mp = &self.mqa_pools[l.mqa_pool_idx];
++        const loc_mqa_h: u32 = self.tp.localMqaHeads(&self.cfg);
++        const q_total: i32 = @intCast(loc_mqa_h * self.cfg.head_dim);
++        const hd: i32 = @intCast(self.cfg.head_dim);
++        try types.gemmFp8(self, m.wq, self.norm_buf, self.mqa_q, B, q_total, dim);
++        const run_topk = self.dsa_indexer_enabled and !self.prefill_skip_dsa_topk;
++        const owns = tp_plan.ownsPool(self.kv_shard, self.tp.rank, l.mqa_pool_idx);
++        if (self.kv_shard) {
++            // Transfer only the peer's query slice and its answer. Both projections stay
++            // TP-sliced and the existing output reduction keeps its original order.
++            const owner: u32 = @intCast(l.mqa_pool_idx % 2);
++            const count = @as(usize, @intCast(B)) * @as(usize, @intCast(q_total));
++            try self.comm.broadcastMqa(self.stream, if (owns) self.peer_q else self.mqa_q, count, 1 - owner);
++            if (owns) {
++                try self.writeOwnedKv(m, mp, B, dim, hd, run_topk, single_slot);
++                try self.attendOwned(mp, B, hd, loc_mqa_h, run_topk, self.peer_q);
++            }
++            try self.comm.broadcastMqa(self.stream, self.mqa_out, count, owner);
++        } else {
++            try self.writeOwnedKv(m, mp, B, dim, hd, run_topk, single_slot);
++        }
++        // Same-stream order keeps the peer response live through its broadcast.
++        if (owns) try self.attendOwned(mp, B, hd, loc_mqa_h, run_topk, self.mqa_q);
+         try types.gemmFp8(self, m.wo, self.mqa_out, self.mixer_out, B, dim, q_total);
+         if (self.tp.isDistributed()) {
+             if (fuse_ww) |conn| {
+diff --git a/p24/src/src/families/mistral5/cuda_mtp.zig b/p24/src/src/families/mistral5/cuda_mtp.zig
+index 6bc2bdd..9cb4ceb 100644
+--- a/p24/src/src/families/mistral5/cuda_mtp.zig
++++ b/p24/src/src/families/mistral5/cuda_mtp.zig
+@@ -1108,7 +1108,8 @@ pub fn copyMqaKvPos(eng: anytype, slot: i32, src_pos: i32, dst_pos: i32) !void {
+     const ms: i32 = @intCast(eng.max_seq);
+     const hd: i32 = @intCast(eng.cfg.head_dim);
+     const id: i32 = @intCast(eng.cfg.dsa.head_dim);
+-    for (eng.mqa_pools) |mp| {
++    for (eng.mqa_pools, 0..) |mp, i| {
++        if (!tp_plan.ownsPool(eng.kv_shard, eng.tp.rank, i)) continue;
+         var pk = mp.k_pool;
+         var pks = mp.ks_pool;
+         var pv = mp.v_pool;
+diff --git a/p24/src/src/families/mistral5/cuda_types.zig b/p24/src/src/families/mistral5/cuda_types.zig
+index 2241b88..4c54605 100644
+--- a/p24/src/src/families/mistral5/cuda_types.zig
++++ b/p24/src/src/families/mistral5/cuda_types.zig
+@@ -606,7 +606,9 @@ pub fn allocRuntimeBuffers(self: anytype) !void {
+         gp.k_conv_pool = try self.trackAlloc(ns * k_dim * 3 * 2);
+         gp.v_conv_pool = try self.trackAlloc(ns * v_dim * 3 * 2);
+     }
+-    for (self.mqa_pools) |*mp| {
++    for (self.mqa_pools, 0..) |*mp, i| {
++        mp.* = .{};
++        if (!tp_plan.ownsPool(self.kv_shard, tp.rank, i)) continue;
+         mp.k_pool = try self.trackAlloc(ns * @as(usize, self.max_seq) * cfg.head_dim);
+         mp.ks_pool = try self.trackAlloc(ns * @as(usize, self.max_seq) * 4);
+         mp.v_pool = try self.trackAlloc(ns * @as(usize, self.max_seq) * cfg.head_dim);
+@@ -643,6 +645,7 @@ pub fn allocRuntimeBuffers(self: anytype) !void {
+     self.gdp_g = try self.trackAlloc(mb * loc_gdp_v * 4);
+     self.gdp_out = try self.trackAlloc(mb * o_dim * 2);
+     self.gdp_norm_out = try self.trackAlloc(mb * o_dim * 2);
++    if (self.kv_shard) self.peer_q = try self.trackAlloc(mb * loc_mqa_h * cfg.head_dim * 2);
+     self.mqa_q = try self.trackAlloc(mb * loc_mqa_h * cfg.head_dim * 2);
+     self.mqa_k = try self.trackAlloc(mb * @as(usize, cfg.head_dim) * 2);
+     self.mqa_v = try self.trackAlloc(mb * @as(usize, cfg.head_dim) * 2);
+@@ -2505,7 +2508,10 @@ pub fn recordDsaKvAndIndexer(
+ 
+     const tile: i32 = eng.options.tile;
+     const eager = eng.is_prefill and single_slot and d_pos == eng.d_positions;
+-    const plan = astra.dsaPlan(eng.options, B, eng.dsa_start, eng.cfg.dsa.topk, eager);
++    // Only the owner can score this layer. MTP remains replicated and can still split DSA.
++    var dsa_opts = eng.options;
++    if (eng.kv_shard and mp != &eng.mtp.kv) dsa_opts.split_dsa = 0;
++    const plan = astra.dsaPlan(dsa_opts, B, eng.dsa_start, eng.cfg.dsa.topk, eager);
+     var r0: i32 = 0;
+     while (r0 < B) : (r0 += tile) {
+         const rc = @min(tile, B - r0);
+diff --git a/p24/src/src/families/mistral5/tp_comm.zig b/p24/src/src/families/mistral5/tp_comm.zig
+index 09bfc2e..467e638 100644
+--- a/p24/src/src/families/mistral5/tp_comm.zig
++++ b/p24/src/src/families/mistral5/tp_comm.zig
+@@ -37,6 +37,7 @@ const NcclApi = struct {
+     ncclCommInitRank: *const fn (*NcclComm, c_int, NcclUniqueId, c_int) callconv(.c) NcclResult,
+     ncclCommDestroy: *const fn (NcclComm) callconv(.c) NcclResult,
+     ncclAllReduce: *const fn (CUdeviceptr, CUdeviceptr, usize, c_int, c_int, NcclComm, CUstream) callconv(.c) NcclResult,
++    ncclBroadcast: *const fn (CUdeviceptr, CUdeviceptr, usize, c_int, c_int, NcclComm, CUstream) callconv(.c) NcclResult,
+     ncclAllGather: *const fn (CUdeviceptr, CUdeviceptr, usize, c_int, NcclComm, CUstream) callconv(.c) NcclResult,
+     ncclGroupStart: *const fn () callconv(.c) NcclResult,
+     ncclGroupEnd: *const fn () callconv(.c) NcclResult,
+@@ -76,6 +77,10 @@ const NcclApi = struct {
+                 lib.close();
+                 return null;
+             },
++            .ncclBroadcast = lib.lookup(@TypeOf(@as(NcclApi, undefined).ncclBroadcast), "ncclBroadcast") orelse {
++                lib.close();
++                return null;
++            },
+             .ncclAllGather = lib.lookup(@TypeOf(@as(NcclApi, undefined).ncclAllGather), "ncclAllGather") orelse {
+                 lib.close();
+                 return null;
+@@ -481,6 +486,14 @@ pub const TpComm = struct {
+     }
+ 
+     /// AllGathers `local_count` BF16 elements per rank into `global_ptr` (`[rank0_slice | rank1_slice]`).
++    // In-place broadcast on the model stream preserves BF16 bit patterns, including signed zero.
++    pub fn broadcastMqa(self: *TpComm, stream: CUstream, ptr: CUdeviceptr, count: usize, root: u32) !void {
++        if (self.backend != .nccl or self.tp.size != 2 or root >= 2) return error.RequireTwoNcclRanks;
++        const n = &self.nccl.?;
++        if (n.ncclBroadcast(ptr, ptr, count, NCCL_BFLOAT16, @intCast(root), n.comm, stream) != 0)
++            return error.NcclBroadcastFailed;
++    }
++
+     pub fn allGatherBf16(
+         self: *TpComm,
+         cuda: *const cuda_api.Cuda,
+diff --git a/p24/src/src/families/mistral5/tp_plan.zig b/p24/src/src/families/mistral5/tp_plan.zig
+index e9fd515..5c6cee7 100644
+--- a/p24/src/src/families/mistral5/tp_plan.zig
++++ b/p24/src/src/families/mistral5/tp_plan.zig
+@@ -137,7 +137,36 @@ pub fn estimateRankMemoryBytesMode(
+     return estimateRankMemoryProfile(cfg, tp, max_seq, num_slots, mtp_enabled, exl3_hybrid, max_prefill_chunk, host_ram_bytes, reserve_bytes, .{});
+ }
+ 
++// Rotate ownership by sparse-layer ordinal, independent of the intervening GDP layers.
++// The native MTP head has its own cache, replicated on both ranks.
++pub fn ownsPool(sharded: bool, rank: u32, ordinal: usize) bool {
++    return !sharded or ordinal % 2 == rank;
++}
++
++pub fn localPools(sharded: bool, rank: u32, count: u64) u64 {
++    if (!sharded) return count;
++    return count / 2 + @intFromBool(rank == 0 and count % 2 != 0);
++}
++
++test "every sharded sparse KV layer has one owner and the budget counts its allocation" {
++    for (0..33) |n| {
++        var counts = [_]u64{ 0, 0 };
++        for (0..n) |i| {
++            try std.testing.expect(ownsPool(true, 0, i) != ownsPool(true, 1, i));
++            for (0..2) |r| {
++                if (ownsPool(true, @intCast(r), i)) counts[r] += 1;
++                try std.testing.expect(ownsPool(false, @intCast(r), i));
++            }
++        }
++        for (0..2) |r| {
++            try std.testing.expectEqual(counts[r], localPools(true, @intCast(r), n));
++            try std.testing.expectEqual(@as(u64, n), localPools(false, @intCast(r), n));
++        }
++    }
++}
++
+ pub const WeightProfile = struct {
++    kv_shard: bool = false,
+     prefix_stride: usize = 0,
+     w1: []const u8 = &.{},
+     w2: []const bool = &.{},
+@@ -250,8 +279,9 @@ pub fn estimateRankMemoryProfile(
+     // Plus DSA Lightning Indexer FP8 k_idx + FP32 ks_idx (dsa.head_dim + 4 = 132 B/tok/layer) when long-context or hybrid.
+     const ns: u64 = num_slots;
+     const ms: u64 = max_seq;
+-    const kv_layers: u64 = n_mqa + (if (mtp_enabled) @as(u64, 1) else 0);
++    const attention_layers: u64 = n_mqa + (if (mtp_enabled) @as(u64, 1) else 0);
+     const idx_kv_per_tok: u64 = if (exl3_hybrid or max_seq > cfg.dsa.topk) (@as(u64, cfg.dsa.head_dim) + 4) else 0;
++    const kv_layers = localPools(profile.kv_shard, tp.rank, n_mqa) + @as(u64, @intFromBool(mtp_enabled));
+     const kv: u64 = kv_layers * ns * ms * (2 * hd + 8 + idx_kv_per_tok);
+ 
+     // GDP pools + prefix snaps + activation scratch buffers
+@@ -282,8 +312,10 @@ pub fn estimateRankMemoryProfile(
+         const idx: u64 = cfg.dsa.head_dim;
+         const heads: u64 = cfg.dsa.n_heads;
+         rt += @as(u64, profile.astra.tile) * ms * 4 + mb * (dim * 2 + idx * heads * 2 + idx * 4 + heads * 4 + @as(u64, cfg.dsa.topk) * 4);
+-        w += kv_layers * (linMat(idx * heads, dim, trunk) + 2 * (dim * 2 + idx * dim + idx * 2 + heads * dim));
++        w += attention_layers * (linMat(idx * heads, dim, trunk) + 2 * (dim * 2 + idx * dim + idx * 2 + heads * dim));
+     }
++    // One query bank for the other rank. Keep all projection and indexer weights budgeted.
++    if (profile.kv_shard) rt += mb * loc_mqa_h * hd * 2;
+     if (profile.hessians) rt += (n_moe + 1) * latent * latent * 4;
+     if (profile.exl3_prefill_dequant) rt += 96 * 1024 * 1024;
+     if (profile.astra.cache != 0) rt += @import("astra.zig").cache_bytes;
+@@ -509,6 +541,16 @@ test "tp_plan: Flash 422B TP=2 geometry and expert ownership" {
+     try std.testing.expectError(error.InsufficientMemoryBudget, checkMemoryBudget(oom_budget));
+     // Verify 8x512K FP8+MXFP4 without OS reserve exceeds 121 GiB (audit measured 141.2 GiB).
+     try std.testing.expect(oom_budget.weight_bytes + oom_budget.kv_bytes + oom_budget.runtime_buffer_bytes > host_121_gib);
++    // Reassign only the backbone KV. MTP, all weights and startup reserve survive.
++    for ([_]TpConfig{ r0, r1 }) |rank| {
++        const plain = estimateRankMemoryProfile(&cfg, rank, 1048576, 4, true, true, 6144, host_121_gib, reserve_10_gib, .{});
++        const split = estimateRankMemoryProfile(&cfg, rank, 1048576, 4, true, true, 6144, host_121_gib, reserve_10_gib, .{ .kv_shard = true });
++        try std.testing.expectEqual(plain.weight_bytes, split.weight_bytes);
++        try std.testing.expectEqual(plain.reserve_bytes, split.reserve_bytes);
++        try std.testing.expectEqual(plain.runtime_buffer_bytes + 6144 * 16 * 256 * 2, split.runtime_buffer_bytes);
++        const bytes_per_layer: u64 = @as(u64, 4) * 1048576 * (2 * 256 + 8 + 128 + 4);
++        try std.testing.expectEqual(bytes_per_layer * (localPools(true, rank.rank, cfg.countKind(.sparse_mqa)) + 1), split.kv_bytes);
++    }
+     // Disabling MTP saves > 2.5 GiB of experts + snaps/KV.
+     const no_mtp = estimateRankMemoryBytes(&cfg, r0, 2048, 1, false, 4096, host_121_gib, 0);
+     const with_mtp = estimateRankMemoryBytes(&cfg, r0, 2048, 1, true, 4096, host_121_gib, 0);

@@ -4,15 +4,16 @@ PEER_PORT=29500
 IMAGE=nemochonk-p24:cuda13
 API_HOST=127.0.0.1
 GID_INDEX=3
-PREFILL_LATENCY=${PREFILL_LATENCY:-0}
 [[ -r ./local.sh ]] || { echo 'Copy local.sh.example to local.sh and configure your cluster first.' >&2; exit 1; }
 source ./local.sh
-# Only allow profiles with tested scratch sizes and fixed four-slot allocations.
+PREFILL_LATENCY=${PREFILL_LATENCY:-0}
+# Explicit opt-in. Never expand an unsharded pool to 4M tokens.
 CONTEXT=${CONTEXT:-524288}
-case "$CONTEXT" in
-  524288) MIN_AVAILABLE_GIB=109 ;;
-  622592) MIN_AVAILABLE_GIB=117 ;;
-  *) echo 'CONTEXT must be 524288 or 622592.' >&2; return 1 ;;
+KV_SHARD=${KV_SHARD:-0}
+case "$KV_SHARD:$CONTEXT" in
+  0:524288) MIN_AVAILABLE_GIB=109 ;;
+  0:622592|1:524288|1:622592|1:1048576) MIN_AVAILABLE_GIB=117 ;;
+  *) echo 'Invalid profile. 1048576 tokens require KV_SHARD=1.' >&2; return 1 ;;
 esac
 PARALLEL=4
 MODEL_REVISION=049e2ade35e2faf982ccf68a7064fb4fa31823e9

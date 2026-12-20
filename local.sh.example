@@ -8,4 +8,8 @@ WORKER_IFACE=enp1s0f1np1
 WORKER_HCAS=rocep1s0f1,roceP2p1s0f1
 GID_INDEX=3
 # IMAGE=nemochonk-p24:cuda13
-# PREFILL_LATENCY=1  # experimental, see README
+# Optional profile. Uncomment the pair together after reading the memory requirements.
+# KV_SHARD=${KV_SHARD:-1}
+# CONTEXT=${CONTEXT:-1048576}
+# Optional scheduling policy, independent of KV sharding.
+# PREFILL_LATENCY=${PREFILL_LATENCY:-1}

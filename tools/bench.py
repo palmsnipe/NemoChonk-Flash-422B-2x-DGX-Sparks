@@ -8,7 +8,8 @@ import threading
 import time
 import urllib.request
 
-MODEL = 'NemoChonk-Flash-422B-A24B-Preview'
+from health import CONTEXTS, MODEL, validate
+
 TOPICS = ('how sailboats can travel upwind', 'the geology of Iceland',
           'compiler optimization', 'how astronomers measure stellar distances')
 HTTP = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -42,7 +43,7 @@ def stream(args, index, barrier):
     barrier.wait(30)
     start = time.monotonic()
     first = usage = finish = None
-    with HTTP.open(req, timeout=1500) as r:
+    with HTTP.open(req, timeout=3600) as r:
         for line in r:
             if not line.startswith(b'data: '):
                 continue
@@ -72,9 +73,7 @@ def stream(args, index, barrier):
 def wave(args, n):
     with HTTP.open(args.base + '/health', timeout=10) as r:
         h = json.load(r)
-    if (h['pool_tokens'], h['context_length'], h['lanes'], h['requests_running'],
-        h['requests_waiting'], h['warming'], h['model']) != (4 * args.context, args.context, 4, 0, 0, False, MODEL):
-        raise RuntimeError('Model busy, warming or different configuration')
+    validate(h, args.context, idle=True)
     before = metrics(args.base)
     barrier = threading.Barrier(n)
     with concurrent.futures.ThreadPoolExecutor(max_workers=n) as pool:
@@ -93,7 +92,7 @@ def wave(args, n):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--base', default='http://127.0.0.1:8888')
-    parser.add_argument('--context', type=int, choices=(524288, 622592), default=524288)
+    parser.add_argument('--context', type=int, choices=CONTEXTS, default=524288)
     parser.add_argument('--long', action='store_true')
     parser.add_argument('--seed', type=int, default=203601)
     parser.add_argument('--tokens', type=int, default=400)

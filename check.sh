@@ -16,6 +16,7 @@ rank=$1
 [[ "$rank" =~ ^[01]$ ]]
 mkdir -p logs
 sha256sum -c runtime/SHA256SUMS
+(cd mtp-native && sha256sum -c SHA256SUMS)
 if [[ "$rank" == 0 ]]; then iface=$HEAD_IFACE; hcas=$HEAD_HCAS; address=$HEAD_IP
 else iface=$WORKER_IFACE; hcas=$WORKER_HCAS; address=${WORKER#*@}; fi
 ip -o -4 addr show dev "$iface" | awk '{print $4}' | cut -d/ -f1 | grep -Fx "$address"

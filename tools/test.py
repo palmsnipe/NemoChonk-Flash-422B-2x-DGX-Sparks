@@ -39,16 +39,34 @@ class RecipeTests(unittest.TestCase):
                 proc = subprocess.run(['bash', '-euc', 'source ./config.sh; '
                     '[[ $MEMGUARD_GIB == 5 && $MEMGUARD_HARD_GIB == 2 && $PARALLEL == 4 '
                     '&& $CONTEXT == 524288 && $PREFILL_LATENCY == 0 ]]'],
-                    cwd=tmp, env=dict(os.environ, PREFILL_LATENCY='0', CONTEXT='524288'), capture_output=True)
+                    cwd=tmp, env=dict(os.environ, KV_SHARD='0', PREFILL_LATENCY='0', CONTEXT='524288'), capture_output=True)
                 self.assertEqual(proc.returncode == 0, valid, proc.stderr)
+
+    def test_saved_profile_and_overrides(self):
+        with tempfile.TemporaryDirectory(dir='/tmp') as tmp:
+            shutil.copy(ROOT/'config.sh', tmp)
+            config = (ROOT/'local.sh.example').read_text()
+            for key in ('KV_SHARD', 'CONTEXT', 'PREFILL_LATENCY'):
+                config = config.replace('# '+key+'=', key+'=')
+            (Path(tmp)/'local.sh').write_text(config)
+            env = {k:v for k,v in os.environ.items() if k not in ('KV_SHARD','CONTEXT','PREFILL_LATENCY')}
+            for settings, expected in [({}, '1 1048576 1 117'),
+                                       (dict(KV_SHARD='0', CONTEXT='524288', PREFILL_LATENCY='0'), '0 524288 0 109')]:
+                out = subprocess.check_output(['bash', '-euc', 'source ./config.sh; '
+                    'echo "$KV_SHARD $CONTEXT $PREFILL_LATENCY $MIN_AVAILABLE_GIB"'],
+                    cwd=tmp, env=env | settings, text=True)
+                self.assertEqual(out.strip(), expected)
 
     def test_capacity_profiles(self):
         with tempfile.TemporaryDirectory(dir='/tmp') as tmp:
             for name in ('config.sh', 'run-rank.sh'):
                 shutil.copy(ROOT/name, tmp)
             shutil.copy(ROOT/'local.sh.example', Path(tmp)/'local.sh')
-            for ctx, floor in [('524288', 109), ('622592', 117), ('1048576', None), ('0', None)]:
-                env = dict(os.environ, CONTEXT=ctx, PREFILL_LATENCY='0')
+            profiles = [('0','524288',109), ('0','622592',117), ('0','1048576',None),
+                        ('0','0',None), ('1','1048576',117), ('1','524288',117),
+                        ('1','622592',117), ('2','1048576',None), ('1','2097152',None)]
+            for shard, ctx, floor in profiles:
+                env = dict(os.environ, KV_SHARD=shard, CONTEXT=ctx, PREFILL_LATENCY='0')
                 proc = subprocess.run(['bash', '-euc', 'source ./config.sh; echo "$MIN_AVAILABLE_GIB"'],
                                       cwd=tmp, env=env, capture_output=True, text=True)
                 self.assertEqual(proc.returncode == 0, floor is not None)
@@ -68,8 +86,27 @@ class RecipeTests(unittest.TestCase):
                                input=json.dumps(status | dict(pool_tokens=pool)), text=True, capture_output=True)
             self.assertEqual(p.returncode == 0, valid)
 
+    def test_sharded_health(self):
+        status = dict(status='ok', warming=False, model=bench.MODEL,
+                      lanes=4, context_length=1048576, pool_tokens=4194304)
+        for changes in ({}, {'pool_tokens': 2097152}, {'lanes': 2}, {'context_length': 524288}):
+            proc = subprocess.run(['python3', ROOT/'tools/health.py', '--context', '1048576'],
+                                  input=json.dumps(status | changes), text=True, capture_output=True)
+            self.assertEqual(proc.returncode == 0, not changes)
+
+    def test_benchmark_requires_idle(self):
+        status = dict(status='ok', warming=False, model=bench.MODEL, lanes=4,
+                      context_length=1048576, pool_tokens=4194304,
+                      requests_running=0, requests_waiting=0)
+        bench.validate(status, idle=True)
+        for field in ('requests_running', 'requests_waiting'):
+            with self.assertRaisesRegex(RuntimeError, 'idle'):
+                bench.validate(status | {field: 1}, idle=True)
+        with self.assertRaisesRegex(RuntimeError, 'capacity'):
+            bench.validate(status, 524288, idle=True)
+
     def test_context_probe(self):
-        health = dict(model=bench.MODEL, context_length=622592, pool_tokens=2490368,
+        health = dict(status="ok", model=bench.MODEL, context_length=622592, pool_tokens=2490368,
                       lanes=4, requests_running=0, requests_waiting=0, warming=False)
         stream = dict(choices=[dict(delta=dict(content=', '.join(check_context.CODES)),
                                     finish_reason='stop')], usage=dict(prompt_tokens=617475))

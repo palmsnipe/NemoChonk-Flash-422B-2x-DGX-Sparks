@@ -1,4 +1,4 @@
-"""Check near-limit retrieval and exact cache reuse on an idle 608K server."""
+"""Check near-limit retrieval and exact cache reuse on an idle four-slot server."""
 import argparse
 import json
 import random
@@ -6,14 +6,19 @@ import re
 import time
 import urllib.request
 
-from bench import HTTP, MODEL, metrics
+from bench import HTTP, metrics
+from health import MODEL, validate
 
 CODES = ('OCHRE-7083', 'MARINE-1852', 'SIERRA-9267')
 
 
-def ledger(seed):
+# Three tokens per ledger entry with the pinned Tekken tokenizer, plus template overhead.
+ENTRIES = {524288: 5760, 622592: 6860, 1048576: 11590}
+
+
+def ledger(seed, context=622592):
     rng = random.Random(seed)
-    blocks = [' '.join(str(rng.randrange(100000, 999999)) for _ in range(6860))
+    blocks = [' '.join(str(rng.randrange(100000, 999999)) for _ in range(ENTRIES[context]))
               for _ in range(30)]
     for i, label, code in zip((1, 14, 28), ('green', 'red', 'blue'), CODES):
         blocks[i] += f'\nThe shipping code for the {label} case is {code}.\n'
@@ -22,12 +27,10 @@ def ledger(seed):
             + '\nWhat are the shipping codes, green first then red then blue?')
 
 
-def check(base, prompt, cached):
+def check(base, prompt, cached, context=622592):
     with HTTP.open(base + '/health', timeout=10) as r:
         h = json.load(r)
-    if (h['context_length'], h['pool_tokens'], h['lanes'], h['requests_running'],
-        h['requests_waiting'], h['warming'], h['model']) != (622592, 2490368, 4, 0, 0, False, MODEL):
-        raise RuntimeError('Need an idle 4 × 608K server')
+    validate(h, context, idle=True)
     body = dict(model=MODEL, messages=[dict(role='user', content=prompt)],
                 temperature=0, top_p=1, min_p=0, enable_thinking=False,
                 max_tokens=72, stream=True, stream_options={'include_usage': True})
@@ -37,7 +40,7 @@ def check(base, prompt, cached):
     text = []
     first = usage = finish = None
     start = time.monotonic()
-    with HTTP.open(req, timeout=1800) as r:
+    with HTTP.open(req, timeout=5400) as r:
         for line in r:
             if not line.startswith(b'data: '):
                 continue
@@ -65,15 +68,16 @@ def check(base, prompt, cached):
     correct = tuple(re.findall(r'[A-Z]+-[0-9]{4}', ''.join(text))) == CODES
     print(json.dumps(dict(prompt_tokens=tokens, reused=hits, ttft_s=round(first-start, 3),
                           correct=correct)), flush=True)
-    if abs(tokens - 617475) > 128 or hits != (tokens if cached else 0) or not correct:
+    if abs(tokens - (90*ENTRIES[context]+75)) > 128 or hits != (tokens if cached else 0) or not correct:
         raise RuntimeError('Check prompt size, cached tokens and retrieved codes')
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--base', default='http://127.0.0.1:8888')
+    parser.add_argument('--context', type=int, choices=tuple(ENTRIES), default=622592)
     parser.add_argument('--seed', type=int, default=71153)
     args = parser.parse_args()
-    prompt = ledger(args.seed)
+    prompt = ledger(args.seed, args.context)
     for cached in (False, True):
-        check(args.base.rstrip('/'), prompt, cached)
+        check(args.base.rstrip('/'), prompt, cached, args.context)
