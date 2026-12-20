@@ -20,6 +20,8 @@ A separate single-client test with **131,025 uncached tokens** averaged **61.17 
 
 [Benchmark chart](benchmarks/p25-clocks/benchmark.png) · [Method, power and raw results](benchmarks/p25-clocks/README.md) · [Previous experiments](benchmarks/README.md)
 
+In the [EXL3 pipeline tests](benchmarks/p25-pipeline/README.md), overlapping weight preparation with prefill increased cold latency from 64.24 to 66.05 seconds with profiling off. The pipeline remains opt-in. Skipping a final synchronization in the grouped expert kernels saved 0.3% in isolated tests, with no clear end-to-end decode gain.
+
 ## Choose a profile
 
 All three profiles use 6,144-token prefill chunks and native MTP with up to two drafts per stream during concurrent decoding.
