@@ -1,0 +1,7 @@
+mode,clients,P24_output_tok_s,P25_output_tok_s,change_pct,P24_drafts,P25_drafts,P25_accepted
+sampling,1,21.87,32.59,49.0,0,612,344
+sampling,2,35.08,50.23,43.2,0,412,307
+sampling,4,50.91,65.22,28.1,0,398,296
+greedy,1,35.63,32.4,-9.1,704,704,348
+greedy,2,52.29,52.19,-0.2,416,412,303
+greedy,4,68.22,69.98,2.6,406,402,299

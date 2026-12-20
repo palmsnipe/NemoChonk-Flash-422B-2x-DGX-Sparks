@@ -44,6 +44,8 @@ def stream(args, index, barrier):
                 stream=True, temperature=0.01 if args.report else 1.0, top_p=1.0, min_p=0.005,
                 enable_thinking=not args.report, max_tokens=args.tokens,
                 stream_options={'include_usage': True})
+    if args.nucleus:
+        body.update(temperature=0.7, top_p=0.95)
     req = urllib.request.Request(args.base + '/v1/chat/completions',
                                  json.dumps(body).encode(), {'Content-Type': 'application/json'})
     barrier.wait(30)
@@ -104,9 +106,13 @@ if __name__ == '__main__':
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--long', action='store_true')
     mode.add_argument('--report', action='store_true', help='Short prompts at temperature 0.01 without thinking')
+    parser.add_argument('--nucleus', action='store_true',
+                        help='Use temperature 0.7 and top-p 0.95 on the same prompt')
     parser.add_argument('--seed', type=int, default=203601)
     parser.add_argument('--tokens', type=int, default=400)
     parser.add_argument('waves', nargs='+', type=int, choices=[1, 2, 3, 4])
     opts = parser.parse_args()
+    if opts.nucleus and opts.report:
+        parser.error('--nucleus cannot be combined with the fixed --report sampling policy')
     for count in opts.waves:
         wave(opts, count)

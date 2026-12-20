@@ -1,13 +1,13 @@
 # NemoChonk Flash 422B on two DGX Sparks
 
-Serve **NemoChonk-Flash-422B-A24B-Preview** with four independent sessions over a direct ConnectX-7 link. The default is 512K per slot. [Experimental KV sharding](benchmarks/kv-sharding/README.md) enables 1M per slot. This experimental recipe combines [MiaAI Lab’s 3.0 bpw EXL3 checkpoint](https://huggingface.co/Mia-AiLab/NemoChonk-Flash-422B-A24B-Preview-EXL3-3.0bpw), the [original Mistral MTP head](https://huggingface.co/mistralai/NemoChonk-Flash-422B-A24B-Preview) and a patched build of [Alexbob0’s P24 TensorFold engine](https://github.com/Alexbob0/mistral-5-flash-nemochonk-422b-2x-spark/tree/c37230ecdecabd834ff196c5a41b787caee57e8b).
+Serve **NemoChonk-Flash-422B-A24B-Preview** with four independent sessions over a direct ConnectX-7 link. The default is 512K per slot. [Experimental KV sharding](benchmarks/kv-sharding/README.md) enables 1M per slot. This experimental recipe combines [MiaAI Lab’s 3.0 bpw EXL3 checkpoint](https://huggingface.co/Mia-AiLab/NemoChonk-Flash-422B-A24B-Preview-EXL3-3.0bpw), the [original Mistral MTP head](https://huggingface.co/mistralai/NemoChonk-Flash-422B-A24B-Preview) and a patched build of [Alexbob0’s P25 TensorFold engine](https://github.com/Alexbob0/mistral-5-flash-nemochonk-422b-2x-spark/tree/2636cf95f71efe5b12626c76ec565d8f9774d731/p25).
 
 | Setting | Default |
 |---|---|
 | Parallelism | One tensor-parallel rank per Spark, two RoCE v2 rails |
 | KV cache | FP8, four fixed slots of 524,288 tokens each, 2,097,152 total |
 | Speculative decoding | Native MTP, up to two drafts per stream during concurrent decoding |
-| Prefill | 6,144-token chunks, exact prompt reuse, projection weight cache off |
+| Prefill | 6,144-token chunks, exact prompt reuse, 1 GiB projection cache on P25 |
 | Memory safeguards | 10 GiB startup reserve, watchdog at 5 GiB for 4 s or 2 GiB for two consecutive samples |
 | API | OpenAI-compatible chat completions at http://127.0.0.1:8888/v1 |
 
@@ -54,7 +54,7 @@ ${EDITOR:-vi} local.sh
 
 Set `WORKER`, `HEAD_IP`, both interfaces, both HCA lists and the GID index to match the direct link. Verify each HCA with `cat /sys/class/infiniband/<HCA>/ports/1/gid_attrs/types/<INDEX>`. The example device names vary by cabling. Keep secrets out of `local.sh`, which is copied to the worker. Authenticate with the HF CLI locally if necessary.
 
-Preparation builds the Docker image when missing, fetches P24 at a pinned commit, applies the ordered patches, runs host tests and compiles Zig and CUDA for sm_121a. It downloads the pinned EXL3 snapshot into the standard HF cache on the head. The extractor fetches the native head via public HTTP range requests from the pinned original Mistral checkpoint and checks the resulting 6.07 GiB pack against its SHA-256. Both ranks read local weights. Only the selected model files and referenced objects are synced. Existing worker model files are skipped and verified. The worker needs no Git checkout.
+Preparation builds the Docker image when missing, fetches the selected engine at a pinned commit, applies the ordered patches, runs host tests and compiles Zig and CUDA for sm_121a. It downloads the pinned EXL3 snapshot into the standard HF cache on the head. The extractor fetches the native head via public HTTP range requests from the pinned original Mistral checkpoint and checks the resulting 6.07 GiB pack against its SHA-256. Both ranks read local weights. Only the selected model files and referenced objects are synced. Existing worker model files are skipped and verified. The worker needs no Git checkout.
 
 Preparation can take a long time. Use a persistent terminal. On a failed transfer, rerun `./prepare.sh` after checking the error. If a checksum fails, inspect the affected file before trying again. Do not lower memory guards to force a launch.
 
@@ -76,6 +76,16 @@ ssh "$WORKER" docker logs -f nemochonk-p24-rank1
 ```
 
 Use `./stop.sh` to stop both ranks and `./start.sh` to resume. A restart clears the in-memory prompt cache. Check `logs/memguard.log` on each Spark if a rank stops. After editing the shared configuration, sync it to the prepared worker with `rsync -a local.sh "$WORKER:$PWD/"` after sourcing the current config. Use a fresh installation for a different worker. Re-run preparation on a stopped cluster for engine changes.
+
+## P25 prefill and sampled decoding
+
+The default build applies the [four-slot patch](patches/p25/0001-four-slot-sharded.patch) to Bob’s P25 snapshot. It uses MXFP8 expert projections, overlapped routing, FP8 prefill reductions, Tensor Core sparse indexing and fused projection kernels. The 1 GiB per-rank projection cache is independent of the KV pool. Once full, additional projections use scratch space. The budget includes the reduction buffers and the projection cache.
+
+Sampled MTP now passes each request’s temperature, top-p and min-p to both drafting and verification. A single request uses the native sampled path. Two through four compatible streams use our shared verifier with up to two drafts per stream. Mixed greedy and sampled batches or requests with too little room for a full verification step use ordinary decoding. During active generation, incoming prefills run in slices up to 2,048 tokens to reduce stalls.
+
+Use the recipe launchers on both hosts. Bob’s standalone launcher selects two slots. Keep the existing container names for log access and shutdown. After an upgrade, run `./stop.sh`, then `./prepare.sh` and `./start.sh` from the head. The preparation step rebuilds and synchronizes both ranks, including the engine marker checked at launch. For troubleshooting, `SAMPLED_TOPP_SPEC=0 ./start.sh` restores the previous top-p gate on the next start. To return to P24, set `ENGINE=p24` in `local.sh` and repeat the stop, preparation and start steps.
+
+See [P25 measurements](benchmarks/p25/README.md) for tests on the sharded profile. The following optimization experiments record earlier P24 builds.
 
 ## Experimental lower-latency scheduling
 
@@ -99,7 +109,7 @@ These are medians of three cached waves with 128K tokens per client and 400 gene
 
 ## Optional single-graph MTP and GDP rollback
 
-With both ranks stopped, `MTP_SINGLE_GRAPH=1 ./prepare.sh` builds the [experimental patch](patches/optional/0005-single-graph-mtp-gdp.patch) alongside the standard patches. The comparison below was measured before the grouped decode update. Start normally with `./start.sh`. Use `MTP_SINGLE_GRAPH=0 ./prepare.sh` on a stopped cluster to rebuild the default version. Changing the flag at startup has no effect.
+With `ENGINE=p24` in `local.sh` and both ranks stopped, `MTP_SINGLE_GRAPH=1 ./prepare.sh` builds the [experimental patch](patches/optional/0005-single-graph-mtp-gdp.patch) alongside the standard patches. The comparison below was measured before the grouped decode update. Start normally with `./start.sh`. Use `MTP_SINGLE_GRAPH=0 ./prepare.sh` on a stopped cluster to rebuild the default version. Changing the flag at startup has no effect.
 
 The candidate matched the original GPU decisions and recurrent state in the regression tests. At four concurrent 128K prompts, median aggregate decode measured **59.81 tok/s** versus **59.85 tok/s** on the standard build. The default build remains the better starting point. See the [side-by-side measurements and validation steps](benchmarks/graph-gdp/README.md).
 
@@ -158,6 +168,8 @@ python3 tools/bench.py --long 1 2 4 4 2 1 2 1 4
 For an uncached trial choose a new `--seed` or restart first. Inspect `prompt_tokens_cached_total` in the counters (zero deltas are omitted). A cold run can displace active histories. For mixed prompt timing use TTFT and server prefill counters separately, since staggered prefills can overlap decode.
 
 ## Provenance and validation
+
+- The P25 build pins Alexbob0’s [P25 7d snapshot](https://github.com/Alexbob0/mistral-5-flash-nemochonk-422b-2x-spark/tree/2636cf95f71efe5b12626c76ec565d8f9774d731/p25). The P24 series below is for the fallback build only. The P25 patch independently carries forward sharding, concurrent verification and the optional prefill scheduler.
 
 - [P24](https://github.com/Alexbob0/mistral-5-flash-nemochonk-422b-2x-spark) builds on [TensorFold](https://github.com/ashhart/TensorFold) and [David Kinnes’ fork](https://github.com/davidkinnes/TensorFold). The first patch adds concurrent native speculation, slot-local rollback, wider EXL3 verification, sparse attention changes, explicit listener binding and updated resource estimates. It draws on TensorFold [#10647](https://github.com/ashhart/TensorFold/pull/10647) and [#10746](https://github.com/ashhart/TensorFold/pull/10746). The second patch adds the optional scheduler and its tests. The third patch implements Tensor Core sparse index scoring and cutoff correction for the P24 prefill path. Patches 4 and 5 target expert prefill and grouped decode. Patches 6 through 8 add KV sharding, paired selection and short verification graphs. Patch 9 avoids evicting a recent conversation when no idle slot offers a reusable state. Patch 10 lets both GPUs process large prefill chunks with a temporary copy of one layer’s history. The optional single-graph patch is applied last only when explicitly enabled.
 - [MiaAI Lab](https://github.com/MiaAI-Lab/DeepSeek-V4.1-Flash-1214-2x-DGX-Sparks) provided the watchdog and the toolchain reference. See [NOTICE](NOTICE), [upstream notices](attribution/) and [third-party credits](THIRD_PARTY_NOTICES.md).
