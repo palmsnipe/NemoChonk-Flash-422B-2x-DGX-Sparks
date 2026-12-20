@@ -21,5 +21,5 @@ GID_INDEX=3
 # P25_PROFILE=${P25_PROFILE:-0}
 # Shared sampled MTP. Use 0 for the per-stream verifier.
 # BATCH_VERIFY=${BATCH_VERIFY:-1}
-# Group the six history broadcasts when staging is active.
-# GROUP_KV=0
+# Grouping follows PREFILL_STAGE. Uncomment for individual broadcasts.
+# GROUP_KV=${GROUP_KV:-0}
