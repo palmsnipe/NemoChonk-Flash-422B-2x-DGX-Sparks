@@ -14,8 +14,8 @@ worker_free=$(ssh -o BatchMode=yes "$WORKER" "awk '/^MemAvailable:/ {print int(\
 [[ "$head_free" =~ ^[0-9]+$ && "$worker_free" =~ ^[0-9]+$ ]]
 budget="$head_free"
 if (( worker_free < budget )); then budget="$worker_free"; fi
-if (( budget < 109 )); then
-  echo "Need at least 109 GiB available on both nodes (head=$head_free, worker=$worker_free)." >&2
+if (( budget < MIN_AVAILABLE_GIB )); then
+  echo "Need at least $MIN_AVAILABLE_GIB GiB available on both nodes (head=$head_free, worker=$worker_free)." >&2
   exit 1
 fi
 if ss -ltnH "sport = :$PORT or sport = :$PEER_PORT" | grep -q .; then
@@ -26,11 +26,11 @@ echo "Starting P24: TP=2, $PARALLEL slots, $CONTEXT context each, $budget GiB pe
 success=0
 trap 'if (( success == 0 )); then ./stop.sh || true; fi' EXIT
 ./run-rank.sh 0 "$budget"
-ssh -o BatchMode=yes "$WORKER" "PREFILL_LATENCY='$PREFILL_LATENCY' bash '$PWD/run-rank.sh' 1 '$budget'"
+ssh -o BatchMode=yes "$WORKER" "CONTEXT='$CONTEXT' PREFILL_LATENCY='$PREFILL_LATENCY' bash '$PWD/run-rank.sh' 1 '$budget'"
 for (( attempt=0; attempt<180; attempt++ )); do
   [[ $(docker inspect -f '{{.State.Running}}' nemochonk-p24-rank0) == true ]]
   [[ $(ssh -o BatchMode=yes "$WORKER" "docker inspect -f '{{.State.Running}}' nemochonk-p24-rank1") == true ]]
-  if curl --noproxy '*' -fsS --max-time 3 "http://$API_HOST:$PORT/health" 2>/dev/null | python3 tools/health.py; then
+  if curl --noproxy '*' -fsS --max-time 3 "http://$API_HOST:$PORT/health" 2>/dev/null | python3 tools/health.py --context "$CONTEXT"; then
     echo
     echo "NemoChonk is ready at http://$API_HOST:$PORT/v1"
     success=1

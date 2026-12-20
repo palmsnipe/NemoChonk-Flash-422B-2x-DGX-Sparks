@@ -11,7 +11,9 @@ Serve **NemoChonk-Flash-422B-A24B-Preview** with four independent 512K sessions 
 | Memory safeguards | 10 GiB startup reserve, watchdog at 5 GiB for 4 s or 2 GiB for two consecutive samples |
 | API | OpenAI-compatible chat completions at http://127.0.0.1:8888/v1 |
 
-The 512K limit includes input and output. One request cannot borrow the other slots. Long-context testing covered four simultaneous 128K prompts. Four completely full slots have yet to be tested.
+The per-session limit includes input and output. One request cannot borrow the other slots. The default profile was tested with four simultaneous 128K prompts. An [optional 608K profile](benchmarks/context-608k/README.md) provides 622,592 tokens per slot (2,490,368 total). Both profiles use four fixed slots. Four completely full slots have yet to be tested.
+
+With both ranks stopped, use `CONTEXT=622592 ./start.sh` for the larger profile. It requires at least 117 GiB available on each Spark. Use `./start.sh` without that override to return to 512K. Pass `--context 622592` to `tools/bench.py` when testing the larger profile.
 
 ## Before you start
 

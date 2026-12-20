@@ -73,7 +73,7 @@ def wave(args, n):
     with HTTP.open(args.base + '/health', timeout=10) as r:
         h = json.load(r)
     if (h['pool_tokens'], h['context_length'], h['lanes'], h['requests_running'],
-        h['requests_waiting'], h['warming'], h['model']) != (2097152, 524288, 4, 0, 0, False, MODEL):
+        h['requests_waiting'], h['warming'], h['model']) != (4 * args.context, args.context, 4, 0, 0, False, MODEL):
         raise RuntimeError('Model busy, warming or different configuration')
     before = metrics(args.base)
     barrier = threading.Barrier(n)
@@ -85,7 +85,7 @@ def wave(args, n):
         raise RuntimeError('Concurrent traffic detected')
     total = sum(r['tokens'] for r in rows)
     elapsed = max(r['end'] for r in rows) - min(r['first'] for r in rows)
-    print(json.dumps(dict(concurrency=n, tokens=total, aggregate_tps=round(total/elapsed, 3),
+    print(json.dumps(dict(context=args.context, concurrency=n, tokens=total, aggregate_tps=round(total/elapsed, 3),
                           mean_ttft_s=round(statistics.mean(r['ttft'] for r in rows), 3),
                           counters=diff, streams=rows)), flush=True)
 
@@ -93,6 +93,7 @@ def wave(args, n):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--base', default='http://127.0.0.1:8888')
+    parser.add_argument('--context', type=int, choices=(524288, 622592), default=524288)
     parser.add_argument('--long', action='store_true')
     parser.add_argument('--seed', type=int, default=203601)
     parser.add_argument('--tokens', type=int, default=400)

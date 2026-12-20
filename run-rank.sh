@@ -6,8 +6,10 @@ rank="${1:?rank required}"
 budget="${2:?RAM budget in GiB required}"
 [[ "$rank" == 0 || "$rank" == 1 ]]
 [[ "$SHARED_MTP_DEPTH" =~ ^[0-3]$ ]]
-[[ "$budget" =~ ^[0-9]+$ && "$budget" -ge 109 ]]
-[[ "$CONTEXT" =~ ^[0-9]+$ && "$CONTEXT" -ge 2048 && "$CONTEXT" -le 524288 ]]
+if ! [[ "$budget" =~ ^[0-9]+$ && "$budget" -ge "$MIN_AVAILABLE_GIB" ]]; then
+  echo "Rank $rank needs at least $MIN_AVAILABLE_GIB GiB at context $CONTEXT." >&2
+  exit 1
+fi
 if [[ "$rank" == 0 ]]; then
   iface="$HEAD_IFACE"
   hcas="$HEAD_HCAS"

@@ -7,7 +7,13 @@ GID_INDEX=3
 PREFILL_LATENCY=${PREFILL_LATENCY:-0}
 [[ -r ./local.sh ]] || { echo 'Copy local.sh.example to local.sh and configure your cluster first.' >&2; exit 1; }
 source ./local.sh
-CONTEXT=524288
+# Only allow profiles with tested scratch sizes and fixed four-slot allocations.
+CONTEXT=${CONTEXT:-524288}
+case "$CONTEXT" in
+  524288) MIN_AVAILABLE_GIB=109 ;;
+  622592) MIN_AVAILABLE_GIB=117 ;;
+  *) echo 'CONTEXT must be 524288 or 622592.' >&2; return 1 ;;
+esac
 PARALLEL=4
 MODEL_REVISION=049e2ade35e2faf982ccf68a7064fb4fa31823e9
 HF_REPO="$HOME/.cache/huggingface/hub/models--Mia-AiLab--NemoChonk-Flash-422B-A24B-Preview-EXL3-3.0bpw"
