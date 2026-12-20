@@ -1,0 +1,11 @@
+build,side,min_available_gib
+baseline,head,6.235
+baseline,worker,6.582
+placement,head,6.224
+placement,worker,6.464
+pairs,head,6.196
+pairs,worker,6.5
+target,head,6.279
+target,worker,6.54
+production,head,6.203
+production,worker,6.511

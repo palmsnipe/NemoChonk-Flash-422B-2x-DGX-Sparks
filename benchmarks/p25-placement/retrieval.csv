@@ -1,0 +1,11 @@
+build,prompt_tokens,reused,ttft_s,correct
+baseline,131025,0.0,63.156,True
+baseline,131025,131025.0,0.007,True
+placement,131025,0.0,64.55,True
+placement,131025,131025.0,0.006,True
+pairs,131025,0.0,62.794,True
+pairs,131025,131025.0,0.007,True
+target,131025,0.0,62.214,True
+target,131025,131025.0,0.007,True
+production,131025,0.0,61.426,True
+production,131025,131025.0,0.007,True
