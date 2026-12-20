@@ -1,5 +1,5 @@
 // Compare outputs before timing identical grouped EXL3 launches on an idle GPU.
-// Run with the four-patch reference module followed by the five-patch candidate.
+// Pass the reference CUDA module first and the candidate second.
 #include <array>
 #include <cuda.h>
 #include <cuda_runtime.h>

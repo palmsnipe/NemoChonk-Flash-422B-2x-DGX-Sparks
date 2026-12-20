@@ -1,0 +1,55 @@
+diff --git a/p25/src/kernels/cuda/mistral5_exl3.cuh b/p25/src/kernels/cuda/mistral5_exl3.cuh
+index bee5de2..22abdc7 100644
+--- a/p25/src/kernels/cuda/mistral5_exl3.cuh
++++ b/p25/src/kernels/cuda/mistral5_exl3.cuh
+@@ -200,11 +200,18 @@ __device__ __forceinline__ void load_step_words(
+   // words of each tile. Reuse these through the read-only cache instead
+   // of issuing two no-allocate loads. Only word 23 wraps at the seam.
+   if constexpr (K_BITS == 3 && Mode == 4) {
++    // Keep overlapping words in the read-only cache. The caller chooses
++    // the L2 eviction hint once for the whole expert tile.
++    auto load = [&](const uint32_t* p) {
++      uint32_t v;
++      asm("ld.global.nc.L2::cache_hint.u32 %0, [%1], %2;" : "=r"(v) : "l"(p), "l"(policy.first));
++      return v;
++    };
+     const int next = word == 23 ? 0 : word + 1;
+ #pragma unroll
+     for (int j = 0; j < 8; ++j) {
+-      raw[2 * j] = __ldg(step_base + j * TW + word);
+-      raw[2 * j + 1] = __ldg(step_base + j * TW + next);
++      raw[2 * j] = load(step_base + j * TW + word);
++      raw[2 * j + 1] = load(step_base + j * TW + next);
+     }
+     return;
+   }
+diff --git a/p25/src/kernels/cuda/mistral5_turbo.cuh b/p25/src/kernels/cuda/mistral5_turbo.cuh
+index f4b0288..929eea7 100644
+--- a/p25/src/kernels/cuda/mistral5_turbo.cuh
++++ b/p25/src/kernels/cuda/mistral5_turbo.cuh
+@@ -612,7 +612,11 @@ __global__ void __launch_bounds__(128) tf_ml5_exl3_moe_w2_k3_grouped_sk2(
+   const int kt_begin = (worker_id * k_tiles) / total_workers;
+   const int kt_end = ((worker_id + 1) * k_tiles) / total_workers;
+ 
+-  const ml5_exl3::CachePolicy<TF_M5_L2> policy;
++  ml5_exl3::CachePolicy<TF_M5_L2> policy;
++  if constexpr (TF_M5_L2 == 4) {
++    // More than eight routes reuse this tile in a second iteration.
++    if (cnt > 8) policy.first = policy.last;
++  }
+   for (int m0 = 0; m0 < cnt; m0 += 8) {
+     const int rn = (cnt - m0 < 8) ? (cnt - m0) : 8;
+     if (tid < rn) {
+@@ -749,7 +753,11 @@ __device__ __forceinline__ void exl3_moe_w1_grouped_fused_rot_body(
+   const int kt_begin = (warp * k_tiles) / WK;
+   const int kt_end = ((warp + 1) * k_tiles) / WK;
+ 
+-  const ml5_exl3::CachePolicy<Mode> policy;
++  ml5_exl3::CachePolicy<Mode> policy;
++  if constexpr (Mode == 4 && K_BITS == 3) {
++    // More than eight routes reuse this tile in a second iteration.
++    if (cnt > 8) policy.first = policy.last;
++  }
+   for (int m0 = 0; m0 < cnt; m0 += 8) {
+     const int rn = (cnt - m0 < 8) ? (cnt - m0) : 8;
+     if (tid < rn) {
