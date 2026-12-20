@@ -1,0 +1,3 @@
+build,prompt_tokens,cold_ttft_s,repeat_ms,repeat_hits,labels,fixed_correct,fixed_matches,head_min_gib,worker_min_gib
+baseline,131025,61.773,9,131025,20,10,12,6.176,6.541
+candidate,131025,63.85,9,131025,20,10,12,6.229,6.499

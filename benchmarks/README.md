@@ -4,6 +4,7 @@ Start with the [GPU clock comparison](p25-clocks/README.md) for the current four
 
 | Question | Results and test data |
 |---|---|
+| Does splitting K5 projections across more warps help? | [Projection computation and server benchmarks](p25-columns/README.md) |
 | Can EXL3 overlap and fewer expert barriers help? | [Projection pipeline and target forward pass](p25-pipeline/README.md) |
 | How do cache size and communication affect prefill? | [Inter-GPU transfers and expert scheduling](p25-link/README.md) · [Projection cache size](projection-cache/README.md) · [Cache placement](p25-placement/README.md) |
 | What happens when the end of a long prompt changes? | [Recurrent checkpoints and prefix reuse](p25-recurrent/README.md) |

@@ -1,6 +1,7 @@
 """Streaming TTFT and aggregate decode for short or independent 128K prompts."""
 import argparse
 import concurrent.futures
+import hashlib
 import json
 import random
 import statistics
@@ -46,6 +47,9 @@ def stream(args, index, barrier):
                 stream_options={'include_usage': True})
     if args.nucleus:
         body.update(temperature=0.7, top_p=0.95)
+    greedy = getattr(args, 'greedy', False)
+    if greedy:
+        body.update(temperature=0, top_p=1.0, min_p=0, enable_thinking=False)
     if args.stress:
         # Force varied continuations to exercise low-acceptance scheduling.
         # This is a stress workload, not a recommended chat preset.
@@ -54,6 +58,7 @@ def stream(args, index, barrier):
                                  json.dumps(body).encode(), {'Content-Type': 'application/json'})
     barrier.wait(30)
     start = time.monotonic()
+    digest = hashlib.sha256() if greedy else None
     first = usage = finish = None
     with HTTP.open(req, timeout=3600) as r:
         for line in r:
@@ -68,6 +73,8 @@ def stream(args, index, barrier):
             for choice in event.get('choices', []):
                 finish = choice.get('finish_reason') or finish
                 d = choice.get('delta', {})
+                if digest is not None:
+                    digest.update((d.get('content') or '').encode())
                 if first is None and (d.get('content') or d.get('reasoning_content')):
                     first = time.monotonic()
         else:
@@ -79,9 +86,12 @@ def stream(args, index, barrier):
         raise RuntimeError('Report finished before the requested output length')
     if args.long and abs(usage['prompt_tokens'] - 131072) > 100:
         raise RuntimeError('Unexpected prompt size')
-    return dict(prompt=usage['prompt_tokens'], tokens=usage['completion_tokens'],
-                finish=finish, first=first, end=end, ttft=round(first-start, 3),
-                decode_tps=round(usage['completion_tokens']/(end-first), 3))
+    row = dict(prompt=usage['prompt_tokens'], tokens=usage['completion_tokens'],
+               finish=finish, first=first, end=end, ttft=round(first-start, 3),
+               decode_tps=round(usage['completion_tokens']/(end-first), 3))
+    if digest is not None:
+        row['reply_sha256'] = digest.hexdigest()
+    return row
 
 
 def wave(args, n):
@@ -111,6 +121,8 @@ if __name__ == '__main__':
     mode.add_argument('--long', action='store_true')
     mode.add_argument('--stress', action='store_true',
                       help='Exercise low draft acceptance at temperature 1.6 without thinking')
+    mode.add_argument('--greedy', action='store_true',
+                      help='Disable sampling and thinking and hash each streamed answer for comparisons')
     mode.add_argument('--report', action='store_true', help='Short prompts at temperature 0.01 without thinking')
     parser.add_argument('--nucleus', action='store_true',
                         help='Use temperature 0.7 and top-p 0.95 on the same prompt')
@@ -118,7 +130,7 @@ if __name__ == '__main__':
     parser.add_argument('--tokens', type=int, default=400)
     parser.add_argument('waves', nargs='+', type=int, choices=[1, 2, 3, 4])
     opts = parser.parse_args()
-    if opts.nucleus and (opts.report or opts.stress):
-        parser.error('--nucleus cannot be combined with --report or --stress')
+    if opts.nucleus and (opts.report or opts.stress or opts.greedy):
+        parser.error('--nucleus cannot be combined with --report, --stress or --greedy')
     for count in opts.waves:
         wave(opts, count)

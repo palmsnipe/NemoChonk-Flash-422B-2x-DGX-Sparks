@@ -56,7 +56,24 @@ class Cuda:
 
     def kernel(self, module, name, grid, threads, *args):
         k = P()
-        self.call('cuModuleGetFunction', ct.byref(k), module, name.encode())
+        # Module pairs may have different K5 block sizes. The symbol
+        # suffix is part of the ABI, so a stale launcher fails lookup.
+        block_size = 0
+        if name == 'tf_ml5_exl3_linear_sk_k5':
+            block_size = 256
+        elif name == 'tf_ml5_exl3_linear_sk16_k5' and grid[0] * grid[1] <= 48:
+            block_size = 512
+        legacy = True
+        if block_size:
+            symbol = f'{name}_t{block_size}'.encode()
+            rc = self.lib.cuModuleGetFunction(ct.byref(k), module, symbol)
+            if rc == 0:
+                threads = block_size
+                legacy = False
+            elif rc != 500:  # CUDA_ERROR_NOT_FOUND indicates a legacy module
+                raise RuntimeError(f'Lookup of {symbol!r} failed with CUDA status {rc}')
+        if legacy:
+            self.call('cuModuleGetFunction', ct.byref(k), module, name.encode())
         addresses = (P * len(args))(*map(ct.addressof, args))
         def run():
             # The scalar arguments must outlive their address array.

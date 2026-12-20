@@ -9,6 +9,11 @@ if [[ "$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/runtime"}}{{
 fi
 # Keep ABI-matched Zig and CUDA changes together in a single build.
 patch_list=("$PWD"/patches/p25/*.patch)
+case "${K5_COLUMNS:-0}" in
+    0) ;;
+    1) patch_list+=("$PWD/patches/optional/k5-columns.patch") ;;
+    *) echo 'K5_COLUMNS must be 0 or 1.' >&2; exit 1 ;;
+esac
 builder=p25/rebuild.sh
 upstream=https://github.com/Alexbob0/mistral-5-flash-nemochonk-422b-2x-spark.git
 pin=2636cf95f71efe5b12626c76ec565d8f9774d731

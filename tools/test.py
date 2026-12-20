@@ -15,6 +15,7 @@ import check_recurrent
 import compare_p25
 import p25_events
 import soak
+import verify_projections
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -93,6 +94,50 @@ class RecipeTests(unittest.TestCase):
             compare_p25.main()
         self.assertEqual(json.loads(output.getvalue()), dict(case='example', ok=True,
                          digest=sha256(b'test').hexdigest()))
+
+    def test_greedy_comparison(self):
+        from types import SimpleNamespace
+        from hashlib import sha256
+        from unittest.mock import Mock
+        opts = SimpleNamespace(report=False, long=False, seed=1, tokens=2, stress=False,
+                               nucleus=False, base='http://localhost', greedy=True)
+        events = [b'data: {"choices":[{"delta":{"content":"a"}}]}',
+                  b'data: {"choices":[{"delta":{"content":"b"},"finish_reason":"length"}],'
+                  b'"usage":{"completion_tokens":2,"prompt_tokens":10}}', b'data: [DONE]']
+        with patch.object(bench.HTTP, 'open') as request:
+            request.return_value.__enter__.return_value = events
+            result = bench.stream(opts, 0, Mock())
+            body = json.loads(request.call_args.args[0].data)
+            self.assertEqual(body['temperature'], 0)
+            self.assertFalse(body['enable_thinking'])
+            self.assertEqual(result['reply_sha256'], sha256(b'ab').hexdigest())
+            del opts.greedy
+            self.assertNotIn('reply_sha256', bench.stream(opts, 0, Mock()))
+
+    def test_projection_launch_sizes(self):
+        from unittest.mock import Mock
+        gpu = object.__new__(verify_projections.Cuda)
+        small = 'tf_ml5_exl3_linear_sk_k5'
+        wide = 'tf_ml5_exl3_linear_sk16_k5'
+        for kernel, grid, legacy, expected in [
+            (small, (88, 1), False, 256),
+            (wide, (12, 4), False, 512),
+            (wide, (13, 4), False, 128),
+            (small, (12, 4), True, 128),
+            (wide, (12, 4), True, 128),
+            ('tf_ml5_exl3_linear_sk_k3', (12, 4), False, 128),
+        ]:
+            with self.subTest(kernel=kernel, grid=grid, legacy=legacy):
+                gpu.lib = Mock()
+                gpu.lib.cuModuleGetFunction.side_effect = [500, 0] if legacy else [0]
+                gpu.lib.cuLaunchKernel.return_value = 0
+                gpu.kernel(None, kernel, grid, 128, verify_projections.I(1))()
+                symbol = gpu.lib.cuModuleGetFunction.call_args.args[-1].decode()
+                self.assertEqual(symbol, kernel if expected == 128 else f'{kernel}_t{expected}')
+                self.assertEqual(gpu.lib.cuLaunchKernel.call_args.args[4], expected)
+        gpu.lib.cuModuleGetFunction.side_effect = [1]
+        with self.assertRaises(RuntimeError):
+            gpu.kernel(None, small, (12, 4), 128)
 
     def test_p25_events(self):
         pref = '[PREFILL_PROF_EV r=0 off={} B=10 spans=1 drop=0] total=2.2ms stage=0.2'
