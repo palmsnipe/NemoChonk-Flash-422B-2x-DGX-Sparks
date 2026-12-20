@@ -21,6 +21,22 @@ class RecipeTests(unittest.TestCase):
         for script in ROOT.glob('*.sh'):
             subprocess.run(['bash', '-n', str(script)], check=True)
 
+    def test_engine_profiles(self):
+        with tempfile.TemporaryDirectory(dir='/tmp') as tmp:
+            shutil.copy(ROOT/'config.sh', tmp)
+            shutil.copy(ROOT/'local.sh.example', Path(tmp)/'local.sh')
+            for engine, spec, expected in [('p24','0','0'), ('p25','1','1'),
+                                           ('p25','0','1'), ('p25','2',None), ('bogus','1',None)]:
+                env = dict(os.environ, ENGINE=engine, SAMPLED_TOPP_SPEC=spec, CONTEXT='1048576',
+                           KV_SHARD='1', PREFILL_STAGE='1')
+                proc = subprocess.run(['bash','-euc','source ./config.sh; '
+                    'echo "$PREFILL_CACHE $PARALLEL $CONTEXT $MEMGUARD_GIB $MEMGUARD_HARD_GIB $MIN_AVAILABLE_GIB"'],
+                    cwd=tmp, env=env, capture_output=True, text=True)
+                if expected is None:
+                    self.assertNotEqual(proc.returncode, 0)
+                else:
+                    self.assertEqual(proc.stdout.strip(), f'{expected} 4 1048576 5 2 117')
+
     def test_health(self):
         status = dict(status='ok', warming=False, model=bench.MODEL,
                       lanes=4, context_length=524288, pool_tokens=2097152)

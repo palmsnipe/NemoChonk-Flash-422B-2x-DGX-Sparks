@@ -29,6 +29,17 @@ else
   [[ "$MTP" == 0 ]]
 fi
 [[ "$PREFILL_CHUNK" =~ ^(4096|6144|8192|12288)$ && "$PREFILL_CACHE" =~ ^[01]$ ]]
+# Keep the same container names so stop.sh and the memory guards cover both builds.
+[[ "$(cat runtime/ENGINE)" == "$ENGINE" ]] || { echo 'Engine mismatch. Rebuild and sync both ranks.' >&2; exit 1; }
+fast=(-e TF_M5_SHORTCUT_OVERLAP=0)
+if [[ "$ENGINE" == p25 ]]; then
+    fast=(-e TF_M5_SHORTCUT_OVERLAP=3 -e TF_M5_MOE_MXFP8=1 -e TF_M5_WIDE_BF16=1
+          -e TF_M5_DSA_TC_FP8=1 -e TF_M5_B1_UNROT=2 -e TF_M5_B1_FUSED_ACT=1
+          -e TF_M5_B1_FUSED_AMAX=1 -e TF_M5_B1_AUTOTUNE=1 -e TF_M5_MQA_F16=1
+          -e TF_M5_GDP_FUSED=1 -e TF_M5_GDP_WY=1 -e TF_M5_AR_FP8=1
+          -e TF_M5_AR2_OVERLAP=0 -e TF_M5_STREAM_PRIO=1
+          -e TF_M5_SAMPLED_TOPP_SPEC="$SAMPLED_TOPP_SPEC")
+fi
 name="nemochonk-p24-rank$rank"
 ./memguard.sh start "$name" "$MEMGUARD_GIB" "$PWD/logs/memguard.log" "$PWD/memguard.pid" 4 "$MEMGUARD_HARD_GIB"
 if ! docker run --label "nemochonk.recipe=$PWD" -d --name "$name" --gpus all --network host --ipc host \
@@ -43,7 +54,7 @@ if ! docker run --label "nemochonk.recipe=$PWD" -d --name "$name" --gpus all --n
     -e TF_M5_SHORT_DECODE=1 -e TF_M5_EXL3_PREFILL=1 -e TF_M5_EXL3_PREFILL_MIN_B=256 \
     -e TF_M5_MOE_PREFILL=64 -e TF_M5_REBALANCE=1 -e TF_M5_B1_CACHE="$PREFILL_CACHE" \
     -e TF_M5_DSA_NQ=4 -e TF_M5_DSA_TILE=64 -e TF_M5_DSA_SPLIT=1 \
-    -e TF_M5_SHORTCUT_OVERLAP=0 -e TF_M5_MQA_PRODUCERS=0 -e TF_M5_ROUTE_TRACE=0 \
+    "${fast[@]}" -e TF_M5_MQA_PRODUCERS=0 -e TF_M5_ROUTE_TRACE=0 \
     --entrypoint /runtime/mistral5-server-tp2.dual "$IMAGE" \
     "/weights/snapshots/$MODEL_REVISION" /runtime/AllOpt.cubin "$PORT" "$CONTEXT" "$PARALLEL" \
     --tp 2 --rank "$rank" --peer "$HEAD_IP:$PEER_PORT" --tp-backend nccl \

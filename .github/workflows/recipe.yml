@@ -4,6 +4,9 @@ permissions:
   contents: read
 jobs:
   host:
+    strategy:
+      matrix:
+        engine: [p24, p25]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -15,13 +18,19 @@ jobs:
       - name: Verify the patch series against the pinned engine
         run: |
           set -euo pipefail
-          pin=$(sed -n 's/^pin=//p' build.sh)
+          if [[ "${{ matrix.engine }}" == p25 ]]; then
+            pin=$(sed -n 's/^p25_pin=//p' build.sh)
+            patches=("$PWD"/patches/p25/*.patch)
+          else
+            pin=$(sed -n 's/^pin=//p' build.sh)
+            patches=("$PWD"/patches/*.patch "$PWD"/patches/optional/*.patch)
+          fi
           [[ "$pin" =~ ^[0-9a-f]{40}$ ]]
           dest=$(mktemp -d)
           git init -q "$dest"
           git -C "$dest" fetch --depth=1 https://github.com/Alexbob0/mistral-5-flash-nemochonk-422b-2x-spark.git "$pin"
           git -C "$dest" checkout -q --detach FETCH_HEAD
-          for patch in "$PWD"/patches/*.patch "$PWD"/patches/optional/*.patch; do
+          for patch in "${patches[@]}"; do
             git -C "$dest" apply --check "$patch"
             git -C "$dest" apply "$patch"
           done

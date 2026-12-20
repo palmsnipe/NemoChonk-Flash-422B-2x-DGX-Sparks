@@ -28,7 +28,14 @@ MEMGUARD_HARD_GIB=2
 MTP=1
 SHARED_MTP_DEPTH=2
 PREFILL_CHUNK=6144
-PREFILL_CACHE=0
+ENGINE=${ENGINE:-p25}
+case "$ENGINE" in
+    p25) PREFILL_CACHE=1 ;;
+    p24) PREFILL_CACHE=0 ;;
+    *) echo 'ENGINE must be p24 or p25' >&2; return 1 ;;
+esac
+SAMPLED_TOPP_SPEC=${SAMPLED_TOPP_SPEC:-1}
+[[ "$SAMPLED_TOPP_SPEC" =~ ^[01]$ ]] || return 1
 [[ "$PWD" =~ ^/[a-zA-Z0-9_.\/-]+$ && "$WORKER" =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.-]*@[0-9.]+$ ]]
 [[ "$IMAGE" =~ ^[a-zA-Z0-9][a-zA-Z0-9./:_-]*$ && "$HOME" =~ ^/[a-zA-Z0-9_.\/-]+$ ]]
 [[ "$PREFILL_LATENCY" =~ ^[01]$ && "$GID_INDEX" =~ ^[0-9]+$ ]]

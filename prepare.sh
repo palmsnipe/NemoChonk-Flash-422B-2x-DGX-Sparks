@@ -26,6 +26,6 @@ fi
 ssh "$WORKER" "mkdir -p '$PWD/logs' '$HF_REPO' && touch '$PWD/.nemochonk-tp2'"
 python3 tools/snapshot-files.py "$HF_REPO" > build/files.txt
 rsync -a --partial-dir=.rsync-partial --ignore-existing --files-from=build/files.txt "$HF_REPO/" "$WORKER:$HF_REPO/"
-rsync -aR --partial-dir=.rsync-partial config.sh local.sh memguard.sh run-rank.sh stop-rank.sh check.sh tools/verify.py runtime/{mistral5-server-tp2.dual,check-manifest,AllOpt.cubin,SHA256SUMS,rank?-native-mtp.json,checkpoint.json} mtp-native/{native-mtp.safetensors,SHA256SUMS} "$WORKER:$PWD/"
+rsync -aR --partial-dir=.rsync-partial config.sh local.sh memguard.sh run-rank.sh stop-rank.sh check.sh tools/verify.py runtime/{ENGINE,mistral5-server-tp2.dual,check-manifest,AllOpt.cubin,SHA256SUMS,rank?-native-mtp.json,checkpoint.json} mtp-native/{native-mtp.safetensors,SHA256SUMS} "$WORKER:$PWD/"
 ssh "$WORKER" "set -e; cd '$PWD'; (cd mtp-native && sha256sum -c SHA256SUMS); python3 tools/verify.py '$HF_REPO/snapshots/$MODEL_REVISION' --full"
 ./check.sh

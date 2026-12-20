@@ -15,3 +15,7 @@ GID_INDEX=3
 # PREFILL_LATENCY=${PREFILL_LATENCY:-1}
 # Optional large-chunk prefill staging, only with sharding (see README).
 # PREFILL_STAGE=${PREFILL_STAGE:-${KV_SHARD:-0}}
+# P25 is the default. A different ENGINE requires a rebuild on the head and sync.
+# ENGINE=p25
+# Set to 0 to restore the old top-p gate for sampling. No rebuild needed.
+# SAMPLED_TOPP_SPEC=${SAMPLED_TOPP_SPEC:-1}

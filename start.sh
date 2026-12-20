@@ -22,11 +22,11 @@ if ss -ltnH "sport = :$PORT or sport = :$PEER_PORT" | grep -q .; then
   echo "An existing service occupies port $PORT or $PEER_PORT; stop it before starting." >&2
   exit 1
 fi
-echo "Starting P24: TP=2, $PARALLEL slots, $CONTEXT context each, $budget GiB per-rank budget, 10 GiB boot reserve, KV sharding=$KV_SHARD, prefill staging=$PREFILL_STAGE, MTP=$MTP, shared draft cap=$SHARED_MTP_DEPTH, prefill chunk=$PREFILL_CHUNK, prefill weight cache=$PREFILL_CACHE."
+echo "Starting $ENGINE: TP=2, $PARALLEL slots, $CONTEXT context each, $budget GiB per-rank budget, 10 GiB boot reserve, KV sharding=$KV_SHARD, prefill staging=$PREFILL_STAGE, MTP=$MTP, shared draft cap=$SHARED_MTP_DEPTH, prefill chunk=$PREFILL_CHUNK, prefill weight cache=$PREFILL_CACHE."
 success=0
 trap 'if (( success == 0 )); then ./stop.sh || true; fi' EXIT
 ./run-rank.sh 0 "$budget"
-ssh -o BatchMode=yes "$WORKER" "KV_SHARD='$KV_SHARD' PREFILL_STAGE='$PREFILL_STAGE' CONTEXT='$CONTEXT' PREFILL_LATENCY='$PREFILL_LATENCY' bash '$PWD/run-rank.sh' 1 '$budget'"
+ssh -o BatchMode=yes "$WORKER" "ENGINE='$ENGINE' SAMPLED_TOPP_SPEC='$SAMPLED_TOPP_SPEC' KV_SHARD='$KV_SHARD' PREFILL_STAGE='$PREFILL_STAGE' CONTEXT='$CONTEXT' PREFILL_LATENCY='$PREFILL_LATENCY' bash '$PWD/run-rank.sh' 1 '$budget'"
 for (( attempt=0; attempt<180; attempt++ )); do
   [[ $(docker inspect -f '{{.State.Running}}' nemochonk-p24-rank0) == true ]]
   [[ $(ssh -o BatchMode=yes "$WORKER" "docker inspect -f '{{.State.Running}}' nemochonk-p24-rank1") == true ]]
