@@ -36,7 +36,8 @@ if ! grep -aqF TF_M5_PROJECTION_CACHE_MIB runtime/mistral5-server-tp2.dual; then
     echo 'P25 cache support missing. Rebuild the engine and sync both ranks.' >&2
     exit 1
 fi
-fast=(-e TF_M5_PROJECTION_CACHE_MIB="$PROJECTION_CACHE_MIB"
+fast=(-e TF_M5_PROFILE_PREFILL="$((2 * P25_PROFILE))"
+      -e TF_M5_PROJECTION_CACHE_MIB="$PROJECTION_CACHE_MIB"
       -e TF_M5_SHORTCUT_OVERLAP=3 -e TF_M5_MOE_MXFP8=1 -e TF_M5_WIDE_BF16=1
       -e TF_M5_DSA_TC_FP8=1 -e TF_M5_B1_UNROT=2 -e TF_M5_B1_FUSED_ACT=1
       -e TF_M5_B1_FUSED_AMAX=1 -e TF_M5_B1_AUTOTUNE=1 -e TF_M5_MQA_F16=1

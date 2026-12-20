@@ -17,3 +17,5 @@ GID_INDEX=3
 # PROJECTION_CACHE_MIB=${PROJECTION_CACHE_MIB:-1024}
 # Set to 0 to restore the old top-p gate for sampling. No rebuild needed.
 # SAMPLED_TOPP_SPEC=${SAMPLED_TOPP_SPEC:-1}
+# Sample CUDA event times for prefill and shared sampled verification.
+# P25_PROFILE=${P25_PROFILE:-0}

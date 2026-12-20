@@ -26,7 +26,7 @@ echo "Starting $ENGINE: TP=2, $PARALLEL slots, $CONTEXT context each, $budget Gi
 success=0
 trap 'if (( success == 0 )); then ./stop.sh || true; fi' EXIT
 ./run-rank.sh 0 "$budget"
-ssh -o BatchMode=yes "$WORKER" "PROFILE='${PROFILE:-}' PROJECTION_CACHE_MIB='$PROJECTION_CACHE_MIB' ENGINE='$ENGINE' SAMPLED_TOPP_SPEC='$SAMPLED_TOPP_SPEC' KV_SHARD='$KV_SHARD' PREFILL_STAGE='$PREFILL_STAGE' CONTEXT='$CONTEXT' PREFILL_LATENCY='$PREFILL_LATENCY' bash '$PWD/run-rank.sh' 1 '$budget'"
+ssh -o BatchMode=yes "$WORKER" "PROFILE='${PROFILE:-}' P25_PROFILE='$P25_PROFILE' PROJECTION_CACHE_MIB='$PROJECTION_CACHE_MIB' ENGINE='$ENGINE' SAMPLED_TOPP_SPEC='$SAMPLED_TOPP_SPEC' KV_SHARD='$KV_SHARD' PREFILL_STAGE='$PREFILL_STAGE' CONTEXT='$CONTEXT' PREFILL_LATENCY='$PREFILL_LATENCY' bash '$PWD/run-rank.sh' 1 '$budget'"
 for (( attempt=0; attempt<180; attempt++ )); do
   [[ $(docker inspect -f '{{.State.Running}}' nemochonk-p24-rank0) == true ]]
   [[ $(ssh -o BatchMode=yes "$WORKER" "docker inspect -f '{{.State.Running}}' nemochonk-p24-rank1") == true ]]

@@ -1,0 +1,95 @@
+diff --git a/p25/src/src/families/mistral5/cuda_engine.zig b/p25/src/src/families/mistral5/cuda_engine.zig
+index 4b0af31..3e21965 100644
+--- a/p25/src/src/families/mistral5/cuda_engine.zig
++++ b/p25/src/src/families/mistral5/cuda_engine.zig
+@@ -106,6 +106,7 @@ pub const PrefillProf = struct {
+     mxfp8_ns: u64 = 0,
+     bf16_gemm_ns: u64 = 0,
+     gdp_core_ns: u64 = 0,
++    kv_stage_ns: u64 = 0,
+     dsa_idx_ns: u64 = 0,
+     mqa_attn_ns: u64 = 0,
+     moe_prep_ns: u64 = 0,
+@@ -1826,12 +1827,14 @@ pub const Engine = struct {
+             const dim_k: usize = self.cfg.head_dim;
+             const dim_i: usize = self.cfg.dsa.head_dim;
+             const view = if (owns) mp.region(self.prefill_slot * self.max_seq, dim_k, dim_i) else self.stage_pool;
++            const t_stage = self.profBegin();
+             try self.comm.broadcastWords(self.stream, view.k_pool, off * dim_k, owner);
+             try self.comm.broadcastWords(self.stream, view.v_pool, off * dim_k, owner);
+             try self.comm.broadcastWords(self.stream, view.k_idx_pool, off * dim_i, owner);
+             try self.comm.broadcastWords(self.stream, view.ks_pool, off * 4, owner);
+             try self.comm.broadcastWords(self.stream, view.vs_pool, off * 4, owner);
+             try self.comm.broadcastWords(self.stream, view.ks_idx_pool, off * 4, owner);
++            self.profEnd(&self.prof.kv_stage_ns, t_stage);
+             try self.writeOwnedKv(m, &view, self.stage_ids, B, dim, hd, run_topk, single_slot);
+             try self.attendOwned(&view, self.stage_ids, B, hd, loc_mqa_h, run_topk, self.mqa_q);
+         } else if (self.kv_shard) {
+@@ -2207,15 +2210,15 @@ pub const Engine = struct {
+                     }
+                 }
+                 const p = self.prof;
+-                const sum_ms = @as(f64, @floatFromInt(p.exl3_b1_ns + p.exl3_leg_ns + p.mxfp8_ns + p.bf16_gemm_ns + p.gdp_core_ns + p.dsa_idx_ns + p.mqa_attn_ns + p.moe_prep_ns + p.moe_w1_ns + p.moe_w2_ns + p.moe_join_ns + p.nccl_ar1_ns + p.nccl_ar2_ns + p.mtp_ns)) / 1e6;
++                const sum_ms = @as(f64, @floatFromInt(p.exl3_b1_ns + p.exl3_leg_ns + p.mxfp8_ns + p.bf16_gemm_ns + p.gdp_core_ns + p.kv_stage_ns + p.dsa_idx_ns + p.mqa_attn_ns + p.moe_prep_ns + p.moe_w1_ns + p.moe_w2_ns + p.moe_join_ns + p.nccl_ar1_ns + p.nccl_ar2_ns + p.mtp_ns)) / 1e6;
+                 std.debug.print(
+-                    "[{s} r={d} off={d} B={d} spans={d} drop={d}] total={d:.1}ms | exl3_b1={d:.1} exl3_leg={d:.1} mxfp8={d:.1} bf16={d:.1} gdp={d:.1} dsa={d:.1} mqa={d:.1} moe_prep={d:.1} w1={d:.1} w2={d:.1} join={d:.1} ar1={d:.1} ar2={d:.1} mtp={d:.1} other={d:.1}\n",
++                    "[{s} r={d} off={d} B={d} spans={d} drop={d}] total={d:.1}ms | exl3_b1={d:.1} exl3_leg={d:.1} mxfp8={d:.1} bf16={d:.1} gdp={d:.1} stage={d:.1} dsa={d:.1} mqa={d:.1} moe_prep={d:.1} w1={d:.1} w2={d:.1} join={d:.1} ar1={d:.1} ar2={d:.1} mtp={d:.1} other={d:.1}\n",
+                     .{
+                         if (use_ev) "PREFILL_PROF_EV" else "PREFILL_PROF",
+                         self.tp.rank,                                 off,                                          n,                                            self.prof_events.count,                        self.prof_events.dropped,
+                         tot_ms,
+                         @as(f64, @floatFromInt(p.exl3_b1_ns)) / 1e6,  @as(f64, @floatFromInt(p.exl3_leg_ns)) / 1e6, @as(f64, @floatFromInt(p.mxfp8_ns)) / 1e6,    @as(f64, @floatFromInt(p.bf16_gemm_ns)) / 1e6,
+-                        @as(f64, @floatFromInt(p.gdp_core_ns)) / 1e6, @as(f64, @floatFromInt(p.dsa_idx_ns)) / 1e6,  @as(f64, @floatFromInt(p.mqa_attn_ns)) / 1e6, @as(f64, @floatFromInt(p.moe_prep_ns)) / 1e6,
++                        @as(f64, @floatFromInt(p.gdp_core_ns)) / 1e6, @as(f64, @floatFromInt(p.kv_stage_ns)) / 1e6, @as(f64, @floatFromInt(p.dsa_idx_ns)) / 1e6,  @as(f64, @floatFromInt(p.mqa_attn_ns)) / 1e6, @as(f64, @floatFromInt(p.moe_prep_ns)) / 1e6,
+                         @as(f64, @floatFromInt(p.moe_w1_ns)) / 1e6,   @as(f64, @floatFromInt(p.moe_w2_ns)) / 1e6,   @as(f64, @floatFromInt(p.moe_join_ns)) / 1e6, @as(f64, @floatFromInt(p.nccl_ar1_ns)) / 1e6,
+                         @as(f64, @floatFromInt(p.nccl_ar2_ns)) / 1e6, @as(f64, @floatFromInt(p.mtp_ns)) / 1e6,      tot_ms - sum_ms,
+                     },
+diff --git a/p25/src/src/families/mistral5/cuda_mtp.zig b/p25/src/src/families/mistral5/cuda_mtp.zig
+index 5d20077..8224e1c 100644
+--- a/p25/src/src/families/mistral5/cuda_mtp.zig
++++ b/p25/src/src/families/mistral5/cuda_mtp.zig
+@@ -971,6 +971,11 @@ pub fn forwardSharedMtp(
+     out_tokens: *[MAX_VERIFY_SEQS][VERIFY_K]u32,
+     out_counts: *[MAX_VERIFY_SEQS]usize,
+ ) !void {
++    // Prefill and shared rounds run serially. Reuse idle event handles,
++    // and read timings only after the existing sampled-result barrier.
++    const timed = !greedy and self.profile_prefill == 2 and self.prof_events.starts.len >= 4;
++    const events = self.prof_events.starts;
++    if (timed) try cuda_api.check(self.cuda.cuEventRecord(events[0], self.stream));
+     const k = depth + 1;
+     const rows = n * k;
+     const dim_bytes: usize = self.cfg.dim * 2;
+@@ -1031,6 +1036,7 @@ pub fn forwardSharedMtp(
+     }
+ 
+     self.prefill_skip_dsa_topk = false;
++    if (timed) try cuda_api.check(self.cuda.cuEventRecord(events[1], self.stream));
+     const short_graph = if (short) self.shared_short_graphs[n - 1][@intFromBool(!greedy)] else null;
+     const graph = short_graph orelse self.shared_target_graphs[n - 1][@intFromBool(!greedy)];
+     if (graph) |g| {
+@@ -1041,6 +1047,7 @@ pub fn forwardSharedMtp(
+         self.prefill_skip_dsa_topk = false;
+     }
+ 
++    if (timed) try cuda_api.check(self.cuda.cuEventRecord(events[2], self.stream));
+     var h_toks: [tp_plan.max_verify_rows]i32 = @splat(0);
+     var h_nacc: [MAX_VERIFY_SEQS]i32 = @splat(0);
+     if (greedy) {
+@@ -1075,10 +1082,16 @@ pub fn forwardSharedMtp(
+             var args = [_]?*anyopaque{ &pdl, &pbl, &pdi, &pt, &pp, &pmp, &psd, &pot, &pna, &pv, &pd };
+             try self.cuda.launchOn(self.stream, self.k.mtp_verify_sample, .{ 1, 1, 1 }, .{ 256, 1, 1 }, 0, &args);
+         }
++        if (timed) try cuda_api.check(self.cuda.cuEventRecord(events[3], self.stream));
+         try self.cuda.dtohAsync(std.mem.sliceAsBytes(h_toks[0..rows]), self.mtp.d_sample_out, self.stream);
+         try self.cuda.dtohAsync(std.mem.sliceAsBytes(h_nacc[0..n]), self.mtp.d_sample_nacc, self.stream);
+         try self.cuda.syncStream(self.stream);
+     }
++    if (timed) {
++        var ms: [3]f32 = undefined;
++        for (&ms, 0..) |*span, i| try cuda_api.check(self.cuda.cuEventElapsedTime(span, events[i], events[i + 1]));
++        std.debug.print("[MTP_EV r={d} n={d} depth={d}] draft={d:.4} target={d:.4} verify={d:.4}\n", .{ self.tp.rank, n, depth, ms[0], ms[1], ms[2] });
++    }
+     try self.comm.checkRoceHealth();
+     try self.comm.confirmRoce();
+     if (self.tp.isDistributed()) {
