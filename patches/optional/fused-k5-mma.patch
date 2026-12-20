@@ -1,0 +1,82 @@
+diff --git a/p25/src/kernels/cuda/mistral5_exl3.cuh b/p25/src/kernels/cuda/mistral5_exl3.cuh
+index 22abdc7..4eaed1c 100644
+--- a/p25/src/kernels/cuda/mistral5_exl3.cuh
++++ b/p25/src/kernels/cuda/mistral5_exl3.cuh
+@@ -2015,3 +2015,77 @@ __global__ void __launch_bounds__(256) tf_ml5_clamped_relu2_to_fp8(
+ }
+ 
+ }  // extern "C"
++
++// Fuse uncached K5 expansion with FP8 MMA. A warp projects 64 rows onto
++// 16 columns. The input and BF16 output match the rotated cuBLASLt path.
++// Launch (N_tile / 64, M_pad / 64) CTAs of 128 threads. K is a multiple of 128.
++namespace ml5_fused {
++__device__ __forceinline__ uint32_t repack(const uint32_t (&pair)[2], int lane) {
++    // The dequantizer returns [2t,2t+1,8+2t,9+2t] within each row.
++    // B fragments need four consecutive bytes per lane.
++    uint32_t p = ml5_exl3::pack2_f16_to_fp8_x128(pair[0]) |
++                 ((uint32_t)ml5_exl3::pack2_f16_to_fp8_x128(pair[1]) << 16);
++    int src = (lane & ~3) + 2 * (lane & 1);
++    uint32_t lo = __shfl_sync(0xffffffff, p, src);
++    uint32_t hi = __shfl_sync(0xffffffff, p, src+1);
++    return __byte_perm(lo, hi, lane & 2 ? 0x7632 : 0x5410);
++}
++
++__device__ __forceinline__ void mma(float (&c)[4], uint32_t a0, uint32_t a1,
++                                      uint32_t a2, uint32_t a3, uint32_t b0, uint32_t b1) {
++    asm volatile("mma.sync.aligned.m16n8k32.row.col.f32.e4m3.e4m3.f32 "
++                 "{%0,%1,%2,%3}, {%4,%5,%6,%7}, {%8,%9}, {%0,%1,%2,%3};"
++                 : "+f"(c[0]), "+f"(c[1]), "+f"(c[2]), "+f"(c[3])
++                 : "r"(a0), "r"(a1), "r"(a2), "r"(a3), "r"(b0), "r"(b1));
++}
++}
++
++extern "C" __global__ void __launch_bounds__(128) tf_ml5_fused_k5_fp8(
++    const uint32_t* __restrict__ trellis, const uint8_t* __restrict__ x,
++    __nv_bfloat16* __restrict__ y, int n0, int N_total, int K, int stride) {
++    const int lane = threadIdx.x & 31, g = lane >> 2, t = lane & 3;
++    const int n = blockIdx.x * 64 + (threadIdx.x >> 5) * 16;
++    const int m = blockIdx.y * 64;
++    const int tw = ml5_exl3::tile_words<5>();
++    const int step = (N_total >> 4) * tw;
++    const uint32_t* w = trellis + ((n0 + n) >> 4) * tw;
++    float acc[4][2][4] = {};
++    for (int k = 0; k < K; k += 128) {
++        float partial[4][2][4] = {};
++#pragma unroll
++        for (int j = 0; j < 4; ++j) {
++            uint32_t b[2][2];
++#pragma unroll
++            for (int h = 0; h < 2; ++h) {
++                uint32_t lo[2], hi[2];
++                ml5_exl3::ldg_decode_lane<5>(w + ((k >> 4) + 2*j + h) * step, lane, lo, hi);
++                b[0][h] = ml5_fused::repack(lo, lane);
++                b[1][h] = ml5_fused::repack(hi, lane);
++            }
++#pragma unroll
++            for (int i = 0; i < 4; ++i) {
++                const uint32_t* a = reinterpret_cast<const uint32_t*>(
++                    x + (m + 16*i + g) * K + k + j*32) + t;
++#pragma unroll
++                for (int f = 0; f < 2; ++f)
++                    ml5_fused::mma(partial[i][f], a[0], a[2*K], a[4], a[2*K+4], b[f][0], b[f][1]);
++            }
++        }
++#pragma unroll
++        for (int i = 0; i < 4; ++i)
++#pragma unroll
++            for (int f = 0; f < 2; ++f)
++#pragma unroll
++                for (int v = 0; v < 4; ++v) acc[i][f][v] += partial[i][f][v];
++    }
++#pragma unroll
++    for (int i = 0; i < 4; ++i)
++#pragma unroll
++        for (int f = 0; f < 2; ++f)
++#pragma unroll
++            for (int r = 0; r < 2; ++r) {
++                auto* dst = y + (m + 16*i + g + 8*r) * stride + n + 8*f + 2*t;
++                *reinterpret_cast<__nv_bfloat162*>(dst) =
++                    __floats2bfloat162_rn(acc[i][f][2*r], acc[i][f][2*r+1]);
++            }
++}
