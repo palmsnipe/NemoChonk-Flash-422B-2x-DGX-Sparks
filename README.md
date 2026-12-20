@@ -65,9 +65,21 @@ During concurrent cold prefills the optional policy favors the shortest remainin
 
 In a **CPU scheduler simulation**, four equal 128K prompts took 88 chunks in either policy. Mean completion moved from 86.5 to 58.75 chunks. The simulation excludes GPU timing and decode cost. The option is off by default pending a live two-rank comparison.
 
+## Grouped EXL3 decode
+
+The [fifth patch](patches/0005-grouped-exl3-decode.patch) uses read-only caching for overlapping 3-bit weight loads in the grouped W1 and W2 kernels. It applies automatically. All 11 synthetic routing cases matched the original kernels bit for bit on both Sparks.
+
+| Concurrent requests | Previous aggregate decode | Updated aggregate decode | Change |
+|---:|---:|---:|---:|
+| 1 | 24.23 tok/s | 24.55 tok/s | +1.3% |
+| 2 | 42.23 tok/s | 44.31 tok/s | +4.9% |
+| 4 | 59.85 tok/s | 64.41 tok/s | +7.6% |
+
+These are medians of three cached waves with 128K tokens per client and 400 generated tokens each. Cold prefill took slightly longer in this run. See the [kernel measurements, timing ranges and test commands](benchmarks/grouped-decode/README.md).
+
 ## Optional single-graph MTP and GDP rollback
 
-With both ranks stopped, `MTP_SINGLE_GRAPH=1 ./prepare.sh` builds the [experimental patch](patches/optional/0005-single-graph-mtp-gdp.patch) alongside the standard patches. Start normally with `./start.sh`. Use `MTP_SINGLE_GRAPH=0 ./prepare.sh` on a stopped cluster to rebuild the default version. Changing the flag at startup has no effect.
+With both ranks stopped, `MTP_SINGLE_GRAPH=1 ./prepare.sh` builds the [experimental patch](patches/optional/0005-single-graph-mtp-gdp.patch) alongside the standard patches. The comparison below was measured before the grouped decode update. Start normally with `./start.sh`. Use `MTP_SINGLE_GRAPH=0 ./prepare.sh` on a stopped cluster to rebuild the default version. Changing the flag at startup has no effect.
 
 The candidate matched the original GPU decisions and recurrent state in the regression tests. At four concurrent 128K prompts, median aggregate decode measured **59.81 tok/s** versus **59.85 tok/s** on the standard build. The default build remains the better starting point. See the [side-by-side measurements and validation steps](benchmarks/graph-gdp/README.md).
 
