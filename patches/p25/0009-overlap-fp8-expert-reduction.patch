@@ -1,0 +1,220 @@
+diff --git a/p25/src/src/families/mistral5/cuda_engine.zig b/p25/src/src/families/mistral5/cuda_engine.zig
+index 0508ab0..583bc8a 100644
+--- a/p25/src/src/families/mistral5/cuda_engine.zig
++++ b/p25/src/src/families/mistral5/cuda_engine.zig
+@@ -255,6 +255,7 @@ pub const Engine = struct {
+     prefill_stage: bool = false,
+     batch_verify: bool = false,
+     group_kv: bool = false,
++    expert_pipeline: u8 = 0,
+     prefill_slot: usize = 0,
+     stage_pool: MqaPool = .{},
+     stage_ids: CUdeviceptr = 0,
+@@ -424,6 +425,8 @@ pub const Engine = struct {
+         const stage = try envChoice("TF_M5_PREFILL_STAGE", 0);
+         const batch_verify = try envChoice("TF_M5_BATCH_VERIFY", 0);
+         const group_kv = try envChoice("TF_M5_GROUP_KV", 0);
++        const pipeline = try envChoice("TF_M5_EXPERT_PIPELINE", 0);
++        if (pipeline > 2) return error.BadExperimentFlag;
+         if (group_kv > 1 or group_kv > stage) return error.BadExperimentFlag;
+         if (batch_verify > 1) return error.BadExperimentFlag;
+         if (shard > 1 or stage > 1 or stage > shard) return error.BadExperimentFlag;
+@@ -467,7 +470,7 @@ pub const Engine = struct {
+             .exl3_prefill_mode = exl3_prefill_mode,
+             .moe_prefill_tile = moe_prefill_tile,
+             .shortcut_overlap = options.overlap,
+-            .reserved0 = rebalance | (shard << 1) | (stage << 2) | (batch_verify << 3) | (group_kv << 4),
++            .reserved0 = rebalance | (shard << 1) | (stage << 2) | (batch_verify << 3) | (group_kv << 4) | (pipeline << 5),
+             .fast_paths = tp_comm.pathFlags(.{
+                 effective_fp8, ar2_overlap != 0, startup != 0, ar_fp8 != 0,
+                 gdp_wy != 0, gdp_fused != 0, stream_prio != 0, moe_mxfp8 != 0,
+@@ -578,6 +581,7 @@ pub const Engine = struct {
+             .shared_mtp_cap = shared_cap,
+             .batch_verify = batch_verify != 0,
+             .group_kv = group_kv != 0,
++            .expert_pipeline = pipeline,
+             .kv_shard = shard != 0,
+             .prefill_stage = stage != 0,
+             .dsa_nq = nq,
+@@ -1896,46 +1900,50 @@ pub const Engine = struct {
+ 
+     pub fn allReducePrefillBf16(self: *Engine, dev_ptr: CUdeviceptr, count: usize) !void {
+         if (self.usesFp8Reduction(count)) {
+-            const half: usize = count >> 1;
+-            const n_blks: usize = half >> 6;
+-            const pkt_bytes: usize = half + n_blks * 2;
+-            if (pkt_bytes <= self.ar_fp8_cap) {
+-                const gx: u32 = @intCast((n_blks + 7) >> 3);
+-                const my_off: usize = @as(usize, self.tp.rank) * half * 2;
+-                const peer_off: usize = @as(usize, 1 - self.tp.rank) * half * 2;
+-                var phalf: i64 = @intCast(half);
+-                // 1. Quantize peer's half -> ar_fp8_send
+-                {
+-                    var psrc = dev_ptr + peer_off;
+-                    var ppkt = self.ar_fp8_send;
+-                    var args = [_]?*anyopaque{ &psrc, &ppkt, &phalf };
+-                    try self.cuda.launchOn(self.stream, self.k.ar_fp8_quant, .{ gx, 1, 1 }, .{ 256, 1, 1 }, 0, &args);
+-                }
+-                // 2. Reduce-Scatter exchange (0.5156x wire traffic!)
+-                try self.comm.sendRecvBytes(self.stream, self.ar_fp8_send, self.ar_fp8_recv, pkt_bytes);
+-                // 3. Local sum + bit-identical requantized writeback -> my_half & ar_fp8_send
+-                {
+-                    var pmy = dev_ptr + my_off;
+-                    var precv = self.ar_fp8_recv;
+-                    var psend = self.ar_fp8_send;
+-                    var args = [_]?*anyopaque{ &pmy, &precv, &psend, &phalf };
+-                    try self.cuda.launchOn(self.stream, self.k.ar_fp8_add_requant, .{ gx, 1, 1 }, .{ 256, 1, 1 }, 0, &args);
+-                }
+-                // 4. AllGather exchange
+-                try self.comm.sendRecvBytes(self.stream, self.ar_fp8_send, self.ar_fp8_recv, pkt_bytes);
+-                // 5. Dequantize peer's summed half -> peer_half
+-                {
+-                    var pdst = dev_ptr + peer_off;
+-                    var precv = self.ar_fp8_recv;
+-                    var args = [_]?*anyopaque{ &pdst, &precv, &phalf };
+-                    try self.cuda.launchOn(self.stream, self.k.ar_fp8_dequant, .{ gx, 1, 1 }, .{ 256, 1, 1 }, 0, &args);
+-                }
+-                return;
+-            }
++            return self.reduceFp8Pair(dev_ptr, count / 2, count / 2);
+         }
+         try self.comm.allReduceSumBf16(&self.cuda, self.stream, dev_ptr, count);
+     }
+ 
++    // Both segments retain the full reduction's rank boundary. Each warp
++    // has its own 64-element scale. No partial scales cross a packet.
++    pub fn reduceFp8Pair(self: *Engine, dev_ptr: CUdeviceptr, stride: usize, half: usize) !void {
++        const n_blks = half >> 6;
++        const pkt_bytes = half + n_blks * 2;
++        if (half == 0 or half > stride or half % 64 != 0 or pkt_bytes > self.ar_fp8_cap)
++            return error.InvalidReductionRange;
++        const gx: u32 = @intCast((n_blks + 7) >> 3);
++        const my_off: usize = @as(usize, self.tp.rank) * stride * 2;
++        const peer_off: usize = @as(usize, 1 - self.tp.rank) * stride * 2;
++        var phalf: i64 = @intCast(half);
++        // 1. Quantize peer's half -> ar_fp8_send
++        {
++            var psrc = dev_ptr + peer_off;
++            var ppkt = self.ar_fp8_send;
++            var args = [_]?*anyopaque{ &psrc, &ppkt, &phalf };
++            try self.cuda.launchOn(self.stream, self.k.ar_fp8_quant, .{ gx, 1, 1 }, .{ 256, 1, 1 }, 0, &args);
++        }
++        // 2. Reduce-Scatter exchange (0.5156x wire traffic!)
++        try self.comm.sendRecvBytes(self.stream, self.ar_fp8_send, self.ar_fp8_recv, pkt_bytes);
++        // 3. Local sum + bit-identical requantized writeback -> my_half & ar_fp8_send
++        {
++            var pmy = dev_ptr + my_off;
++            var precv = self.ar_fp8_recv;
++            var psend = self.ar_fp8_send;
++            var args = [_]?*anyopaque{ &pmy, &precv, &psend, &phalf };
++            try self.cuda.launchOn(self.stream, self.k.ar_fp8_add_requant, .{ gx, 1, 1 }, .{ 256, 1, 1 }, 0, &args);
++        }
++        // 4. AllGather exchange
++        try self.comm.sendRecvBytes(self.stream, self.ar_fp8_send, self.ar_fp8_recv, pkt_bytes);
++        // 5. Dequantize peer's summed half -> peer_half
++        {
++            var pdst = dev_ptr + peer_off;
++            var precv = self.ar_fp8_recv;
++            var args = [_]?*anyopaque{ &pdst, &precv, &phalf };
++            try self.cuda.launchOn(self.stream, self.k.ar_fp8_dequant, .{ gx, 1, 1 }, .{ 256, 1, 1 }, 0, &args);
++        }
++    }
++
+     pub fn recordMoeWeights(self: *Engine, m: *const types.MoeWeights, B: i32, dim: i32) !void {
+         return types.recordMoeWeights(self, m, B, dim);
+     }
+@@ -3042,3 +3050,23 @@ test "fused AR2 FP8 decision covers split threshold and ownership changes" {
+     e.is_prefill = false;
+     try std.testing.expect(!e.usesFp8Reduction(12288 * 7168));
+ }
++
++test "pipelined FP8 preserves all fused block owners and isolates the routed tail" {
++    for ([_]usize{ 512, 1024, 6144, 6145 }) |b| {
++        const stride = b * 3584;
++        const ready = types.readyPairs(stride, b * 1536);
++        try std.testing.expectEqual(b * 5632, stride + ready);
++        for (0..2) |rank| {
++            for (0..stride / 64) |block| {
++                const off = block * 64;
++                const base = if (off < ready) 0 else ready;
++                const index = base + rank * stride + (off - base);
++                try std.testing.expectEqual(rank, index / stride);
++                try std.testing.expectEqual(off, index % stride);
++                if (off < ready) try std.testing.expect(index + 64 <= b * 5632);
++            }
++        }
++    }
++    try std.testing.expectEqual(0, types.readyPairs(128, 129));
++    try std.testing.expectEqual(0, types.readyPairs(128, 65));
++}
+diff --git a/p25/src/src/families/mistral5/cuda_types.zig b/p25/src/src/families/mistral5/cuda_types.zig
+index 5d169c4..a16c765 100644
+--- a/p25/src/src/families/mistral5/cuda_types.zig
++++ b/p25/src/src/families/mistral5/cuda_types.zig
+@@ -2844,6 +2844,13 @@ pub fn recordMoeWeights(self: anytype, m: *const MoeWeights, B: i32, dim: i32) !
+     return finishMoe(self, m, B, dim, false, false);
+ }
+ 
++// The last routed elements of the second half are still being written.
++// Only exchange the corresponding shared prefix from each half.
++pub fn readyPairs(stride: usize, routed: usize) usize {
++    if (stride <= routed or routed == 0 or stride % 64 != 0 or routed % 64 != 0) return 0;
++    return stride - routed;
++}
++
+ pub fn finishMoe(self: anytype, m: *const MoeWeights, B: i32, dim: i32, overlap: bool, defer_add: bool) !void {
+     const loc_shared_h: i32 = @intCast(self.tp.localSharedHidden(&self.cfg));
+     const latent: i32 = @intCast(self.cfg.moe.expert_latent_dim);
+@@ -2915,10 +2922,16 @@ pub fn finishMoe(self: anytype, m: *const MoeWeights, B: i32, dim: i32, overlap:
+         return;
+     }
+ 
+-    // When overlap == 2 or 3, join routed MoE right after ar1 + wideWriteReadNorm (BEFORE shared_w1/w2)
+-    // so routed MoE hides GDP/MQA/ar1 latency without contending with shared_w1/w2 for GPU SMs!
+-    // Copy self.latent_norm -> latent_out_ptr AFTER shared_w2 so padded shared_w2 rows never clobber it.
+-    if (overlap and (self.options.overlap == 2 or self.options.overlap == 3)) {
++    // Mid-layer fork, optional late join. Keep the compact routed output
++    // separate from shared W2 padding until the existing tail copy.
++    const late = overlap and self.options.overlap == 3 and self.expert_pipeline != 0;
++    const fused_elems = @as(usize, @intCast(B)) * @as(usize, @intCast(dim + latent));
++    const stride = fused_elems / 2;
++    const early = if (late and self.expert_pipeline == 2 and self.tp.isDistributed() and self.usesFp8Reduction(fused_elems))
++        readyPairs(stride, @as(usize, @intCast(B)) * @as(usize, @intCast(latent)))
++    else
++        0;
++    if (overlap and !late and self.options.overlap != 1) {
+         const t_j0 = self.profBegin();
+         try self.branch.join(self);
+         self.profEnd(&self.prof.moe_join_ns, t_j0);
+@@ -2926,7 +2939,12 @@ pub fn finishMoe(self: anytype, m: *const MoeWeights, B: i32, dim: i32, overlap:
+     try gemmW1ActivatedForW2(self, m.shared_w1, m.shared_w2, self.ffn_in, self.dense_inter, B, loc_shared_h, dim);
+     try gemmFp8(self, m.shared_w2, self.dense_inter, shared_out_ptr, B, dim, loc_shared_h);
+     if (overlap) {
+-        if (self.options.overlap == 1) {
++        if (early != 0) {
++            const t_early = self.profBegin();
++            try self.reduceFp8Pair(self.tp_moe_buf, stride, early);
++            self.profEnd(&self.prof.nccl_ar2_ns, t_early);
++        }
++        if (late or self.options.overlap == 1) {
+             const t_j0 = self.profBegin();
+             try self.branch.join(self);
+             self.profEnd(&self.prof.moe_join_ns, t_j0);
+@@ -2939,11 +2957,14 @@ pub fn finishMoe(self: anytype, m: *const MoeWeights, B: i32, dim: i32, overlap:
+         try recordRouted(self, m, B, dim, latent_out_ptr);
+         if (self.options.trace != 0 and self.is_prefill and B >= 64 and m.w1_is_exl3) try traceRoutes(self, B);
+     }
+-    // Single fused AllReduce sums both `shared_out` [B, dim] and `latent_out` [B, latent] BEFORE `routed_expert_norm`!
++    // The remaining pair includes all routed rows and runs after join.
+     if (self.tp.isDistributed()) {
+         const t_ar20 = self.profBegin();
+-        const fused_elems: usize = @as(usize, @intCast(B)) * (@as(usize, @intCast(dim)) + @as(usize, @intCast(latent)));
+-        try self.allReducePrefillBf16(self.tp_moe_buf, fused_elems);
++        if (early != 0) {
++            try self.reduceFp8Pair(self.tp_moe_buf + 2 * early, stride, stride - early);
++        } else {
++            try self.allReducePrefillBf16(self.tp_moe_buf, fused_elems);
++        }
+         self.profEnd(&self.prof.nccl_ar2_ns, t_ar20);
+     }
+     {

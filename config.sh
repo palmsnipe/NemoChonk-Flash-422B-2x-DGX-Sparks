@@ -59,6 +59,11 @@ if [[ ! "$GROUP_KV" =~ ^[01]$ || ( "$GROUP_KV" == 1 && "$PREFILL_STAGE" != 1 ) ]
     echo 'GROUP_KV must be 0 or 1. Grouped transfers require PREFILL_STAGE=1.' >&2
     return 1
 fi
+# 0 = original join, 1 = late join, 2 = late join + pipelined FP8 exchange.
+EXPERT_PIPELINE=${EXPERT_PIPELINE:-0}
+ADAPTIVE_SHARED=${ADAPTIVE_SHARED:-0}
+[[ "$EXPERT_PIPELINE" =~ ^[012]$ ]] || { echo 'EXPERT_PIPELINE must be 0, 1 or 2.' >&2; return 1; }
+[[ "$ADAPTIVE_SHARED" =~ ^[01]$ ]] || { echo 'ADAPTIVE_SHARED must be 0 or 1.' >&2; return 1; }
 BATCH_VERIFY=${BATCH_VERIFY:-1}
 [[ "$BATCH_VERIFY" =~ ^[01]$ ]] || { echo 'BATCH_VERIFY must be 0 or 1.' >&2; return 1; }
 P25_PROFILE=${P25_PROFILE:-0}

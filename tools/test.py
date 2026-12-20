@@ -44,9 +44,11 @@ class RecipeTests(unittest.TestCase):
             shutil.copy(ROOT/'local.sh.example', Path(tmp)/'local.sh')
             env = dict(HOME=os.environ['HOME'], PATH=os.environ['PATH'], PROFILE='max-context')
             for options, expected in [
-                ({}, '1 1 0'),
-                (dict(PROFILE='standard'), '1 0 0'),
-                (dict(BATCH_VERIFY='0', GROUP_KV='0', P25_PROFILE='1'), '0 0 1'),
+                ({}, '1 1 0 0 0'),
+                (dict(PROFILE='standard'), '1 0 0 0 0'),
+                (dict(BATCH_VERIFY='0', GROUP_KV='0', P25_PROFILE='1', EXPERT_PIPELINE='2', ADAPTIVE_SHARED='1'), '0 0 1 2 1'),
+                (dict(EXPERT_PIPELINE='3'), None),
+                (dict(ADAPTIVE_SHARED='true'), None),
                 (dict(PROFILE='standard', GROUP_KV='1'), None),
                 (dict(PREFILL_STAGE='0', GROUP_KV='1'), None),
                 (dict(BATCH_VERIFY='true'), None),
@@ -55,7 +57,7 @@ class RecipeTests(unittest.TestCase):
             ]:
                 with self.subTest(options=options):
                     proc = subprocess.run(['bash', '-euc', 'source ./config.sh; '
-                        'echo "$BATCH_VERIFY $GROUP_KV $P25_PROFILE"'],
+                        'echo "$BATCH_VERIFY $GROUP_KV $P25_PROFILE $EXPERT_PIPELINE $ADAPTIVE_SHARED"'],
                         cwd=tmp, env=env | options, text=True, capture_output=True)
                     if expected is None:
                         self.assertNotEqual(proc.returncode, 0)

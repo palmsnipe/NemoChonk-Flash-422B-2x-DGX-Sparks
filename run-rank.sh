@@ -32,11 +32,13 @@ fi
 # Preserve legacy Docker identifiers so existing deployments can stop and restart safely.
 [[ "$(cat runtime/ENGINE)" == "$ENGINE" ]] || { echo 'Engine mismatch. Rebuild and sync both ranks.' >&2; exit 1; }
 # Do not silently accept flags with an older executable.
-if ! grep -aqF TF_M5_GROUP_KV runtime/mistral5-server-tp2.dual; then
-    echo 'P25 staging support missing. Rebuild the engine and sync both ranks.' >&2
+if ! grep -aqF TF_M5_ADAPTIVE_SHARED runtime/mistral5-server-tp2.dual; then
+    echo 'P25 scheduling support missing. Rebuild the engine and sync both ranks.' >&2
     exit 1
 fi
-fast=(-e TF_M5_GROUP_KV="$GROUP_KV"
+fast=(-e TF_M5_EXPERT_PIPELINE="$EXPERT_PIPELINE"
+      -e TF_M5_ADAPTIVE_SHARED="$ADAPTIVE_SHARED"
+      -e TF_M5_GROUP_KV="$GROUP_KV"
       -e TF_M5_BATCH_VERIFY="$BATCH_VERIFY"
       -e TF_M5_PROFILE_PREFILL="$((2 * P25_PROFILE))"
       -e TF_M5_PROJECTION_CACHE_MIB="$PROJECTION_CACHE_MIB"
