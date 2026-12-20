@@ -8,13 +8,13 @@ WORKER_IFACE=enp1s0f1np1
 WORKER_HCAS=rocep1s0f1,roceP2p1s0f1
 GID_INDEX=3
 # IMAGE=nemochonk-p24:cuda13
-# Optional profile. Uncomment the pair together after reading the memory requirements.
-# KV_SHARD=${KV_SHARD:-1}
-# CONTEXT=${CONTEXT:-1048576}
-# Optional scheduling policy, independent of KV sharding.
-# PREFILL_LATENCY=${PREFILL_LATENCY:-1}
-# Optional large-chunk prefill staging, only with sharding (see README).
-# PREFILL_STAGE=${PREFILL_STAGE:-${KV_SHARD:-0}}
+# Default standard. To persist a sharded profile, uncomment the next line
+# and choose performance (512K) or max-context (1M). Keep the fallback
+# syntax so PROFILE=standard ./start.sh remains a one-time override.
+# PROFILE=${PROFILE:-max-context}
+# Optional P25 projection cache size per Spark in MiB (1024, 1536 or 2048).
+# Leave unset for the profile default. Check available memory before raising.
+# PROJECTION_CACHE_MIB=${PROJECTION_CACHE_MIB:-1024}
 # P25 is the default. A different ENGINE requires a rebuild on the head and sync.
 # ENGINE=p25
 # Set to 0 to restore the old top-p gate for sampling. No rebuild needed.

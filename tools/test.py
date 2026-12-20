@@ -62,17 +62,33 @@ class RecipeTests(unittest.TestCase):
     def test_saved_profile_and_overrides(self):
         with tempfile.TemporaryDirectory(dir='/tmp') as tmp:
             shutil.copy(ROOT/'config.sh', tmp)
-            config = (ROOT/'local.sh.example').read_text()
-            for key in ('KV_SHARD', 'CONTEXT', 'PREFILL_LATENCY', 'PREFILL_STAGE'):
-                config = config.replace('# '+key+'=', key+'=')
+            config = (ROOT/'local.sh.example').read_text().replace('# PROFILE=', 'PROFILE=')
             (Path(tmp)/'local.sh').write_text(config)
-            env = {k:v for k,v in os.environ.items() if k not in ('KV_SHARD','CONTEXT','PREFILL_LATENCY','PREFILL_STAGE')}
-            for settings, expected in [({}, '1 1048576 1 117 1'),
-                                       (dict(KV_SHARD='0', CONTEXT='524288', PREFILL_LATENCY='0'), '0 524288 0 109 0')]:
-                out = subprocess.check_output(['bash', '-euc', 'source ./config.sh; '
-                    'echo "$KV_SHARD $CONTEXT $PREFILL_LATENCY $MIN_AVAILABLE_GIB $PREFILL_STAGE"'],
-                    cwd=tmp, env=env | settings, text=True)
-                self.assertEqual(out.strip(), expected)
+            env = {'PATH': os.environ['PATH'], 'HOME': os.environ['HOME']}
+            cases = [
+                ({}, '1 1048576 1 117 1 1024'),
+                (dict(PROFILE='standard'), '0 524288 0 109 0 1024'),
+                (dict(PROFILE='performance'), '1 524288 1 117 1 2048'),
+                (dict(PROFILE='max-context', PROJECTION_CACHE_MIB='1536'), '1 1048576 1 117 1 1536'),
+                (dict(PROFILE='max-context', PROJECTION_CACHE_MIB='2048'), '1 1048576 1 117 1 2048'),
+                (dict(PROFILE='performance', PREFILL_STAGE='0', PROJECTION_CACHE_MIB='1024'), '1 524288 1 117 0 1024'),
+                (dict(PROFILE='mistyped'), None),
+                (dict(ENGINE='p24', PROJECTION_CACHE_MIB='1536'), None),
+                (dict(PROFILE='standard', PREFILL_STAGE='1'), None),
+            ]
+            for value in ('', '1.5', '-1', '0', '1025', '1024 ', '3072', '1+1'):
+                cases.append((dict(PROJECTION_CACHE_MIB=value), None))
+            for settings, expected in cases:
+                with self.subTest(settings=settings):
+                    proc = subprocess.run(['bash', '-euc', 'source ./config.sh; '
+                        '[[ $PARALLEL == 4 && $MEMGUARD_GIB == 5 && $MEMGUARD_HARD_GIB == 2 ]]; '
+                        'echo "$KV_SHARD $CONTEXT $PREFILL_LATENCY $MIN_AVAILABLE_GIB $PREFILL_STAGE $PROJECTION_CACHE_MIB"'],
+                        cwd=tmp, env=env | settings, text=True, capture_output=True)
+                    if expected is None:
+                        self.assertNotEqual(proc.returncode, 0)
+                    else:
+                        self.assertEqual(proc.returncode, 0, proc.stderr)
+                        self.assertEqual(proc.stdout.strip(), expected)
 
     def test_prefill_stage(self):
         with tempfile.TemporaryDirectory(dir='/tmp') as tmp:

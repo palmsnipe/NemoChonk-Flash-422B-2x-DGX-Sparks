@@ -6,11 +6,22 @@ API_HOST=127.0.0.1
 GID_INDEX=3
 [[ -r ./local.sh ]] || { echo 'Copy local.sh.example to local.sh and configure your cluster first.' >&2; exit 1; }
 source ./local.sh
-PREFILL_LATENCY=${PREFILL_LATENCY:-0}
-# Explicit opt-in. Never expand an unsharded pool to 4M tokens.
-CONTEXT=${CONTEXT:-524288}
-KV_SHARD=${KV_SHARD:-0}
-PREFILL_STAGE=${PREFILL_STAGE:-0}
+# Named profiles own the slot geometry. Keep old local.sh files working when
+# no profile is specified. Never expand an unsharded pool to 4M tokens.
+case "${PROFILE:-}" in
+    standard) KV_SHARD=0; CONTEXT=524288 ;;
+    performance) KV_SHARD=1; CONTEXT=524288 ;;
+    max-context) KV_SHARD=1; CONTEXT=1048576 ;;
+    "")
+        CONTEXT=${CONTEXT:-524288}
+        KV_SHARD=${KV_SHARD:-0}
+        PREFILL_LATENCY=${PREFILL_LATENCY:-0}
+        PREFILL_STAGE=${PREFILL_STAGE:-0}
+        ;;
+    *) echo 'PROFILE must be standard, performance or max-context.' >&2; return 1 ;;
+esac
+PREFILL_LATENCY=${PREFILL_LATENCY:-$KV_SHARD}
+PREFILL_STAGE=${PREFILL_STAGE:-$KV_SHARD}
 if [[ "$PREFILL_STAGE" != 0 && ( "$PREFILL_STAGE" != 1 || "$KV_SHARD" != 1 ) ]]; then
     echo 'PREFILL_STAGE must be 0 or 1. Staging requires KV_SHARD=1.' >&2
     return 1
@@ -30,8 +41,23 @@ SHARED_MTP_DEPTH=2
 PREFILL_CHUNK=6144
 ENGINE=${ENGINE:-p25}
 case "$ENGINE" in
-    p25) PREFILL_CACHE=1 ;;
-    p24) PREFILL_CACHE=0 ;;
+    p25)
+        PREFILL_CACHE=1
+        if [[ "${PROFILE:-}" == performance ]]; then
+            PROJECTION_CACHE_MIB=${PROJECTION_CACHE_MIB-2048}
+        else
+            PROJECTION_CACHE_MIB=${PROJECTION_CACHE_MIB-1024}
+        fi
+        case "$PROJECTION_CACHE_MIB" in
+            1024|1536|2048) ;;
+            *) echo 'PROJECTION_CACHE_MIB must be 1024, 1536 or 2048 on P25.' >&2; return 1 ;;
+        esac
+        ;;
+    p24)
+        [[ "${PROJECTION_CACHE_MIB-0}" == 0 ]] || { echo 'Projection caching requires P25.' >&2; return 1; }
+        PREFILL_CACHE=0
+        PROJECTION_CACHE_MIB=0
+        ;;
     *) echo 'ENGINE must be p24 or p25' >&2; return 1 ;;
 esac
 SAMPLED_TOPP_SPEC=${SAMPLED_TOPP_SPEC:-1}

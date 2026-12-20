@@ -33,7 +33,13 @@ fi
 [[ "$(cat runtime/ENGINE)" == "$ENGINE" ]] || { echo 'Engine mismatch. Rebuild and sync both ranks.' >&2; exit 1; }
 fast=(-e TF_M5_SHORTCUT_OVERLAP=0)
 if [[ "$ENGINE" == p25 ]]; then
-    fast=(-e TF_M5_SHORTCUT_OVERLAP=3 -e TF_M5_MOE_MXFP8=1 -e TF_M5_WIDE_BF16=1
+    # A stale P25 executable would silently ignore a cache size override.
+    if ! grep -aqF TF_M5_PROJECTION_CACHE_MIB runtime/mistral5-server-tp2.dual; then
+        echo 'P25 cache support missing. Rebuild the engine and sync both ranks.' >&2
+        exit 1
+    fi
+    fast=(-e TF_M5_PROJECTION_CACHE_MIB="$PROJECTION_CACHE_MIB"
+          -e TF_M5_SHORTCUT_OVERLAP=3 -e TF_M5_MOE_MXFP8=1 -e TF_M5_WIDE_BF16=1
           -e TF_M5_DSA_TC_FP8=1 -e TF_M5_B1_UNROT=2 -e TF_M5_B1_FUSED_ACT=1
           -e TF_M5_B1_FUSED_AMAX=1 -e TF_M5_B1_AUTOTUNE=1 -e TF_M5_MQA_F16=1
           -e TF_M5_GDP_FUSED=1 -e TF_M5_GDP_WY=1 -e TF_M5_AR_FP8=1

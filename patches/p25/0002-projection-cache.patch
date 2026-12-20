@@ -1,0 +1,176 @@
+diff --git a/p25/src/src/families/mistral5/astra.zig b/p25/src/src/families/mistral5/astra.zig
+index 68b1439..310188f 100644
+--- a/p25/src/src/families/mistral5/astra.zig
++++ b/p25/src/src/families/mistral5/astra.zig
+@@ -10,7 +10,7 @@ pub const Options = extern struct {
+     producers: u8 = 0,
+     split_dsa: u8 = 0,
+     overlap: u8 = 0,
+-    cache: u8 = 0,
++    cache: u8 = 0, // 512 MiB units, compared across ranks by verifyAstra
+     trace: u8 = 0,
+ 
+     pub fn validate(o: Options, mode: u8, ranks: u32, nccl: bool, profile: bool) !void {
+@@ -18,12 +18,16 @@ pub const Options = extern struct {
+         if (o.tile != 16 and o.tile != 32 and o.tile != 64) return error.BadDsaTile;
+         if (o.producers != 0 and o.producers != 1 and o.producers != 2 and o.producers != 4)
+             return error.BadProducerCount;
+-        if (o.split_dsa > 1 or o.overlap > 3 or o.cache > 1 or o.trace > 1) return error.BadExperimentFlag;
++        if (o.split_dsa > 1 or o.overlap > 3 or (o.cache != 0 and (o.cache < 2 or o.cache > 4)) or o.trace > 1) return error.BadExperimentFlag;
+         if ((o.split_dsa != 0 or o.overlap != 0) and (ranks != 2 or !nccl)) return error.RequireTwoNcclRanks;
+         if (o.cache != 0 and mode != 1) return error.RequireFp8Prefill;
+         if (o.overlap != 0 and (mode != 1 or (profile and o.overlap == 1) or o.trace != 0)) return error.BadOverlapConfig;
+     }
+ 
++    pub fn cacheBytes(o: Options) usize {
++        return @as(usize, o.cache) << 29;
++    }
++
+     pub fn capacity(o: Options) usize {
+         return @intCast(largeBucket(@max(4096, @as(i32, o.rows))));
+     }
+@@ -82,15 +86,23 @@ pub fn dsaPlan(o: Options, rows: i32, offset: usize, topk: u32, eager: bool) Dsa
+     return .{ .first = first, .half = half, .shared_end = first + 2 * half };
+ }
+ 
+-// Local TP2: preserve 2M KV tokens with the original RAM reserve.
+-// Leave room for the sharded four-slot pool and both watchdogs.
+-pub const cache_bytes: usize = 1 << 30;
++pub fn cacheUnits(enabled: u8, raw: ?[]const u8) !u8 {
++    if (enabled == 0) return 0;
++    if (enabled != 1) return error.BadExperimentFlag;
++    const value = raw orelse "1024";
++    if (std.mem.eql(u8, value, "1024")) return 2;
++    if (std.mem.eql(u8, value, "1536")) return 3;
++    if (std.mem.eql(u8, value, "2048")) return 4;
++    return error.BadProjectionCache;
++}
++
+ const Key = struct { source: Ptr, n: i32, k: i32, bits: u8 };
+ const Entry = struct { key: Key, ptr: Ptr, scale_ptr: Ptr = 0 };
+ pub const Tile = struct { ptr: Ptr, scale_ptr: Ptr = 0, fill: bool };
+ 
+ pub const WeightCache = struct {
+     slab: Ptr = 0,
++    limit: usize = 0,
+     used: usize = 0,
+     count: usize = 0,
+     entries: [512]Entry = undefined,
+@@ -112,7 +124,7 @@ pub const WeightCache = struct {
+         }
+         const bytes = @as(usize, @intCast(n)) * @as(usize, @intCast(k));
+         const sb_aligned = (scale_bytes + 255) & ~@as(usize, 255);
+-        if (c.count == c.entries.len or bytes + sb_aligned > cache_bytes - c.used) {
++        if (c.count == c.entries.len or bytes + sb_aligned > c.limit - c.used) {
+             return .{ .ptr = scratch, .scale_ptr = 0, .fill = true };
+         }
+         const base = c.slab + c.used;
+@@ -127,6 +139,7 @@ pub const WeightCache = struct {
+         if (c.slab == 0 or ptr != c.slab + c.used) return;
+         const bytes = @as(usize, @intCast(n)) * @as(usize, @intCast(k));
+         const sb_aligned = (scale_bytes + 255) & ~@as(usize, 255);
++        if (c.count == c.entries.len or bytes + sb_aligned > c.limit - c.used) return;
+         c.entries[c.count] = .{ .key = .{ .source = source, .n = n, .k = k, .bits = bits }, .ptr = ptr, .scale_ptr = scale_ptr };
+         c.count += 1;
+         c.used += bytes + sb_aligned;
+@@ -215,7 +228,7 @@ test "DSA gather excludes the causal prefix and replicates partial tiles" {
+ }
+ 
+ test "B1 tiles never alias on a missed lookup or reuse a different shape" {
+-    var c = WeightCache{};
++    var c = WeightCache{ .limit = 1 << 30 };
+     try std.testing.expectEqual(8, c.lookup(1, 128, 256, 4, 8).ptr);
+     c.slab = 1024;
+     const t = c.lookup(1, 128, 256, 4, 8);
+@@ -223,12 +236,12 @@ test "B1 tiles never alias on a missed lookup or reuse a different shape" {
+     c.commit(1, 128, 256, 4, t.ptr);
+     try std.testing.expect(!c.lookup(1, 128, 256, 4, 8).fill);
+     try std.testing.expect(c.lookup(1, 256, 128, 4, 8).fill and c.lookup(1, 128, 256, 6, 8).fill);
+-    c.used = cache_bytes;
++    c.used = c.limit;
+     try std.testing.expectEqual(8, c.lookup(2, 128, 256, 4, 8).ptr);
+ }
+ 
+ test "parallel experiments reject unsupported or ambiguous settings" {
+-    const o = Options{ .overlap = 1, .cache = 1, .split_dsa = 1 };
++    const o = Options{ .overlap = 1, .cache = 2, .split_dsa = 1 };
+     try o.validate(1, 2, true, false);
+     try std.testing.expectError(error.RequireTwoNcclRanks, o.validate(1, 1, false, false));
+     try std.testing.expectError(error.BadOverlapConfig, o.validate(1, 2, true, true));
+@@ -237,3 +250,24 @@ test "parallel experiments reject unsupported or ambiguous settings" {
+     try std.testing.expectError(error.BadPrefillChunk, (Options{ .rows = 12289 }).validate(1, 2, true, false));
+     try std.testing.expectEqual(8, @sizeOf(Options));
+ }
++
++test "projection cache includes aligned scales and never commits scratch overflow" {
++    try std.testing.expectEqual(0, try cacheUnits(0, null));
++    try std.testing.expectEqual(2, try cacheUnits(1, null));
++    try std.testing.expectError(error.BadProjectionCache, cacheUnits(1, "4096"));
++    try std.testing.expectError(error.BadExperimentFlag, cacheUnits(2, null));
++    for ([_][]const u8{ "1024", "1536", "2048" }, 2..) |raw, units| {
++        const opts = Options{ .cache = try cacheUnits(1, raw) };
++        try opts.validate(1, 2, true, false);
++        try std.testing.expectEqual(units << 29, opts.cacheBytes());
++        var c = WeightCache{ .slab = 4096, .limit = opts.cacheBytes() };
++        c.used = c.limit - 512;
++        const t = c.lookupScaled(1, 16, 16, 4, 1, 8);
++        try std.testing.expectEqual(c.slab + c.used, t.ptr);
++        c.commitScaled(1, 16, 16, 4, t.ptr, t.scale_ptr, 1);
++        try std.testing.expectEqual(c.limit, c.used);
++        try std.testing.expectEqual(8, c.lookup(2, 16, 16, 4, 8).ptr);
++        c.commit(2, 16, 16, 4, c.slab + c.used);
++        try std.testing.expectEqual(1, c.count);
++    }
++}
+diff --git a/p25/src/src/families/mistral5/cuda_engine.zig b/p25/src/src/families/mistral5/cuda_engine.zig
+index d2ab787..4b0af31 100644
+--- a/p25/src/src/families/mistral5/cuda_engine.zig
++++ b/p25/src/src/families/mistral5/cuda_engine.zig
+@@ -431,7 +431,7 @@ pub const Engine = struct {
+             .tile = try envChoice("TF_M5_DSA_TILE", 16),
+             .producers = try envChoice("TF_M5_MQA_PRODUCERS", 0),
+             .split_dsa = try envChoice("TF_M5_DSA_SPLIT", 0),
+-            .cache = try envChoice("TF_M5_B1_CACHE", 0),
++            .cache = try astra.cacheUnits(try envChoice("TF_M5_B1_CACHE", 0), envSlice("TF_M5_PROJECTION_CACHE_MIB")),
+             .overlap = try envChoice("TF_M5_SHORTCUT_OVERLAP", 0),
+             .trace = try envChoice("TF_M5_ROUTE_TRACE", 0),
+         };
+@@ -696,7 +696,11 @@ pub const Engine = struct {
+                 return error.Exl3PrefillUnavailable;
+             }
+         }
+-        if (options.cache != 0) self.cache.slab = try self.trackAlloc(astra.cache_bytes);
++        if (options.cache != 0) {
++            self.cache.limit = options.cacheBytes();
++            self.cache.slab = try self.trackAlloc(self.cache.limit);
++            std.debug.print("projection_cache_mib={d}\n", .{self.cache.limit >> 20});
++        }
+         if (options.overlap != 0) {
+             const route_k = @max(self.cfg.dim * 2, tp.localDenseHidden(&self.cfg), self.cfg.moe.num_experts_per_tok * latent);
+             try self.branch.setup(&self, options.capacity(), route_k);
+diff --git a/p25/src/src/families/mistral5/tp_plan.zig b/p25/src/src/families/mistral5/tp_plan.zig
+index 40038f8..6bacc46 100644
+--- a/p25/src/src/families/mistral5/tp_plan.zig
++++ b/p25/src/src/families/mistral5/tp_plan.zig
+@@ -341,7 +341,7 @@ pub fn estimateRankMemoryProfile(
+     if (profile.fp8_reduce) rt += 2 * (((mb * (dim + latent) / 2) * 33 / 32 + 255) & ~@as(u64, 255));
+     if (profile.hessians) rt += (n_moe + 1) * latent * latent * 4;
+     if (profile.exl3_prefill_dequant) rt += 96 * 1024 * 1024;
+-    if (profile.astra.cache != 0) rt += @import("astra.zig").cache_bytes;
++    rt += profile.astra.cacheBytes();
+     const cols: u64 = @max(2 * dim, loc_dense_h);
+     rt += 32 * 1024 * 1024 + mb * (cols + 4);
+     if (profile.astra.overlap != 0) {
+@@ -569,6 +569,12 @@ test "tp_plan: Flash 422B TP=2 geometry and expert ownership" {
+         const plain = estimateRankMemoryProfile(&cfg, rank, 1048576, 4, true, true, 6144, host_121_gib, reserve_10_gib, .{});
+         const split = estimateRankMemoryProfile(&cfg, rank, 1048576, 4, true, true, 6144, host_121_gib, reserve_10_gib, .{ .kv_shard = true });
+         const stage = estimateRankMemoryProfile(&cfg, rank, 1048576, 4, true, true, 6144, host_121_gib, reserve_10_gib, .{ .kv_shard = true, .prefill_stage = true });
++        for ([_]u8{ 2, 3, 4 }) |units| {
++            const cached = estimateRankMemoryProfile(&cfg, rank, 1048576, 4, true, true, 6144, host_121_gib, reserve_10_gib, .{ .kv_shard = true, .prefill_stage = true, .astra = .{ .cache = units } });
++            try std.testing.expectEqual(stage.runtime_buffer_bytes + (@as(u64, units) << 29), cached.runtime_buffer_bytes);
++            try std.testing.expectEqual(stage.kv_bytes, cached.kv_bytes);
++            try std.testing.expectEqual(reserve_10_gib, cached.reserve_bytes);
++        }
+         try std.testing.expectEqual(split.runtime_buffer_bytes + 1048576 * 652 + 6144 * 4, stage.runtime_buffer_bytes);
+         try std.testing.expectEqual(split.kv_bytes, stage.kv_bytes);
+         try std.testing.expectEqual(reserve_10_gib, stage.reserve_bytes);
