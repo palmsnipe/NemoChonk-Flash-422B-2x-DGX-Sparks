@@ -13,7 +13,11 @@ Serve **NemoChonk-Flash-422B-A24B-Preview** with four independent sessions over 
 
 ## Performance on two DGX Sparks
 
-The latest [scheduling comparison](benchmarks/p25-scheduling/README.md) used the **max-context** profile. Fixed drafting and the original expert schedule remain the defaults. The streaming fix is active in either configuration.
+With the [W2 reduction update](benchmarks/p25-fusion/README.md), median aggregate decode on two Sparks measured **32.22 tok/s** for one client, **54.10** for two and **79.44** for four. The runs used the max-context profile and the sampled methodology below. The ranges overlap the previous measurements, so the size of the end-to-end gain is uncertain.
+
+### Scheduling benchmark
+
+The [scheduling comparison](benchmarks/p25-scheduling/README.md) used the **max-context** profile. Fixed drafting and the original expert schedule remain the defaults. The streaming fix is active in either configuration.
 
 | Active clients | Current default, total tok/s | Late expert join + adaptive drafting, total tok/s |
 |---:|---:|---:|
@@ -143,6 +147,8 @@ The [KV transfer patch](patches/p25/0006-group-kv-staging.patch) groups the six 
 For measurements, set `P25_PROFILE=1` on the head at launch. This enables [CUDA event logging](patches/p25/0004-profile-staging-and-shared-mtp.patch) on both ranks and is off by default. Feed each rank’s log separately to `python3 tools/p25_events.py` to see median sampled round timings. See [validation and benchmarks](benchmarks/p25-tuning/README.md) for the controlled comparisons.
 
 The [projection patch](patches/p25/0007-vectorize-fp8-projections.patch) converts adjacent 5-bit tiles to FP8 with aligned stores. The [expert cache patch](patches/p25/0008-hint-routed-expert-weight-reuse.patch) adjusts GPU cache hints for W1 and W2 based on how often a tile is read. Both are compiled into the P25 CUDA module. Rebuild and sync it before starting an upgraded deployment.
+
+[The W2 reduction](patches/p25/0012-specialize-w2-reduction.patch) uses a fixed-order sum for decode batches up to 16 rows. The two-Spark kernel benchmark showed about 38.5% less time in this individual reduction. The [benchmarks and accuracy checks](benchmarks/p25-fusion/README.md) also cover a fused 5-bit EXL3 projection. Direct FP8 MMA was slower and changed some BF16 outputs, so only the standalone benchmark uses that kernel.
 
 [Expert overlap](patches/p25/0009-overlap-fp8-expert-reduction.patch) controls when the main GPU stream waits for routed experts during prefill. The default `EXPERT_PIPELINE=0` waits before the shared feed-forward layers. Mode `1` waits after them. Mode `2` also exchanges completed pairs of FP8 blocks early, preserving the original rank partition and 64-element scale boundaries. The early exchange remains experimental. It shortened the expert wait but added communication overhead.
 
