@@ -1,0 +1,17 @@
+build,side,min_available_gib
+baseline,head,6.279
+baseline,worker,6.54
+half,head,15.634
+half,worker,16.043
+large,head,10.646
+large,worker,10.922
+packets,head,6.256
+packets,worker,6.484
+experts,head,6.28
+experts,worker,6.525
+channels,head,6.24
+channels,worker,6.533
+production,head,6.146
+production,worker,6.463
+original4,head,6.261
+original4,worker,6.561

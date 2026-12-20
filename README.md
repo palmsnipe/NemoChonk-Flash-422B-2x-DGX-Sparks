@@ -13,6 +13,8 @@ Serve **NemoChonk-Flash-422B-A24B-Preview** with four independent sessions over 
 
 ## Performance on two DGX Sparks
 
+[Expert scheduling and inter-GPU tests](benchmarks/p25-link/README.md) showed shorter waits with earlier expert dispatch but no consistent latency improvement on four 1M slots. The original schedule remains the default. With four 512K slots, moving from 1 GiB to 6 GiB of cached projection weights cut cold time to first token from **61.83 s to 58.58 s** in one profiled 131K comparison. See the [one-launch option](#projection-cache).
+
 [Projection placement and target verification](benchmarks/p25-placement/README.md) tested two cache layouts and a smaller decode change. The default keeps first-fit placement and unrolls the 5-bit projection reduction for up to eight rows. The sum of isolated small-batch projection times fell **2.8% on spark1 and 3.1% on spark2**. The two-stream target pass went from 69.31 to 69.05 ms. Four-stream throughput showed no clear improvement. Rebuild the CUDA module on both Sparks to use the change.
 
 [Rolling recurrent checkpoints](benchmarks/p25-recurrent/README.md) cut time to first token from **116.27 s to 0.48 s** when editing the end of a 276K prompt. The server recomputed 107 tokens instead of 215,147 with the same checkpoint memory. A cold load measured 147.23 s versus 143.13 s before. The benefit depends on the location of the edit. Rebuild the server on both ranks to use this policy.
@@ -79,9 +81,17 @@ For either sharded profile, look for `sharded=true trunk_pools=6 replicated_mtp=
 
 ### Projection cache
 
+For a one-launch trade of context capacity for prefill speed, rebuild both ranks with the new patches and stop the model before running the following on the head.
+
+```bash
+PROFILE=performance PROJECTION_CACHE_MIB=6144 EXPERT_PIPELINE=0 ./start.sh
+```
+
+This selects four **524,288-token** slots, 2,097,152 tokens total. Set clients to that window during the test. After stopping, use `PROFILE=max-context PROJECTION_CACHE_MIB=1024 ./start.sh` for four 1,048,576-token slots. A normal launch uses your saved settings. Changing profiles clears the in-memory prompt cache.
+
 P25 stores dequantized FP8 projection weights for later prefill chunks. This cache is independent of prompt reuse and KV capacity. A larger cache consumes the extra memory **on each Spark**. A launch with `PROJECTION_CACHE_MIB=1536` uses 512 MiB more per rank than the 1 GiB default. Additional projections use scratch space once the cache fills.
 
-Upgrade both binaries once using the preparation steps below. For subsequent launches, set `PROJECTION_CACHE_MIB` to `1024`, `1536` or `2048` without rebuilding. Keep the profile default until you measure the lowest available memory on the busier rank under load. Avoid increasing the cache if that leaves little margin above the 5 GiB watchdog.
+Upgrade both binaries once using the preparation steps below. For sizes available on all profiles, set `PROJECTION_CACHE_MIB` to `1024`, `1536` or `2048` without rebuilding. Keep the profile default until you measure the lowest available memory on the busier rank under load. Avoid increasing the cache if that leaves little margin above the 5 GiB watchdog.
 
 ```bash
 # With both ranks stopped and enough headroom on each Spark
@@ -156,7 +166,7 @@ The [projection patch](patches/p25/0007-vectorize-fp8-projections.patch) convert
 
 [The W2 reduction](patches/p25/0012-specialize-w2-reduction.patch) uses a fixed-order sum for decode batches up to 16 rows. The two-Spark kernel benchmark showed about 38.5% less time in this individual reduction. The [benchmarks and accuracy checks](benchmarks/p25-fusion/README.md) also cover a fused 5-bit EXL3 projection. Direct FP8 MMA was slower and changed some BF16 outputs, so only the standalone benchmark uses that kernel.
 
-[Expert overlap](patches/p25/0009-overlap-fp8-expert-reduction.patch) controls when the main GPU stream waits for routed experts during prefill. The default `EXPERT_PIPELINE=0` waits before the shared feed-forward layers. Mode `1` waits after them. Mode `2` also exchanges completed pairs of FP8 blocks early, preserving the original rank partition and 64-element scale boundaries. The early exchange remains experimental. It shortened the expert wait but added communication overhead.
+[Expert overlap](patches/p25/0009-overlap-fp8-expert-reduction.patch) controls when the main GPU stream waits for routed experts during prefill. The default `EXPERT_PIPELINE=0` waits before the shared feed-forward layers. Mode `1` waits after them. Mode `2` also exchanges completed pairs of FP8 blocks early, preserving the original rank partition and 64-element scale boundaries. Mode `3` starts routed GDP experts before the projections and joins between shared W1 and W2 on large prefill batches. See the [measured results](benchmarks/p25-link/README.md). Mode `2` remains experimental. It shortened the expert wait but added communication overhead.
 
 [Adaptive shared drafting](patches/p25/0010-adaptive-shared-drafting.patch) is available with `ADAPTIVE_SHARED=1`. After eight compatible speculative rounds below 40% draft acceptance for two clients or 50% for three or four, the scheduler measures four plain rounds. If their time per token is at least 5% lower, it continues for 12 more plain rounds before retrying MTP. A change of active requests resets the window. This switches between the configured shared depth and zero without adding graph shapes. Single-client drafting is unchanged. The `tensorfold:mtp_shared_plain_rounds_total` metric counts the probes and extensions. Set `ADAPTIVE_SHARED=0` to use fixed-depth shared verification.
 
