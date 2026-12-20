@@ -1,0 +1,9 @@
+build,prompt_tokens,reused,ttft_s,correct
+baseline,131025,0.0,103.235,True
+baseline,131025,131025.0,0.006,True
+profile,131025,0.0,106.173,True
+profile,131025,131025.0,0.007,True
+stage,131025,0.0,88.465,True
+stage,131025,131025.0,0.006,True
+wide,262155,0.0,203.047,True
+wide,262155,262155.0,0.014,True
