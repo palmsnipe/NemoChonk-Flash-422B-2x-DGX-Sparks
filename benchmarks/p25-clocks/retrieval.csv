@@ -1,0 +1,5 @@
+block,clock,seed,tokens,cold_reused,cold_ttft_s,repeat_reused,repeat_ttft_ms,both_correct
+A1,2200,932101,131025,0,61.029,131025,8,True
+B1,default,932102,131025,0,58.791,131025,7,True
+B2,default,932103,131025,0,59.289,131025,9,True
+A2,2200,932104,131025,0,61.314,131025,7,True
