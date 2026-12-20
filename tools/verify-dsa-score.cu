@@ -70,13 +70,22 @@ int main(int argc, char **argv) {
   CHECK(cudaFree(nullptr));
   int builds = argc - 1;
   std::vector<CUmodule> mod(builds);
-  std::vector<CUfunction> tc(builds), scalar(builds), select(builds);
+  std::vector<CUfunction> tc(builds), scalar(builds), select(builds), hist_tc(builds),
+      hist_select(builds);
   for (int j = 0; j < builds; ++j) {
     CHECK(cuModuleLoad(&mod[j], argv[j + 1]));
     CHECK(cuModuleGetFunction(&tc[j], mod[j], "tf_ml5_dsa_index_score_tc_fp8"));
     CHECK(cuModuleGetFunction(&scalar[j], mod[j], "tf_ml5_dsa_index_score_fp8"));
     CHECK(cuModuleGetFunction(&select[j], mod[j], "tf_ml5_dsa_topk_select"));
+    const auto status =
+        cuModuleGetFunction(&hist_tc[j], mod[j], "tf_ml5_dsa_index_score_tc_fp8_hist");
+    if (status == CUDA_SUCCESS) {
+      CHECK(cuModuleGetFunction(&hist_select[j], mod[j], "tf_ml5_dsa_topk_select_hist"));
+    } else if (status != CUDA_ERROR_NOT_FOUND) {
+      CHECK(status);
+    }
   }
+  auto histogram = allocate<unsigned>(capacity * 4096);
   constexpr int total = off + capacity + 1;
   std::mt19937 rng(94724);
   std::vector<__nv_bfloat16> qh(total * 1024);
@@ -129,21 +138,25 @@ int main(int argc, char **argv) {
         send(pos, p);
         int offset = off, ms = stride, heads = 8, top = k;
         float *scores = scratch;
-        void *sa[] = {&q,      &weights, &key,  &scale, &slots, &pos,
-                      &scores, &offset,  &rows, &ms,    &heads, &top};
-        void *ta[] = {&scores, &pos, &idx, &offset, &rows, &ms, &top};
+        void *sa[] = {&q,      &weights, &key, &scale, &slots, &pos,      &scores,
+                      &offset, &rows,    &ms,  &heads, &top,   &histogram};
+        void *ta[] = {&scores, &pos, &idx, &offset, &rows, &ms, &top, &histogram};
         auto run = [&](int j, bool measure) {
           if (measure)
             CHECK(cudaEventRecord(start));
+          const bool fuse = hist_select[j] && rows == 64 && n >= 262144;
+          if (fuse)
+            CHECK(cudaMemsetAsync(histogram, 0, rows * 4096 * sizeof(unsigned)));
           if (rows >= 8) {
-            CHECK(cuLaunchKernel(tc[j], std::min((n + 63) / 64, 256), (rows + 7) / 8, 1, 256, 1, 1,
-                                 0, nullptr, sa, nullptr));
+            CHECK(cuLaunchKernel(fuse ? hist_tc[j] : tc[j], std::min((n + 63) / 64, 256),
+                                 (rows + 7) / 8, 1, 256, 1, 1, 0, nullptr, sa, nullptr));
           } else {
             CHECK(cuLaunchKernel(scalar[j], 512, rows, 1, 256, 1, 1, 0, nullptr, sa, nullptr));
           }
           if (measure)
             CHECK(cudaEventRecord(mid));
-          CHECK(cuLaunchKernel(select[j], rows, 1, 1, 512, 1, 1, 0, nullptr, ta, nullptr));
+          CHECK(cuLaunchKernel(fuse ? hist_select[j] : select[j], rows, 1, 1, 512, 1, 1, 0, nullptr,
+                               ta, nullptr));
           if (measure)
             CHECK(cudaEventRecord(end));
         };

@@ -13,7 +13,7 @@ CODES = ('OCHRE-7083', 'MARINE-1852', 'SIERRA-9267')
 
 
 # Three tokens per ledger entry with the pinned Tekken tokenizer, plus template overhead.
-ENTRIES = {131072: 1455, 262144: 2912, 524288: 5760, 622592: 6860, 1048576: 11590}
+ENTRIES = {131072: 1455, 262144: 2912, 276480: 3072, 524288: 5760, 622592: 6860, 1048576: 11590}
 
 
 def ledger(seed, context=622592):
@@ -78,7 +78,7 @@ if __name__ == '__main__':
     parser.add_argument('--context', type=int, choices=CONTEXTS, default=622592)
     parser.add_argument('--seed', type=int, default=71153)
     probes = parser.add_mutually_exclusive_group()
-    for k in (128, 256):
+    for k in (128, 256, 270):
         probes.add_argument(f'--probe-{k}k', dest='probe', action='store_const', const=k*1024,
                             help=f'Use a {k}K ledger on the same profile')
     args = parser.parse_args()

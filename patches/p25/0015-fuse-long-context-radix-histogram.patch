@@ -1,0 +1,262 @@
+diff --git a/p25/src/kernels/cuda/mistral5_dsa.cuh b/p25/src/kernels/cuda/mistral5_dsa.cuh
+index 5132bd5..a9762a7 100644
+--- a/p25/src/kernels/cuda/mistral5_dsa.cuh
++++ b/p25/src/kernels/cuda/mistral5_dsa.cuh
+@@ -277,9 +277,15 @@ __global__ void __launch_bounds__(256) tf_ml5_dsa_index_score_fp8_nq4(
+       row_offset, row_cnt, max_seq, n_heads, topk);
+ }
+ 
++__device__ __forceinline__ uint32_t ml5_f32_to_ordered_u32(float f) {
++  if (!isfinite(f)) f = (f > 0.0f) ? 3.4028234e38f : -3.4028234e38f;
++  const uint32_t u = __float_as_uint(f);
++  return (u & 0x80000000u) ? ~u : (u | 0x80000000u);
++}
++
+ // FP8 Tensor Core (m16n8k32) DSA indexer scoring: 16 queries x 8 heads, 64 keys per step.
+ // Grid: (grid_x, (row_cnt + 7) / 8, 1), Block: 256 (8 warps, one query pair per warp).
+-__global__ void __launch_bounds__(256) tf_ml5_dsa_index_score_tc_fp8(
++__device__ __forceinline__ void ml5_dsa_index_score_tc_fp8_impl(
+     const __nv_bfloat16* __restrict__ q_idx,
+     const float* __restrict__ w_idx,
+     const uint8_t* __restrict__ k_idx_pool,
+@@ -287,7 +293,7 @@ __global__ void __launch_bounds__(256) tf_ml5_dsa_index_score_tc_fp8(
+     const int32_t* __restrict__ slot_ids,
+     const int32_t* __restrict__ positions,
+     float* __restrict__ scores_out,
+-    int row_offset, int row_cnt, int max_seq, int n_heads, int topk) {
++    int row_offset, int row_cnt, int max_seq, int n_heads, int topk, uint32_t* __restrict__ histogram) {
+   // A block now handles two adjacent 8-row tiles, reusing each
+   // FP8 key across 16 queries. Keep the existing graph launch ABI.
+   const int base = blockIdx.y * 16;
+@@ -297,6 +303,7 @@ __global__ void __launch_bounds__(256) tf_ml5_dsa_index_score_tc_fp8(
+ #pragma unroll
+   for (int j = 1; j < 16; ++j)
+     if (base + j < row_cnt && slot_ids[first + j] != slot_ids[first]) uniform_slot = false;
++  // The histogram entry point is restricted to single-slot, eight-head tiles.
+   if (!uniform_slot || n_heads != 8) {
+     for (int j = 0; j < 16 && base + j < row_cnt; ++j) {
+       ml5_single_score(base + j, q_idx, w_idx, k_idx_pool, ks_idx_pool, slot_ids, positions, scores_out,
+@@ -448,28 +455,50 @@ __global__ void __launch_bounds__(256) tf_ml5_dsa_index_score_tc_fp8(
+       const int pos = second ? p1 : p0;
+       const int row = base + (second ? q1 : q0);
+       if (pos >= topk && t0 + col <= pos) {
+-        scores_out[(int64_t)row * max_seq + t0 + col] = sum * sKs[col];
++        const float result = sum * sKs[col];
++        scores_out[(int64_t)row * max_seq + t0 + col] = result;
++        if (histogram) atomicAdd(&histogram[row * 4096 + (ml5_f32_to_ordered_u32(result) >> 20)], 1u);
+       }
+     }
+     __syncthreads();
+   }
+ }
+ 
+-__device__ __forceinline__ uint32_t ml5_f32_to_ordered_u32(float f) {
+-  if (!isfinite(f)) f = (f > 0.0f) ? 3.4028234e38f : -3.4028234e38f;
+-  const uint32_t u = __float_as_uint(f);
+-  return (u & 0x80000000u) ? ~u : (u | 0x80000000u);
++__global__ void __launch_bounds__(256) tf_ml5_dsa_index_score_tc_fp8(
++    const __nv_bfloat16* __restrict__ q_idx,
++    const float* __restrict__ w_idx,
++    const uint8_t* __restrict__ k_idx_pool,
++    const float* __restrict__ ks_idx_pool,
++    const int32_t* __restrict__ slot_ids,
++    const int32_t* __restrict__ positions,
++    float* __restrict__ scores_out,
++    int row_offset, int row_cnt, int max_seq, int n_heads, int topk) {
++  ml5_dsa_index_score_tc_fp8_impl(q_idx, w_idx, k_idx_pool, ks_idx_pool, slot_ids, positions, scores_out,
++      row_offset, row_cnt, max_seq, n_heads, topk, nullptr);
++}
++
++__global__ void __launch_bounds__(256) tf_ml5_dsa_index_score_tc_fp8_hist(
++    const __nv_bfloat16* __restrict__ q_idx,
++    const float* __restrict__ w_idx,
++    const uint8_t* __restrict__ k_idx_pool,
++    const float* __restrict__ ks_idx_pool,
++    const int32_t* __restrict__ slot_ids,
++    const int32_t* __restrict__ positions,
++    float* __restrict__ scores_out,
++    int row_offset, int row_cnt, int max_seq, int n_heads, int topk, uint32_t* __restrict__ histogram) {
++  ml5_dsa_index_score_tc_fp8_impl(q_idx, w_idx, k_idx_pool, ks_idx_pool, slot_ids, positions, scores_out,
++      row_offset, row_cnt, max_seq, n_heads, topk, histogram);
+ }
+ 
+ // Exact deterministic Top-K selection over causal scores[0..pos] via three-pass 12/12/8-bit radix selection.
+ // Tie-breaks strictly by recency (largest t first), guaranteeing bit-identical Top-K across TP ranks.
+ // Early-exits when pos < topk (CUDA Graph safe).
+ // Grid: (row_cnt, 1, 1), Block: 512 (16 warps).
+-__global__ void __launch_bounds__(512) tf_ml5_dsa_topk_select(
++__device__ __forceinline__ void ml5_dsa_topk_select_impl(
+     const float* __restrict__ scores_in,
+     const int32_t* __restrict__ positions,
+     int32_t* __restrict__ topk_out,
+-    int row_offset, int row_cnt, int max_seq, int topk) {
++    int row_offset, int row_cnt, int max_seq, int topk, uint32_t* __restrict__ histogram) {
+   const int r_local = blockIdx.x;
+   if (r_local >= row_cnt) return;
+   const int r = row_offset + r_local;
+@@ -503,34 +532,39 @@ __global__ void __launch_bounds__(512) tf_ml5_dsa_topk_select(
+     const int shift = pass == 0 ? 20 : (pass == 1 ? 8 : 0);
+     const uint32_t bins = pass == 2 ? 256u : 4096u;
+     const uint32_t digit_mask = bins - 1;
+-    for (uint32_t bin = tid; bin < bins; bin += 512) s_hist[bin] = 0;
+-    __syncthreads();
++    if (histogram && pass == 0) {
++      for (uint32_t bin = tid; bin < bins; bin += 512)
++        s_hist[bin] = histogram[r_local * 4096 + bin];
++    } else {
++      for (uint32_t bin = tid; bin < bins; bin += 512) s_hist[bin] = 0;
++      __syncthreads();
+ 
+-    const bool aligned = (reinterpret_cast<uintptr_t>(scores) & 15u) == 0;
+-    const int n4 = aligned ? ((pos + 1) / 4) : 0;
+-    const float4* scores4 = reinterpret_cast<const float4*>(scores);
+-    for (int j = tid; j < n4; j += 512) {
+-      const float4 f = __ldg(scores4 + j);
+-      const uint32_t keys[4] = {ml5_f32_to_ordered_u32(f.x),
+-                                ml5_f32_to_ordered_u32(f.y),
+-                                ml5_f32_to_ordered_u32(f.z),
+-                                ml5_f32_to_ordered_u32(f.w)};
+-#pragma unroll
+-      for (int k = 0; k < 4; ++k) {
+-        const uint32_t key = keys[k];
++      const bool aligned = (reinterpret_cast<uintptr_t>(scores) & 15u) == 0;
++      const int n4 = aligned ? ((pos + 1) / 4) : 0;
++      const float4* scores4 = reinterpret_cast<const float4*>(scores);
++      for (int j = tid; j < n4; j += 512) {
++        const float4 f = __ldg(scores4 + j);
++        const uint32_t keys[4] = {ml5_f32_to_ordered_u32(f.x),
++                                  ml5_f32_to_ordered_u32(f.y),
++                                  ml5_f32_to_ordered_u32(f.z),
++                                  ml5_f32_to_ordered_u32(f.w)};
++  #pragma unroll
++        for (int k = 0; k < 4; ++k) {
++          const uint32_t key = keys[k];
++          if ((key & mask) == prefix) {
++            const uint32_t increment = pass == 1 ? (1u | (key << 24)) : 1u;
++            atomicAdd(&s_hist[(key >> shift) & digit_mask], increment);
++          }
++        }
++      }
++      for (int j = 4 * n4 + tid; j <= pos; j += 512) {
++        const uint32_t key = ml5_f32_to_ordered_u32(__ldg(scores + j));
+         if ((key & mask) == prefix) {
+           const uint32_t increment = pass == 1 ? (1u | (key << 24)) : 1u;
+           atomicAdd(&s_hist[(key >> shift) & digit_mask], increment);
+         }
+       }
+     }
+-    for (int j = 4 * n4 + tid; j <= pos; j += 512) {
+-      const uint32_t key = ml5_f32_to_ordered_u32(__ldg(scores + j));
+-      if ((key & mask) == prefix) {
+-        const uint32_t increment = pass == 1 ? (1u | (key << 24)) : 1u;
+-        atomicAdd(&s_hist[(key >> shift) & digit_mask], increment);
+-      }
+-    }
+     __syncthreads();
+ 
+     // Each thread searches a descending group of up to 8 bins.
+@@ -691,6 +725,22 @@ __global__ void __launch_bounds__(512) tf_ml5_dsa_topk_select(
+ #endif
+ }
+ 
++__global__ void __launch_bounds__(512) tf_ml5_dsa_topk_select(
++    const float* __restrict__ scores_in,
++    const int32_t* __restrict__ positions,
++    int32_t* __restrict__ topk_out,
++    int row_offset, int row_cnt, int max_seq, int topk) {
++  ml5_dsa_topk_select_impl(scores_in, positions, topk_out, row_offset, row_cnt, max_seq, topk, nullptr);
++}
++
++__global__ void __launch_bounds__(512) tf_ml5_dsa_topk_select_hist(
++    const float* __restrict__ scores_in,
++    const int32_t* __restrict__ positions,
++    int32_t* __restrict__ topk_out,
++    int row_offset, int row_cnt, int max_seq, int topk, uint32_t* __restrict__ histogram) {
++  ml5_dsa_topk_select_impl(scores_in, positions, topk_out, row_offset, row_cnt, max_seq, topk, histogram);
++}
++
+ } // extern "C"
+ 
+ // TP2 prefill only. Each block scores 8 queries (64 heads) against 128 keys.
+diff --git a/p25/src/src/families/mistral5/cuda_types.zig b/p25/src/src/families/mistral5/cuda_types.zig
+index a16c765..b7e7149 100644
+--- a/p25/src/src/families/mistral5/cuda_types.zig
++++ b/p25/src/src/families/mistral5/cuda_types.zig
+@@ -85,6 +85,7 @@ pub const Kernels = struct {
+     tc_band: CUfunction,
+     tc_refine: CUfunction,
+     dsa_index_score_tc_fp8: CUfunction,
++    dsa_index_score_tc_fp8_hist: CUfunction,
+     exl3_moe_w1_k2_prefill: CUfunction,
+     exl3_moe_w1_k3_prefill: CUfunction,
+     exl3_moe_w1_k2_prefill_m32: CUfunction,
+@@ -172,6 +173,7 @@ pub const Kernels = struct {
+     kv_idx_write_fp8_batch: CUfunction,
+     dsa_index_score_fp8: CUfunction,
+     dsa_topk_select: CUfunction,
++    dsa_topk_select_hist: CUfunction,
+     // Turbo speculative decode kernels (fused MXFP4 shortlist draft lm_head + deduplicated grouped MoE)
+     mxfp4_lm_head_argmax_part: CUfunction,
+     mxfp4_lm_head_argmax_conf_part: CUfunction,
+@@ -258,6 +260,7 @@ pub const Kernels = struct {
+             .tc_band = try c.getFn(mod, "tf_ml5_tc_band"),
+             .tc_refine = try c.getFn(mod, "tf_ml5_tc_refine"),
+             .dsa_index_score_tc_fp8 = try c.getFn(mod, "tf_ml5_dsa_index_score_tc_fp8"),
++            .dsa_index_score_tc_fp8_hist = try c.getFn(mod, "tf_ml5_dsa_index_score_tc_fp8_hist"),
+             .exl3_moe_w1_k2_prefill = try c.getFn(mod, "tf_ml5_exl3_moe_w1_k2_prefill"),
+             .exl3_moe_w1_k3_prefill = try c.getFn(mod, "tf_ml5_exl3_moe_w1_k3_prefill"),
+             .exl3_moe_w1_k2_prefill_m32 = try c.getFn(mod, "tf_ml5_exl3_moe_w1_k2_prefill_m32"),
+@@ -343,6 +346,7 @@ pub const Kernels = struct {
+             .kv_idx_write_fp8_batch = try c.getFn(mod, "tf_ml5_kv_idx_write_fp8_batch"),
+             .dsa_index_score_fp8 = try c.getFn(mod, "tf_ml5_dsa_index_score_fp8"),
+             .dsa_topk_select = try c.getFn(mod, "tf_ml5_dsa_topk_select"),
++            .dsa_topk_select_hist = try c.getFn(mod, "tf_ml5_dsa_topk_select_hist"),
+             .mxfp4_lm_head_argmax_part = try c.getFn(mod, "tf_ml5_mxfp4_lm_head_argmax_part"),
+             .mxfp4_lm_head_argmax_conf_part = try c.getFn(mod, "tf_ml5_mxfp4_lm_head_argmax_conf_part"),
+             .mxfp4_moe_w1_grouped_small = try c.getFn(mod, "tf_ml5_mxfp4_moe_w1_grouped_small"),
+@@ -3082,6 +3086,13 @@ pub fn recordDsaKvAndIndexer(
+         // empty blocks up to the full 256K allocation on a short prompt.
+         const extent: u32 = if (eager) @intCast(@min(limit, eng.max_seq)) else eng.max_seq;
+         const score_gx: u32 = @min((extent + 255) / 256, 512);
++        const tc_fp8 = eng.dsa_tc_fp8 and eng.is_prefill and single_slot and rc >= 8 and idx_h == 8 and idx_d == 128;
++        // The query projection has already consumed dsa_q_in on this
++        // stream. Reuse at most B * dim BF16 elements until the next layer.
++        const hist_bytes = 64 * 4096 * @sizeOf(u32);
++        const fuse_hist = tc_fp8 and eager and rc == 64 and extent >= 262144 and
++            @as(usize, @intCast(B)) * @as(usize, @intCast(dim)) * @sizeOf(u16) >= hist_bytes;
++        var phist = eng.dsa_q_in;
+         {
+             var pq = eng.dsa_q;
+             var pw = eng.dsa_w;
+@@ -3096,9 +3107,15 @@ pub fn recordDsaKvAndIndexer(
+             var pnh = idx_h;
+             var ptk = topk;
+             var args = [_]?*anyopaque{ &pq, &pw, &pkic, &pkis, &psl, &ppos, &psc, &pro, &prc, &pms, &pnh, &ptk };
+-            if (eng.dsa_tc_fp8 and eng.is_prefill and single_slot and rc >= 8 and idx_h == 8 and idx_d == 128) {
++            if (tc_fp8) {
+                 const tc_gx: u32 = @min((extent + 63) / 64, 256);
+-                try eng.cuda.launchOn(eng.stream, eng.k.dsa_index_score_tc_fp8, .{ tc_gx, @intCast(@divTrunc(rc + 7, 8)), 1 }, .{ 256, 1, 1 }, 0, &args);
++                if (fuse_hist) {
++                    try eng.cuda.zeroAsync(phist, hist_bytes, eng.stream);
++                    var hist_args = args ++ [_]?*anyopaque{&phist};
++                    try eng.cuda.launchOn(eng.stream, eng.k.dsa_index_score_tc_fp8_hist, .{ tc_gx, @intCast(@divTrunc(rc + 7, 8)), 1 }, .{ 256, 1, 1 }, 0, &hist_args);
++                } else {
++                    try eng.cuda.launchOn(eng.stream, eng.k.dsa_index_score_tc_fp8, .{ tc_gx, @intCast(@divTrunc(rc + 7, 8)), 1 }, .{ 256, 1, 1 }, 0, &args);
++                }
+             } else {
+                 const nq = scoreWidth(eng.dsa_nq, single_slot, rc, idx_h, idx_d);
+                 const kernel = switch (nq) {
+@@ -3134,7 +3151,12 @@ pub fn recordDsaKvAndIndexer(
+             var pms = ms;
+             var ptk = topk;
+             var args = [_]?*anyopaque{ &psc, &ppos, &ptk_out, &pro, &prc, &pms, &ptk };
+-            try eng.cuda.launchOn(eng.stream, eng.k.dsa_topk_select, .{ @intCast(rc), 1, 1 }, .{ 512, 1, 1 }, 0, &args);
++            if (fuse_hist) {
++                var hist_args = args ++ [_]?*anyopaque{&phist};
++                try eng.cuda.launchOn(eng.stream, eng.k.dsa_topk_select_hist, .{ @intCast(rc), 1, 1 }, .{ 512, 1, 1 }, 0, &hist_args);
++            } else {
++                try eng.cuda.launchOn(eng.stream, eng.k.dsa_topk_select, .{ @intCast(rc), 1, 1 }, .{ 512, 1, 1 }, 0, &args);
++            }
+         }
+     }
+     if (plan.half != 0) {
