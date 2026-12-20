@@ -40,23 +40,34 @@ class RecipeTests(unittest.TestCase):
                 proc = subprocess.run(['bash', '-euc', 'source ./config.sh; '
                     '[[ $MEMGUARD_GIB == 5 && $MEMGUARD_HARD_GIB == 2 && $PARALLEL == 4 '
                     '&& $CONTEXT == 524288 && $PREFILL_LATENCY == 0 ]]'],
-                    cwd=tmp, env=dict(os.environ, KV_SHARD='0', PREFILL_LATENCY='0', CONTEXT='524288'), capture_output=True)
+                    cwd=tmp, env=dict(os.environ, KV_SHARD='0', PREFILL_STAGE='0', PREFILL_LATENCY='0', CONTEXT='524288'), capture_output=True)
                 self.assertEqual(proc.returncode == 0, valid, proc.stderr)
 
     def test_saved_profile_and_overrides(self):
         with tempfile.TemporaryDirectory(dir='/tmp') as tmp:
             shutil.copy(ROOT/'config.sh', tmp)
             config = (ROOT/'local.sh.example').read_text()
-            for key in ('KV_SHARD', 'CONTEXT', 'PREFILL_LATENCY'):
+            for key in ('KV_SHARD', 'CONTEXT', 'PREFILL_LATENCY', 'PREFILL_STAGE'):
                 config = config.replace('# '+key+'=', key+'=')
             (Path(tmp)/'local.sh').write_text(config)
-            env = {k:v for k,v in os.environ.items() if k not in ('KV_SHARD','CONTEXT','PREFILL_LATENCY')}
-            for settings, expected in [({}, '1 1048576 1 117'),
-                                       (dict(KV_SHARD='0', CONTEXT='524288', PREFILL_LATENCY='0'), '0 524288 0 109')]:
+            env = {k:v for k,v in os.environ.items() if k not in ('KV_SHARD','CONTEXT','PREFILL_LATENCY','PREFILL_STAGE')}
+            for settings, expected in [({}, '1 1048576 1 117 1'),
+                                       (dict(KV_SHARD='0', CONTEXT='524288', PREFILL_LATENCY='0'), '0 524288 0 109 0')]:
                 out = subprocess.check_output(['bash', '-euc', 'source ./config.sh; '
-                    'echo "$KV_SHARD $CONTEXT $PREFILL_LATENCY $MIN_AVAILABLE_GIB"'],
+                    'echo "$KV_SHARD $CONTEXT $PREFILL_LATENCY $MIN_AVAILABLE_GIB $PREFILL_STAGE"'],
                     cwd=tmp, env=env | settings, text=True)
                 self.assertEqual(out.strip(), expected)
+
+    def test_prefill_stage(self):
+        with tempfile.TemporaryDirectory(dir='/tmp') as tmp:
+            shutil.copy(ROOT/'config.sh', tmp)
+            shutil.copy(ROOT/'local.sh.example', Path(tmp)/'local.sh')
+            for stage, shard, valid in [('1','0',False), ('2','1',False), ('0','1',True), ('1','1',True)]:
+                env = dict(os.environ, KV_SHARD=shard, PREFILL_STAGE=stage, CONTEXT='524288')
+                proc = subprocess.run(['bash', '-euc', 'source ./config.sh; '
+                    '[[ "$PREFILL_STAGE" != 1 || "$MIN_AVAILABLE_GIB" == 117 ]]'],
+                    cwd=tmp, env=env, capture_output=True)
+                self.assertEqual(proc.returncode == 0, valid, proc.stderr)
 
     def test_capacity_profiles(self):
         with tempfile.TemporaryDirectory(dir='/tmp') as tmp:
@@ -67,7 +78,7 @@ class RecipeTests(unittest.TestCase):
                         ('0','0',None), ('1','1048576',117), ('1','524288',117),
                         ('1','622592',117), ('2','1048576',None), ('1','2097152',None)]
             for shard, ctx, floor in profiles:
-                env = dict(os.environ, KV_SHARD=shard, CONTEXT=ctx, PREFILL_LATENCY='0')
+                env = dict(os.environ, KV_SHARD=shard, PREFILL_STAGE='0', CONTEXT=ctx, PREFILL_LATENCY='0')
                 proc = subprocess.run(['bash', '-euc', 'source ./config.sh; echo "$MIN_AVAILABLE_GIB"'],
                                       cwd=tmp, env=env, capture_output=True, text=True)
                 self.assertEqual(proc.returncode == 0, floor is not None)
@@ -132,6 +143,7 @@ class RecipeTests(unittest.TestCase):
             self.assertLess(approximate+72+128, ctx)
             self.assertGreater(approximate, 0.98*ctx)
         self.assertEqual(90*check_context.ENTRIES[131072]+75, 131025)
+        self.assertEqual(90*check_context.ENTRIES[262144]+75, 262155)
 
     def test_soak_rejects_evictions(self):
         miss = dict(prompt_tokens_total=28000)

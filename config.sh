@@ -10,6 +10,11 @@ PREFILL_LATENCY=${PREFILL_LATENCY:-0}
 # Explicit opt-in. Never expand an unsharded pool to 4M tokens.
 CONTEXT=${CONTEXT:-524288}
 KV_SHARD=${KV_SHARD:-0}
+PREFILL_STAGE=${PREFILL_STAGE:-0}
+if [[ "$PREFILL_STAGE" != 0 && ( "$PREFILL_STAGE" != 1 || "$KV_SHARD" != 1 ) ]]; then
+    echo 'PREFILL_STAGE must be 0 or 1. Staging requires KV_SHARD=1.' >&2
+    return 1
+fi
 case "$KV_SHARD:$CONTEXT" in
   0:524288) MIN_AVAILABLE_GIB=109 ;;
   0:622592|1:524288|1:622592|1:1048576) MIN_AVAILABLE_GIB=117 ;;

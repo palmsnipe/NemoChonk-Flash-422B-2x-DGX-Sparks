@@ -1,0 +1,276 @@
+diff --git a/p24/src/src/families/mistral5/cuda_engine.zig b/p24/src/src/families/mistral5/cuda_engine.zig
+index ebfaadd..af13f85 100644
+--- a/p24/src/src/families/mistral5/cuda_engine.zig
++++ b/p24/src/src/families/mistral5/cuda_engine.zig
+@@ -161,6 +161,10 @@ pub const Engine = struct {
+     gdp_out: CUdeviceptr = 0,
+     gdp_norm_out: CUdeviceptr = 0,
+     kv_shard: bool = false,
++    prefill_stage: bool = false,
++    prefill_slot: usize = 0,
++    stage_pool: MqaPool = .{},
++    stage_ids: CUdeviceptr = 0,
+     peer_q: CUdeviceptr = 0,
+     mqa_q: CUdeviceptr = 0,
+     mqa_k: CUdeviceptr = 0,
+@@ -309,7 +313,8 @@ pub const Engine = struct {
+         if (fused > 1 or short > 1 or exact > 1 or interleave > 1 or confirm > 1 or profile > 1 or profile_prefill > 1) return error.BadExperimentFlag;
+ 
+         const shard = try envChoice("TF_M5_KV_SHARD", 0);
+-        if (shard > 1) return error.BadExperimentFlag;
++        const stage = try envChoice("TF_M5_PREFILL_STAGE", 0);
++        if (shard > 1 or stage > 1 or stage > shard) return error.BadExperimentFlag;
+         if (shard == 1 and (tp.size != 2 or comm.backend != .nccl or !dsa_indexer_enabled or
+             !mtp_dsa_indexer_enabled or !mtp_enabled or !opts.check_memory_budget or
+             max_seq > cfg.max_position_embeddings or clamped_slots != 4 or cfg.countKind(.sparse_mqa) != 12))
+@@ -347,7 +352,7 @@ pub const Engine = struct {
+             .exl3_prefill_mode = exl3_prefill_mode,
+             .moe_prefill_tile = moe_prefill_tile,
+             .shortcut_overlap = options.overlap,
+-            .reserved0 = rebalance | (shard << 1),
++            .reserved0 = rebalance | (shard << 1) | (stage << 2),
+             .exl3_prefill_min_b = @intCast(exl3_prefill_min_b),
+             .cubin_hash_lo = cubin_hash_lo,
+         });
+@@ -369,6 +374,7 @@ pub const Engine = struct {
+                 opts.ram_reserve_bytes,
+                 .{
+                     .kv_shard = shard != 0,
++                    .prefill_stage = stage != 0,
+                     .astra = options,
+                     .prefix_stride = if (!mtp_enabled or mtp_dsa_indexer_enabled) chunk else 0,
+                     .w1 = scan.layer_w1_exl3_k,
+@@ -447,6 +453,7 @@ pub const Engine = struct {
+             .mtp_enabled = mtp_enabled,
+             .shared_mtp_cap = shared_cap,
+             .kv_shard = shard != 0,
++            .prefill_stage = stage != 0,
+             .dsa_nq = nq,
+             .fused_rollback = fused != 0,
+             .short_decode = short != 0,
+@@ -1376,7 +1383,7 @@ pub const Engine = struct {
+         return false;
+     }
+ 
+-    fn writeOwnedKv(self: *Engine, m: *const types.SparseMqaWeights, mp: *const MqaPool, B: i32, dim: i32, hd: i32, run_topk: bool, single_slot: bool) !void {
++    fn writeOwnedKv(self: *Engine, m: *const types.SparseMqaWeights, mp: *const MqaPool, slots: CUdeviceptr, B: i32, dim: i32, hd: i32, run_topk: bool, single_slot: bool) !void {
+         try types.gemmFp8Reuse(self, m.wk, self.norm_buf, self.mqa_k, B, hd, dim);
+         try types.gemmFp8Reuse(self, m.wv, self.norm_buf, self.mqa_v, B, hd, dim);
+         if (self.dsa_indexer_enabled) {
+@@ -1388,7 +1395,7 @@ pub const Engine = struct {
+                 self.norm_buf,
+                 self.mqa_k,
+                 self.mqa_v,
+-                self.d_slot_ids,
++                slots,
+                 self.d_positions,
+                 B,
+                 dim,
+@@ -1404,7 +1411,7 @@ pub const Engine = struct {
+             var pks = mp.ks_pool;
+             var pvc = mp.v_pool;
+             var pvs = mp.vs_pool;
+-            var psl = self.d_slot_ids;
++            var psl = slots;
+             var ppos = self.d_positions;
+             var pB = B;
+             var pms: i32 = @intCast(self.max_seq);
+@@ -1414,7 +1421,7 @@ pub const Engine = struct {
+         }
+     }
+ 
+-    fn attendOwned(self: *Engine, mp: *const MqaPool, B: i32, hd: i32, loc_mqa_h: u32, run_topk: bool, query: CUdeviceptr) !void {
++    fn attendOwned(self: *Engine, mp: *const MqaPool, slots: CUdeviceptr, B: i32, hd: i32, loc_mqa_h: u32, run_topk: bool, query: CUdeviceptr) !void {
+         {
+             const t_mqa0 = self.profBegin();
+             var pq = query;
+@@ -1424,7 +1431,7 @@ pub const Engine = struct {
+             var pvs = mp.vs_pool;
+             var ptki: CUdeviceptr = if (run_topk) self.dsa_topk_idx else 0;
+             var po = self.mqa_out;
+-            var psl = self.d_slot_ids;
++            var psl = slots;
+             var ppos = self.d_positions;
+             var pB = B;
+             var pms: i32 = @intCast(self.max_seq);
+@@ -1469,22 +1476,41 @@ pub const Engine = struct {
+         try types.gemmFp8(self, m.wq, self.norm_buf, self.mqa_q, B, q_total, dim);
+         const run_topk = self.dsa_indexer_enabled and !self.prefill_skip_dsa_topk;
+         const owns = tp_plan.ownsPool(self.kv_shard, self.tp.rank, l.mqa_pool_idx);
+-        if (self.kv_shard) {
++        const staged = tp_plan.stagePrefill(self.prefill_stage, self.is_prefill, single_slot, B, self.dsa_start);
++        if (staged) {
++            // Only the owner retains the full history. Broadcast just the old
++            // rows on this stream before both ranks project the new keys and
++            // values. Absolute positions stay unchanged, the slot view is 0.
++            const owner: u32 = @intCast(l.mqa_pool_idx % 2);
++            const off = self.dsa_start;
++            if (self.prefill_slot >= self.num_slots or off + @as(usize, @intCast(B)) > self.max_seq) return error.BadPrefix;
++            const dim_k: usize = self.cfg.head_dim;
++            const dim_i: usize = self.cfg.dsa.head_dim;
++            const view = if (owns) mp.region(self.prefill_slot * self.max_seq, dim_k, dim_i) else self.stage_pool;
++            try self.comm.broadcastWords(self.stream, view.k_pool, off * dim_k, owner);
++            try self.comm.broadcastWords(self.stream, view.v_pool, off * dim_k, owner);
++            try self.comm.broadcastWords(self.stream, view.k_idx_pool, off * dim_i, owner);
++            try self.comm.broadcastWords(self.stream, view.ks_pool, off * 4, owner);
++            try self.comm.broadcastWords(self.stream, view.vs_pool, off * 4, owner);
++            try self.comm.broadcastWords(self.stream, view.ks_idx_pool, off * 4, owner);
++            try self.writeOwnedKv(m, &view, self.stage_ids, B, dim, hd, run_topk, single_slot);
++            try self.attendOwned(&view, self.stage_ids, B, hd, loc_mqa_h, run_topk, self.mqa_q);
++        } else if (self.kv_shard) {
+             // Transfer only the peer's query slice and its answer. Both projections stay
+             // TP-sliced and the existing output reduction keeps its original order.
+             const owner: u32 = @intCast(l.mqa_pool_idx % 2);
+             const count = @as(usize, @intCast(B)) * @as(usize, @intCast(q_total));
+             try self.comm.broadcastMqa(self.stream, if (owns) self.peer_q else self.mqa_q, count, 1 - owner);
+             if (owns) {
+-                try self.writeOwnedKv(m, mp, B, dim, hd, run_topk, single_slot);
+-                try self.attendOwned(mp, B, hd, loc_mqa_h, run_topk, self.peer_q);
++                try self.writeOwnedKv(m, mp, self.d_slot_ids, B, dim, hd, run_topk, single_slot);
++                try self.attendOwned(mp, self.d_slot_ids, B, hd, loc_mqa_h, run_topk, self.peer_q);
+             }
+             try self.comm.broadcastMqa(self.stream, self.mqa_out, count, owner);
+         } else {
+-            try self.writeOwnedKv(m, mp, B, dim, hd, run_topk, single_slot);
++            try self.writeOwnedKv(m, mp, self.d_slot_ids, B, dim, hd, run_topk, single_slot);
+         }
+         // Same-stream order keeps the peer response live through its broadcast.
+-        if (owns) try self.attendOwned(mp, B, hd, loc_mqa_h, run_topk, self.mqa_q);
++        if (owns and !staged) try self.attendOwned(mp, self.d_slot_ids, B, hd, loc_mqa_h, run_topk, self.mqa_q);
+         try types.gemmFp8(self, m.wo, self.mqa_out, self.mixer_out, B, dim, q_total);
+         if (self.tp.isDistributed()) {
+             if (fuse_ww) |conn| {
+@@ -1631,6 +1657,7 @@ pub const Engine = struct {
+         partial: bool,
+     ) !u32 {
+         const dim_bytes: usize = self.cfg.dim * 2;
++        self.prefill_slot = slot;
+         self.is_prefill = true;
+         defer self.is_prefill = false;
+         var collected: usize = 0;
+diff --git a/p24/src/src/families/mistral5/cuda_types.zig b/p24/src/src/families/mistral5/cuda_types.zig
+index 4c54605..5a650d1 100644
+--- a/p24/src/src/families/mistral5/cuda_types.zig
++++ b/p24/src/src/families/mistral5/cuda_types.zig
+@@ -431,6 +431,19 @@ pub const MqaPool = struct {
+     vs_pool: CUdeviceptr = 0,
+     k_idx_pool: CUdeviceptr = 0,
+     ks_idx_pool: CUdeviceptr = 0,
++
++    // A layer owner views one slice of its permanent pool. Its peer views a
++    // scratch slot. The six arrays have the same row layout in either case.
++    pub fn region(self: MqaPool, start: usize, hd: usize, idx: usize) MqaPool {
++        return .{
++            .k_pool = self.k_pool + start * hd,
++            .ks_pool = self.ks_pool + start * 4,
++            .v_pool = self.v_pool + start * hd,
++            .vs_pool = self.vs_pool + start * 4,
++            .k_idx_pool = self.k_idx_pool + start * idx,
++            .ks_idx_pool = self.ks_idx_pool + start * 4,
++        };
++    }
+ };
+ 
+ pub const AllocTarget = struct {
+@@ -619,6 +632,19 @@ pub fn allocRuntimeBuffers(self: anytype) !void {
+         }
+     }
+ 
++    if (self.prefill_stage) {
++        const ms: usize = self.max_seq;
++        self.stage_pool = .{
++            .k_pool = try self.trackAlloc(ms * cfg.head_dim),
++            .ks_pool = try self.trackAlloc(ms * 4),
++            .v_pool = try self.trackAlloc(ms * cfg.head_dim),
++            .vs_pool = try self.trackAlloc(ms * 4),
++            .k_idx_pool = try self.trackAlloc(ms * cfg.dsa.head_dim),
++            .ks_idx_pool = try self.trackAlloc(ms * 4),
++        };
++        self.stage_ids = try self.trackAlloc(mb * 4);
++        try self.cuda.zero(self.stage_ids, mb * 4);
++    }
+     self.d_token_ids = try self.trackAlloc(mb * 4);
+     self.d_slot_ids = try self.trackAlloc(mb * 4);
+     self.d_positions = try self.trackAlloc(mb * 4);
+@@ -2508,9 +2534,10 @@ pub fn recordDsaKvAndIndexer(
+ 
+     const tile: i32 = eng.options.tile;
+     const eager = eng.is_prefill and single_slot and d_pos == eng.d_positions;
+-    // Only the owner can score this layer. MTP remains replicated and can still split DSA.
++    // The owner-only path runs all tiles. Staged prefill and replicated MTP
++    // have keys available on both ranks and can share the score calculation.
+     var dsa_opts = eng.options;
+-    if (eng.kv_shard and mp != &eng.mtp.kv) dsa_opts.split_dsa = 0;
++    if (eng.kv_shard and mp != &eng.mtp.kv and d_slots != eng.stage_ids) dsa_opts.split_dsa = 0;
+     const plan = astra.dsaPlan(dsa_opts, B, eng.dsa_start, eng.cfg.dsa.topk, eager);
+     var r0: i32 = 0;
+     while (r0 < B) : (r0 += tile) {
+diff --git a/p24/src/src/families/mistral5/tp_comm.zig b/p24/src/src/families/mistral5/tp_comm.zig
+index 467e638..5fd4ba9 100644
+--- a/p24/src/src/families/mistral5/tp_comm.zig
++++ b/p24/src/src/families/mistral5/tp_comm.zig
+@@ -487,6 +487,15 @@ pub const TpComm = struct {
+ 
+     /// AllGathers `local_count` BF16 elements per rank into `global_ptr` (`[rank0_slice | rank1_slice]`).
+     // In-place broadcast on the model stream preserves BF16 bit patterns, including signed zero.
++    pub fn broadcastWords(self: *TpComm, stream: CUstream, ptr: CUdeviceptr, bytes: usize, root: u32) !void {
++        if (self.backend != .nccl or self.tp.size != 2 or root >= 2) return error.RequireTwoNcclRanks;
++        if (bytes == 0) return;
++        if (ptr == 0 or bytes % 4 != 0) return error.BadKvRegion;
++        const n = &self.nccl.?;
++        if (n.ncclBroadcast(ptr, ptr, bytes / 4, NCCL_INT32, @intCast(root), n.comm, stream) != 0)
++            return error.NcclBroadcastFailed;
++    }
++
+     pub fn broadcastMqa(self: *TpComm, stream: CUstream, ptr: CUdeviceptr, count: usize, root: u32) !void {
+         if (self.backend != .nccl or self.tp.size != 2 or root >= 2) return error.RequireTwoNcclRanks;
+         const n = &self.nccl.?;
+diff --git a/p24/src/src/families/mistral5/tp_plan.zig b/p24/src/src/families/mistral5/tp_plan.zig
+index a0c8573..e436ef1 100644
+--- a/p24/src/src/families/mistral5/tp_plan.zig
++++ b/p24/src/src/families/mistral5/tp_plan.zig
+@@ -165,7 +165,24 @@ test "every sharded sparse KV layer has one owner and the budget counts its allo
+     }
+ }
+ 
++// Large single-slot prefill batches can distribute both the sparse index
++// and the attention heads. Do not stream long histories for short tool calls.
++pub fn stagePrefill(enabled: bool, prefill: bool, single: bool, rows: i32, offset: usize) bool {
++    return enabled and prefill and single and rows >= 1024 and offset <= @as(usize, @intCast(rows)) * 256;
++}
++
++test "only stage sizeable single-slot prefill, never verify or decode" {
++    try std.testing.expect(stagePrefill(true, true, true, 6144, 1048576 - 6144));
++    try std.testing.expect(stagePrefill(true, true, true, 1024, 131072));
++    try std.testing.expect(!stagePrefill(true, true, true, 1024, 524288));
++    try std.testing.expect(!stagePrefill(true, true, true, 1023, 0));
++    try std.testing.expect(!stagePrefill(true, false, true, 6144, 0));
++    try std.testing.expect(!stagePrefill(true, true, false, 6144, 0));
++    try std.testing.expect(!stagePrefill(false, true, true, 6144, 0));
++}
++
+ pub const WeightProfile = struct {
++    prefill_stage: bool = false,
+     kv_shard: bool = false,
+     prefix_stride: usize = 0,
+     w1: []const u8 = &.{},
+@@ -317,6 +334,8 @@ pub fn estimateRankMemoryProfile(
+     // One query bank for the other rank. Keep all projection and indexer weights budgeted.
+     // Also allow for four extra short verification graphs at two/three clients.
+     if (profile.kv_shard) rt += mb * loc_mqa_h * hd * 2 + (256 << 20);
++    // One layer, one slot, no persistent copy. Include the zero slot IDs.
++    if (profile.prefill_stage) rt += ms * (2 * hd + 8 + idx_kv_per_tok) + mb * 4;
+     if (profile.hessians) rt += (n_moe + 1) * latent * latent * 4;
+     if (profile.exl3_prefill_dequant) rt += 96 * 1024 * 1024;
+     if (profile.astra.cache != 0) rt += @import("astra.zig").cache_bytes;
+@@ -546,6 +565,10 @@ test "tp_plan: Flash 422B TP=2 geometry and expert ownership" {
+     for ([_]TpConfig{ r0, r1 }) |rank| {
+         const plain = estimateRankMemoryProfile(&cfg, rank, 1048576, 4, true, true, 6144, host_121_gib, reserve_10_gib, .{});
+         const split = estimateRankMemoryProfile(&cfg, rank, 1048576, 4, true, true, 6144, host_121_gib, reserve_10_gib, .{ .kv_shard = true });
++        const stage = estimateRankMemoryProfile(&cfg, rank, 1048576, 4, true, true, 6144, host_121_gib, reserve_10_gib, .{ .kv_shard = true, .prefill_stage = true });
++        try std.testing.expectEqual(split.runtime_buffer_bytes + 1048576 * 652 + 6144 * 4, stage.runtime_buffer_bytes);
++        try std.testing.expectEqual(split.kv_bytes, stage.kv_bytes);
++        try std.testing.expectEqual(reserve_10_gib, stage.reserve_bytes);
+         try std.testing.expectEqual(plain.weight_bytes, split.weight_bytes);
+         try std.testing.expectEqual(plain.reserve_bytes, split.reserve_bytes);
+         try std.testing.expectEqual(plain.runtime_buffer_bytes + 6144 * 16 * 256 * 2 + (256 << 20), split.runtime_buffer_bytes);

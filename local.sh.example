@@ -13,3 +13,5 @@ GID_INDEX=3
 # CONTEXT=${CONTEXT:-1048576}
 # Optional scheduling policy, independent of KV sharding.
 # PREFILL_LATENCY=${PREFILL_LATENCY:-1}
+# Optional large-chunk prefill staging, only with sharding (see README).
+# PREFILL_STAGE=${PREFILL_STAGE:-${KV_SHARD:-0}}
