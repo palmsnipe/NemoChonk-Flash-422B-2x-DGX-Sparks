@@ -1,0 +1,161 @@
+diff --git a/p25/src/src/families/mistral5/cuda_engine.zig b/p25/src/src/families/mistral5/cuda_engine.zig
+index 474c052..0508ab0 100644
+--- a/p25/src/src/families/mistral5/cuda_engine.zig
++++ b/p25/src/src/families/mistral5/cuda_engine.zig
+@@ -254,6 +254,7 @@ pub const Engine = struct {
+     kv_shard: bool = false,
+     prefill_stage: bool = false,
+     batch_verify: bool = false,
++    group_kv: bool = false,
+     prefill_slot: usize = 0,
+     stage_pool: MqaPool = .{},
+     stage_ids: CUdeviceptr = 0,
+@@ -422,6 +423,8 @@ pub const Engine = struct {
+         const shard = try envChoice("TF_M5_KV_SHARD", 0);
+         const stage = try envChoice("TF_M5_PREFILL_STAGE", 0);
+         const batch_verify = try envChoice("TF_M5_BATCH_VERIFY", 0);
++        const group_kv = try envChoice("TF_M5_GROUP_KV", 0);
++        if (group_kv > 1 or group_kv > stage) return error.BadExperimentFlag;
+         if (batch_verify > 1) return error.BadExperimentFlag;
+         if (shard > 1 or stage > 1 or stage > shard) return error.BadExperimentFlag;
+         if (shard == 1 and (tp.size != 2 or comm.backend != .nccl or !dsa_indexer_enabled or
+@@ -464,7 +467,7 @@ pub const Engine = struct {
+             .exl3_prefill_mode = exl3_prefill_mode,
+             .moe_prefill_tile = moe_prefill_tile,
+             .shortcut_overlap = options.overlap,
+-            .reserved0 = rebalance | (shard << 1) | (stage << 2) | (batch_verify << 3),
++            .reserved0 = rebalance | (shard << 1) | (stage << 2) | (batch_verify << 3) | (group_kv << 4),
+             .fast_paths = tp_comm.pathFlags(.{
+                 effective_fp8, ar2_overlap != 0, startup != 0, ar_fp8 != 0,
+                 gdp_wy != 0, gdp_fused != 0, stream_prio != 0, moe_mxfp8 != 0,
+@@ -574,6 +577,7 @@ pub const Engine = struct {
+             .mtp_enabled = mtp_enabled,
+             .shared_mtp_cap = shared_cap,
+             .batch_verify = batch_verify != 0,
++            .group_kv = group_kv != 0,
+             .kv_shard = shard != 0,
+             .prefill_stage = stage != 0,
+             .dsa_nq = nq,
+@@ -719,7 +723,7 @@ pub const Engine = struct {
+         self.prefix = try prefix_mod.PrefixCache.init(&self);
+         self.prefix.exact_prompt = exact != 0;
+         self.draft_confirm = confirm != 0;
+-        std.debug.print("[verify] batch={d}\n", .{batch_verify});
++        std.debug.print("[P25] batch_verify={d} group_kv={d} profile={d}\n", .{ batch_verify, group_kv, profile_prefill });
+         self.profile_draft = profile != 0 and tp.rank == 0;
+         self.profile_prefill = profile_prefill;
+         if (profile_prefill == 2) {
+@@ -1833,12 +1837,14 @@ pub const Engine = struct {
+             const dim_i: usize = self.cfg.dsa.head_dim;
+             const view = if (owns) mp.region(self.prefill_slot * self.max_seq, dim_k, dim_i) else self.stage_pool;
+             const t_stage = self.profBegin();
+-            try self.comm.broadcastWords(self.stream, view.k_pool, off * dim_k, owner);
+-            try self.comm.broadcastWords(self.stream, view.v_pool, off * dim_k, owner);
+-            try self.comm.broadcastWords(self.stream, view.k_idx_pool, off * dim_i, owner);
+-            try self.comm.broadcastWords(self.stream, view.ks_pool, off * 4, owner);
+-            try self.comm.broadcastWords(self.stream, view.vs_pool, off * 4, owner);
+-            try self.comm.broadcastWords(self.stream, view.ks_idx_pool, off * 4, owner);
++            try self.comm.broadcastKv(self.stream, owner, self.group_kv, .{
++                .{ .ptr = view.k_pool, .bytes = off * dim_k },
++                .{ .ptr = view.v_pool, .bytes = off * dim_k },
++                .{ .ptr = view.k_idx_pool, .bytes = off * dim_i },
++                .{ .ptr = view.ks_pool, .bytes = off * 4 },
++                .{ .ptr = view.vs_pool, .bytes = off * 4 },
++                .{ .ptr = view.ks_idx_pool, .bytes = off * 4 },
++            });
+             self.profEnd(&self.prof.kv_stage_ns, t_stage);
+             try self.writeOwnedKv(m, &view, self.stage_ids, B, dim, hd, run_topk, single_slot);
+             try self.attendOwned(&view, self.stage_ids, B, hd, loc_mqa_h, run_topk, self.mqa_q);
+diff --git a/p25/src/src/families/mistral5/tp_comm.zig b/p25/src/src/families/mistral5/tp_comm.zig
+index 5a2f065..5bf32b8 100644
+--- a/p25/src/src/families/mistral5/tp_comm.zig
++++ b/p25/src/src/families/mistral5/tp_comm.zig
+@@ -519,13 +519,34 @@ pub const TpComm = struct {
+ 
+     /// AllGathers `local_count` BF16 elements per rank into `global_ptr` (`[rank0_slice | rank1_slice]`).
+     // In-place broadcast on the model stream preserves BF16 bit patterns, including signed zero.
+-    pub fn broadcastWords(self: *TpComm, stream: CUstream, ptr: CUdeviceptr, bytes: usize, root: u32) !void {
++    pub const KvRegion = struct { ptr: CUdeviceptr, bytes: usize };
++
++    /// Six in-place broadcasts on the compute stream. Validate everything
++    /// before opening the group and always close it on an enqueue error.
++    pub fn broadcastKv(self: *TpComm, stream: CUstream, root: u32, grouped: bool, regions: [6]KvRegion) !void {
+         if (self.backend != .nccl or self.tp.size != 2 or root >= 2) return error.RequireTwoNcclRanks;
+-        if (bytes == 0) return;
+-        if (ptr == 0 or bytes % 4 != 0) return error.BadKvRegion;
+-        const n = &self.nccl.?;
+-        if (n.ncclBroadcast(ptr, ptr, bytes / 4, NCCL_INT32, @intCast(root), n.comm, stream) != 0)
+-            return error.NcclBroadcastFailed;
++        const n = &(self.nccl orelse return error.RequireTwoNcclRanks);
++        try enqueueKv(n, stream, root, grouped, regions);
++    }
++
++    fn enqueueKv(n: anytype, stream: CUstream, root: u32, grouped: bool, regions: [6]KvRegion) !void {
++        if (regions[0].bytes == 0) {
++            for (regions) |r| if (r.bytes != 0) return error.BadKvRegion;
++            return;
++        }
++        for (regions) |r| {
++            if (r.ptr == 0 or r.bytes == 0 or r.bytes % 4 != 0) return error.BadKvRegion;
++        }
++        if (grouped and n.ncclGroupStart() != 0) return error.NcclGroupFailed;
++        var failed = false;
++        for (regions) |r| {
++            if (n.ncclBroadcast(r.ptr, r.ptr, r.bytes / 4, NCCL_INT32, @intCast(root), n.comm, stream) != 0) {
++                failed = true;
++                break;
++            }
++        }
++        if (grouped and n.ncclGroupEnd() != 0) return error.NcclGroupFailed;
++        if (failed) return error.NcclBroadcastFailed;
+     }
+ 
+     pub fn broadcastMqa(self: *TpComm, stream: CUstream, ptr: CUdeviceptr, count: usize, root: u32) !void {
+@@ -974,3 +995,47 @@ test "fast path flags are distinct and keep the extension at 16 bytes" {
+         try std.testing.expectEqual(@as(u16, 1) << @intCast(i), pathFlags(bits));
+     }
+ }
++
++test "grouped KV preserves broadcast order and unwinds failed enqueues" {
++    const Stub = struct {
++        comm: NcclComm = null,
++        starts: usize = 0,
++        ends: usize = 0,
++        sent: usize = 0,
++        fail: usize = 0,
++
++        fn ncclGroupStart(self: *@This()) c_int {
++            self.starts += 1;
++            return 0;
++        }
++
++        fn ncclGroupEnd(self: *@This()) c_int {
++            self.ends += 1;
++            return 0;
++        }
++
++        fn ncclBroadcast(self: *@This(), src: CUdeviceptr, dst: CUdeviceptr, count: usize, dtype: c_int, root: c_int, _: NcclComm, _: CUstream) c_int {
++            self.sent += 1;
++            return @intFromBool(self.fail == self.sent or src != dst or dst != self.sent * 4 or count != self.sent or dtype != NCCL_INT32 or root != 1);
++        }
++    };
++    var regions: [6]TpComm.KvRegion = @splat(.{ .ptr = 0, .bytes = 0 });
++    var n = Stub{};
++    try TpComm.enqueueKv(&n, null, 1, true, regions);
++    try std.testing.expectEqual(0, n.starts);
++    for (&regions, 1..) |*r, i| r.* = .{ .ptr = i * 4, .bytes = i * 4 };
++    for ([_]bool{ false, true }) |group| {
++        n = .{};
++        try TpComm.enqueueKv(&n, null, 1, group, regions);
++        try std.testing.expectEqual(6, n.sent);
++        try std.testing.expectEqual(@as(usize, @intFromBool(group)), n.starts);
++        try std.testing.expectEqual(n.starts, n.ends);
++    }
++    n = .{ .fail = 3 };
++    try std.testing.expectError(error.NcclBroadcastFailed, TpComm.enqueueKv(&n, null, 1, true, regions));
++    try std.testing.expectEqual(1, n.ends);
++    regions[5].bytes = 3;
++    n = .{};
++    try std.testing.expectError(error.BadKvRegion, TpComm.enqueueKv(&n, null, 1, true, regions));
++    try std.testing.expectEqual(0, n.starts);
++}

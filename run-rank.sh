@@ -31,12 +31,13 @@ fi
 [[ "$PREFILL_CHUNK" =~ ^(4096|6144|8192|12288)$ && "$PREFILL_CACHE" =~ ^[01]$ ]]
 # Preserve legacy Docker identifiers so existing deployments can stop and restart safely.
 [[ "$(cat runtime/ENGINE)" == "$ENGINE" ]] || { echo 'Engine mismatch. Rebuild and sync both ranks.' >&2; exit 1; }
-# A stale P25 executable would silently ignore a cache size override.
-if ! grep -aqF TF_M5_BATCH_VERIFY runtime/mistral5-server-tp2.dual; then
-    echo 'P25 batched verification support missing. Rebuild the engine and sync both ranks.' >&2
+# Do not silently accept flags with an older executable.
+if ! grep -aqF TF_M5_GROUP_KV runtime/mistral5-server-tp2.dual; then
+    echo 'P25 staging support missing. Rebuild the engine and sync both ranks.' >&2
     exit 1
 fi
-fast=(-e TF_M5_BATCH_VERIFY="$BATCH_VERIFY"
+fast=(-e TF_M5_GROUP_KV="$GROUP_KV"
+      -e TF_M5_BATCH_VERIFY="$BATCH_VERIFY"
       -e TF_M5_PROFILE_PREFILL="$((2 * P25_PROFILE))"
       -e TF_M5_PROJECTION_CACHE_MIB="$PROJECTION_CACHE_MIB"
       -e TF_M5_SHORTCUT_OVERLAP=3 -e TF_M5_MOE_MXFP8=1 -e TF_M5_WIDE_BF16=1

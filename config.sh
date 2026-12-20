@@ -54,6 +54,11 @@ case "$PROJECTION_CACHE_MIB" in
     1024|1536|2048) ;;
     *) echo 'PROJECTION_CACHE_MIB must be 1024, 1536 or 2048 on P25.' >&2; return 1 ;;
 esac
+GROUP_KV=${GROUP_KV:-$PREFILL_STAGE}
+if [[ ! "$GROUP_KV" =~ ^[01]$ || ( "$GROUP_KV" == 1 && "$PREFILL_STAGE" != 1 ) ]]; then
+    echo 'GROUP_KV must be 0 or 1. Grouped transfers require PREFILL_STAGE=1.' >&2
+    return 1
+fi
 BATCH_VERIFY=${BATCH_VERIFY:-1}
 [[ "$BATCH_VERIFY" =~ ^[01]$ ]] || { echo 'BATCH_VERIFY must be 0 or 1.' >&2; return 1; }
 P25_PROFILE=${P25_PROFILE:-0}

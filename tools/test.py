@@ -37,6 +37,31 @@ class RecipeTests(unittest.TestCase):
                 else:
                     self.assertEqual(proc.stdout.strip(), f'{expected} 4 1048576 5 2 117')
 
+    def test_p25_controls(self):
+        with tempfile.TemporaryDirectory(dir='/tmp') as tmp:
+            shutil.copy(ROOT/'config.sh', tmp)
+            shutil.copy(ROOT/'local.sh.example', Path(tmp)/'local.sh')
+            env = dict(HOME=os.environ['HOME'], PATH=os.environ['PATH'], PROFILE='max-context')
+            for options, expected in [
+                ({}, '1 1 0'),
+                (dict(PROFILE='standard'), '1 0 0'),
+                (dict(BATCH_VERIFY='0', GROUP_KV='0', P25_PROFILE='1'), '0 0 1'),
+                (dict(PROFILE='standard', GROUP_KV='1'), None),
+                (dict(PREFILL_STAGE='0', GROUP_KV='1'), None),
+                (dict(BATCH_VERIFY='true'), None),
+                (dict(GROUP_KV='2'), None),
+                (dict(P25_PROFILE='yes'), None),
+            ]:
+                with self.subTest(options=options):
+                    proc = subprocess.run(['bash', '-euc', 'source ./config.sh; '
+                        'echo "$BATCH_VERIFY $GROUP_KV $P25_PROFILE"'],
+                        cwd=tmp, env=env | options, text=True, capture_output=True)
+                    if expected is None:
+                        self.assertNotEqual(proc.returncode, 0)
+                    else:
+                        self.assertEqual(proc.returncode, 0, proc.stderr)
+                        self.assertEqual(proc.stdout.strip(), expected)
+
     def test_health(self):
         status = dict(status='ok', warming=False, model=bench.MODEL,
                       lanes=4, context_length=524288, pool_tokens=2097152)
