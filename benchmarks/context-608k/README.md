@@ -13,7 +13,9 @@ python3 tools/check_context.py --seed 71153
 
 To return to the standard profile, run `./stop.sh` followed by `./start.sh` with the default configuration.
 
-## Memory per Spark
+## Memory per Spark with replicated KV
+
+The following estimates apply when `KV_SHARD=0`. See [the sharded profile](../kv-sharding/README.md) for the separate 1M implementation.
 
 The engine allocates a full copy of the FP8 keys, values, scales and sparse index on each rank. Twelve sparse attention layers and one MTP layer each use 652 bytes per token on each Spark. The two copies represent the same positions. The model's maximum position count alone does not determine how many slots fit.
 

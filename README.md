@@ -1,6 +1,6 @@
 # NemoChonk Flash 422B on two DGX Sparks
 
-Serve **NemoChonk-Flash-422B-A24B-Preview** with four independent 512K sessions over a direct ConnectX-7 link. This experimental recipe combines [MiaAI Lab’s 3.0 bpw EXL3 checkpoint](https://huggingface.co/Mia-AiLab/NemoChonk-Flash-422B-A24B-Preview-EXL3-3.0bpw), the [original Mistral MTP head](https://huggingface.co/mistralai/NemoChonk-Flash-422B-A24B-Preview) and a patched build of [Alexbob0’s P24 TensorFold engine](https://github.com/Alexbob0/mistral-5-flash-nemochonk-422b-2x-spark/tree/c37230ecdecabd834ff196c5a41b787caee57e8b).
+Serve **NemoChonk-Flash-422B-A24B-Preview** with four independent sessions over a direct ConnectX-7 link. The default is 512K per slot. [Experimental KV sharding](benchmarks/kv-sharding/README.md) enables 1M per slot. This experimental recipe combines [MiaAI Lab’s 3.0 bpw EXL3 checkpoint](https://huggingface.co/Mia-AiLab/NemoChonk-Flash-422B-A24B-Preview-EXL3-3.0bpw), the [original Mistral MTP head](https://huggingface.co/mistralai/NemoChonk-Flash-422B-A24B-Preview) and a patched build of [Alexbob0’s P24 TensorFold engine](https://github.com/Alexbob0/mistral-5-flash-nemochonk-422b-2x-spark/tree/c37230ecdecabd834ff196c5a41b787caee57e8b).
 
 | Setting | Default |
 |---|---|
@@ -14,6 +14,20 @@ Serve **NemoChonk-Flash-422B-A24B-Preview** with four independent 512K sessions 
 The per-session limit includes input and output. One request cannot borrow the other slots. The default profile was tested with four simultaneous 128K prompts. An [optional 608K profile](benchmarks/context-608k/README.md) provides 622,592 tokens per slot (2,490,368 total). Both profiles use four fixed slots. Four completely full slots have yet to be tested.
 
 With both ranks stopped, use `CONTEXT=622592 ./start.sh` for the larger profile. It requires at least 117 GiB available on each Spark. Use `./start.sh` without that override to return to 512K. Pass `--context 622592` to `tools/bench.py` when testing the larger profile.
+
+## Four 1M slots with KV sharding
+
+After setup, stop the running recipe with `./stop.sh`. With at least **117 GiB available per Spark**, run the following from the head.
+
+```bash
+KV_SHARD=1 CONTEXT=1048576 ./start.sh
+source ./config.sh
+curl -fsS "http://$API_HOST:$PORT/health" | python3 tools/health.py --context 1048576
+```
+
+Check both rank logs for `sharded=true trunk_pools=6 replicated_mtp=true`. The server allocates 4,194,304 tokens total across four **fixed** slots. Each limit includes the prompt, reasoning and answer. Sharding gives each rank six of the twelve sparse layers and a copy of the draft cache. It adds communication and can increase the cost of a cold prompt.
+
+To persist this profile, uncomment the pair of overrides in `local.sh` and sync that file to the worker as described below. To return to the baseline for one launch, stop the recipe and run `KV_SHARD=0 CONTEXT=524288 PREFILL_LATENCY=0 ./start.sh`. All profiles retain the startup reserve and both watchdog thresholds. See [testing limits, accuracy and timing](benchmarks/kv-sharding/README.md) before using this profile.
 
 ## Before you start
 
@@ -65,7 +79,7 @@ With both ranks stopped, use `PREFILL_LATENCY=1 ./start.sh` to try it for one la
 
 During concurrent cold prefills the optional policy favors the shortest remaining uncached prompt for three chunks, then gives the next waiting slot a turn in rotating order. It gives active streams up to seven additional decode rounds between expensive chunks. This may reduce mean time to first token (TTFT) at the expense of the last prompt’s wait. It does not reduce the work for a single cold prompt.
 
-In a **CPU scheduler simulation**, four equal 128K prompts took 88 chunks in either policy. Mean completion moved from 86.5 to 58.75 chunks. The simulation excludes GPU timing and decode cost. The option is off by default pending a live two-rank comparison.
+In a **CPU scheduler simulation**, four equal 128K prompts took 88 chunks in either policy. Mean completion moved from 86.5 to 58.75 chunks. The simulation excludes GPU timing and decode cost. The option is off by default. The [live comparison](benchmarks/kv-sharding/README.md) used the optimized sharded engine with this policy enabled.
 
 ## Grouped EXL3 decode
 
@@ -141,7 +155,8 @@ For an uncached trial choose a new `--seed` or restart first. Inspect `prompt_to
 
 ## Provenance and validation
 
-- [P24](https://github.com/Alexbob0/mistral-5-flash-nemochonk-422b-2x-spark) builds on [TensorFold](https://github.com/ashhart/TensorFold) and [David Kinnes’ fork](https://github.com/davidkinnes/TensorFold). The first patch adds concurrent native speculation, slot-local rollback, wider EXL3 verification, sparse attention changes, explicit listener binding and updated resource estimates. It draws on TensorFold [#10647](https://github.com/ashhart/TensorFold/pull/10647) and [#10746](https://github.com/ashhart/TensorFold/pull/10746). The second patch adds the optional scheduler and its tests. The third patch implements Tensor Core sparse index scoring and cutoff correction for the P24 prefill path.
+- [P24](https://github.com/Alexbob0/mistral-5-flash-nemochonk-422b-2x-spark) builds on [TensorFold](https://github.com/ashhart/TensorFold) and [David Kinnes’ fork](https://github.com/davidkinnes/TensorFold). The first patch adds concurrent native speculation, slot-local rollback, wider EXL3 verification, sparse attention changes, explicit listener binding and updated resource estimates. It draws on TensorFold [#10647](https://github.com/ashhart/TensorFold/pull/10647) and [#10746](https://github.com/ashhart/TensorFold/pull/10746). The second patch adds the optional scheduler and its tests. The third patch implements Tensor Core sparse index scoring and cutoff correction for the P24 prefill path. Patches 4 and 5 target expert prefill and grouped decode. Patches 6 through 8 add KV sharding, paired selection and short verification graphs. Patch 9 avoids evicting a recent conversation when no idle slot offers a reusable state. The optional single-graph patch is applied last only when explicitly enabled.
 - [MiaAI Lab](https://github.com/MiaAI-Lab/DeepSeek-V4.1-Flash-1214-2x-DGX-Sparks) provided the watchdog and the toolchain reference. See [NOTICE](NOTICE), [upstream notices](attribution/) and [third-party credits](THIRD_PARTY_NOTICES.md).
-- The pinned build and host tests were exercised using an existing CUDA 13.3 / Zig 0.17.0 toolchain image. Both rank manifests matched the reference installation, and the Tensor Core build preserved all 152 existing executable CUDA sections while adding three new kernels. Both hosts passed the read-only preflight. A completely fresh Docker build, automatic initial deployment and experimental scheduler still need end-to-end validation.
+- P24 is a separate engine fork. The checkout pins its own commit even when a newer upstream TensorFold tag appears. Both ranks used a freshly built Docker image and matching artifacts. The sharded deployment reused verified local weights and the native MTP pack. A download from an empty cache remains untested in this run.
+- Run `python3 tools/test.py` for offline profile checks. The CI workflow also applies every patch, including the optional one, to a clean tree at the pinned revision. Kernel correctness and server timing require real GPUs.
 - Recipe and patches are distributed under [Apache-2.0](LICENSE), subject to retained third-party notices. Model weights, tokenizer and containers have their own terms and are fetched separately.
