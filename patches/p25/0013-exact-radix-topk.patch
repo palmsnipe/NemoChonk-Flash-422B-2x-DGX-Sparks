@@ -1,0 +1,112 @@
+diff --git a/p25/src/kernels/cuda/mistral5_dsa.cuh b/p25/src/kernels/cuda/mistral5_dsa.cuh
+index f318dc1..70bc2c6 100644
+--- a/p25/src/kernels/cuda/mistral5_dsa.cuh
++++ b/p25/src/kernels/cuda/mistral5_dsa.cuh
+@@ -1,6 +1,6 @@
+ // Mistral 5 Flash DeepSeek Sparse Attention (DSA) Lightning Indexer CUDA kernels.
+-// Supports up to 1M context with 0-spill sm_121 compilation, CUDA Graph capture safety,
+-// and 100% deterministic TP=2 Top-K selection via 4-pass 8-bit Radix Select + recency tie-break.
++// Supports up to 1M context with sm_121 compilation, CUDA Graph capture safety,
++// and 100% deterministic TP=2 Top-K selection via three-pass 12/12/8-bit radix selection + recency tie-break.
+ #pragma once
+ 
+ #include <cuda_bf16.h>
+@@ -467,7 +467,7 @@ __device__ __forceinline__ uint32_t ml5_f32_to_ordered_u32(float f) {
+   return (u & 0x80000000u) ? ~u : (u | 0x80000000u);
+ }
+ 
+-// Exact deterministic Top-K selection over causal scores[0..pos] via 4-pass 8-bit Radix Select.
++// Exact deterministic Top-K selection over causal scores[0..pos] via three-pass 12/12/8-bit radix selection.
+ // Tie-breaks strictly by recency (largest t first), guaranteeing bit-identical Top-K across TP ranks.
+ // Early-exits when pos < topk (CUDA Graph safe).
+ // Grid: (row_cnt, 1, 1), Block: 512 (16 warps).
+@@ -488,7 +488,7 @@ __global__ void __launch_bounds__(512) tf_ml5_dsa_topk_select(
+   const float* scores = scores_in + (int64_t)r_local * max_seq;
+   int32_t* out = topk_out + (int64_t)r * topk;
+ 
+-  __shared__ uint32_t s_hist[2048];
++  __shared__ uint32_t s_hist[4096];
+   __shared__ uint32_t s_prefix;
+   __shared__ uint32_t s_rem;
+   __shared__ uint32_t s_warp_cnt[16];
+@@ -499,11 +499,15 @@ __global__ void __launch_bounds__(512) tf_ml5_dsa_topk_select(
+   uint32_t mask = 0u;
+   uint32_t rem = (uint32_t)topk;
+ 
+-  // Wider radix bins inspired by TensorFold v1.4.7, PR #10647.
++  // In the second pass pack a count and the sum of the remaining low bits
++  // into one unsigned atomic. At most 2^20 keys, so no count carry.
++  // The sum wraps, but we only use it for a singleton winning bin.
++  // For collisions keep the full third pass, including all ties.
++  constexpr uint32_t count_mask = (1u << 24) - 1;
+   // Keep all 32 key bits and the original deterministic emission below.
+   for (int pass = 0; pass < 3; ++pass) {
+-    const int shift = pass == 0 ? 21 : (pass == 1 ? 10 : 0);
+-    const uint32_t bins = pass == 2 ? 1024u : 2048u;
++    const int shift = pass == 0 ? 20 : (pass == 1 ? 8 : 0);
++    const uint32_t bins = pass == 2 ? 256u : 4096u;
+     const uint32_t digit_mask = bins - 1;
+     for (uint32_t bin = tid; bin < bins; bin += 512) s_hist[bin] = 0;
+     __syncthreads();
+@@ -520,20 +524,28 @@ __global__ void __launch_bounds__(512) tf_ml5_dsa_topk_select(
+ #pragma unroll
+       for (int k = 0; k < 4; ++k) {
+         const uint32_t key = keys[k];
+-        if ((key & mask) == prefix) atomicAdd(&s_hist[(key >> shift) & digit_mask], 1u);
++        if ((key & mask) == prefix) {
++          const uint32_t increment = pass == 1 ? (1u | (key << 24)) : 1u;
++          atomicAdd(&s_hist[(key >> shift) & digit_mask], increment);
++        }
+       }
+     }
+     for (int j = 4 * n4 + tid; j <= pos; j += 512) {
+       const uint32_t key = ml5_f32_to_ordered_u32(__ldg(scores + j));
+-      if ((key & mask) == prefix) atomicAdd(&s_hist[(key >> shift) & digit_mask], 1u);
++      if ((key & mask) == prefix) {
++        const uint32_t increment = pass == 1 ? (1u | (key << 24)) : 1u;
++        atomicAdd(&s_hist[(key >> shift) & digit_mask], increment);
++      }
+     }
+     __syncthreads();
+ 
+-    // Each thread searches a descending group of 2 or 4 bins.
+-    const uint32_t per_thread = bins / 512;
++    // Each thread searches a descending group of up to 8 bins.
++    const uint32_t per_thread = (bins + 511) / 512;
+     const uint32_t hi = bins - 1u - tid * per_thread;
+     uint32_t count = 0;
+-    for (uint32_t j = 0; j < per_thread; ++j) count += s_hist[hi - j];
++    if (tid * per_thread < bins) {
++      for (uint32_t j = 0; j < per_thread; ++j) count += s_hist[hi - j] & count_mask;
++    }
+     uint32_t scan = count;
+     for (int offset = 1; offset < 32; offset *= 2) {
+       const uint32_t prev = __shfl_up_sync(0xffffffffu, scan, offset);
+@@ -545,10 +557,15 @@ __global__ void __launch_bounds__(512) tf_ml5_dsa_topk_select(
+     for (int w = 0; w < warp; ++w) before += s_warp_cnt[w];
+     if (before < rem && before + count >= rem) {
+       for (uint32_t j = 0; j < per_thread; ++j) {
+-        const uint32_t value = s_hist[hi - j];
++        const uint32_t bin = s_hist[hi - j];
++        const uint32_t value = bin & count_mask;
+         if (before + value >= rem) {
+           s_prefix = prefix | ((hi - j) << shift);
+           s_rem = rem - before;
++          if (pass == 1 && value == 1) {
++            s_prefix |= bin >> 24;
++            s_rem = 0;  // Uniform early exit. One threshold key is owed.
++          }
+           break;
+         }
+         before += value;
+@@ -557,6 +574,10 @@ __global__ void __launch_bounds__(512) tf_ml5_dsa_topk_select(
+     __syncthreads();
+     prefix = s_prefix;
+     rem = s_rem;
++    if (!rem) {
++      rem = 1;
++      break;
++    }
+     mask |= digit_mask << shift;
+     __syncthreads();
+   }

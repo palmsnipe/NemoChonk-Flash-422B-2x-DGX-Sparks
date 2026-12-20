@@ -4,6 +4,7 @@
 #include <cuda_runtime.h>
 #include <algorithm>
 #include <cstdio>
+#include <cstring>
 #include <cstdlib>
 #include <numeric>
 #include <random>
@@ -40,13 +41,19 @@ int main(int argc, char** argv){
     cudaEvent_t start,end;
     CHECK(cudaEventCreate(&start)); CHECK(cudaEventCreate(&end));
     std::puts("case,length,rows,build,mismatches,median_us");
-    for(int mode=0;mode<4;++mode){
+    for(int mode=0;mode<5;++mode){
         for(auto& x:data){
             const unsigned z=rng();
+            if(mode==4){
+                // Raw IEEE bits include both signs, subnormals and nonfinite values.
+                static_assert(sizeof(z)==sizeof(x));
+                std::memcpy(&x,&z,sizeof(x));
+                continue;
+            }
             x=mode==0 ? int(z)*1e-8f : mode==1 ? float(z%8) : mode==2 ? 0.0f : 1.f+float(z%4)*1e-6f;
         }
         CHECK(cudaMemcpy(scores,data.data(),data.size()*sizeof(float),cudaMemcpyHostToDevice));
-        for(int n:{2112,4097,8193,32768,131072,524287,622592,1048576}){
+        for(int n:{2112,4097,8193,32768,131072,262144,524288,524287,622592,1048576}){
             for(int i=0;i<rows;++i) pos[i]=n-rows+i;
             CHECK(cudaMemcpy(positions+offset,pos.data(),rows*sizeof(int),cudaMemcpyHostToDevice));
             std::vector<std::vector<float>> times(builds);
