@@ -25,7 +25,7 @@ class RecipeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(dir='/tmp') as tmp:
             shutil.copy(ROOT/'config.sh', tmp)
             shutil.copy(ROOT/'local.sh.example', Path(tmp)/'local.sh')
-            for engine, spec, expected in [('p24','0','0'), ('p25','1','1'),
+            for engine, spec, expected in [('p24','0',None), ('p25','1','1'),
                                            ('p25','0','1'), ('p25','2',None), ('bogus','1',None)]:
                 env = dict(os.environ, ENGINE=engine, SAMPLED_TOPP_SPEC=spec, CONTEXT='1048576',
                            KV_SHARD='1', PREFILL_STAGE='1')
@@ -73,7 +73,7 @@ class RecipeTests(unittest.TestCase):
                 (dict(PROFILE='max-context', PROJECTION_CACHE_MIB='2048'), '1 1048576 1 117 1 2048'),
                 (dict(PROFILE='performance', PREFILL_STAGE='0', PROJECTION_CACHE_MIB='1024'), '1 524288 1 117 0 1024'),
                 (dict(PROFILE='mistyped'), None),
-                (dict(ENGINE='p24', PROJECTION_CACHE_MIB='1536'), None),
+                (dict(MTP_SINGLE_GRAPH='1'), None),
                 (dict(PROFILE='standard', PREFILL_STAGE='1'), None),
             ]
             for value in ('', '1.5', '-1', '0', '1025', '1024 ', '3072', '1+1'):

@@ -1,6 +1,6 @@
 # Grouped EXL3 decode on two DGX Sparks
 
-The [fifth patch](../../patches/0005-grouped-exl3-decode.patch) changes the 3-bit weight loader used by the grouped W1 and W2 kernels with the recipe’s L2 profile. Each packed 16×16 tile has 24 words. Adjacent lanes use overlapping word pairs. The loader allows the read-only cache to serve these overlaps and handles the last word with an explicit wrap. The trellis decoder, MMA layout, rotation, activation, FP32 reductions and expert routing are unchanged. Both deployments used the same server executable and model checkpoint. The optional single-graph MTP experiment was **off** for both.
+The [fifth patch](https://github.com/palmsnipe/NemoChonk-Flash-422B-2x-DGX-Sparks/blob/7b9ad913c7a17dca5836c1c52b60e81e47fac4dd/patches/0005-grouped-exl3-decode.patch) changes the 3-bit weight loader used by the grouped W1 and W2 kernels with the recipe’s L2 profile. Each packed 16×16 tile has 24 words. Adjacent lanes use overlapping word pairs. The loader allows the read-only cache to serve these overlaps and handles the last word with an explicit wrap. The trellis decoder, MMA layout, rotation, activation, FP32 reductions and expert routing are unchanged. Both deployments used the same server executable and model checkpoint. The optional single-graph MTP experiment was **off** for both.
 
 ## Kernel timings
 

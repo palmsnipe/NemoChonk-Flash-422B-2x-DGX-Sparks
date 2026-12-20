@@ -8,16 +8,10 @@ if [[ "$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/runtime"}}{{
     exit 1
 fi
 # Keep ABI-matched Zig and CUDA changes together in a single build.
-case "$ENGINE:${MTP_SINGLE_GRAPH:-0}" in
-    p25:0) patch_list=("$PWD"/patches/p25/*.patch); builder=p25/rebuild.sh ;;
-    p24:0) patch_list=("$PWD"/patches/*.patch); builder=dual24/rebuild.sh ;;
-    p24:1) patch_list=("$PWD"/patches/*.patch "$PWD/patches/optional/0005-single-graph-mtp-gdp.patch"); builder=dual24/rebuild.sh ;;
-    *) echo 'MTP_SINGLE_GRAPH=1 requires ENGINE=p24.' >&2; exit 1 ;;
-esac
+patch_list=("$PWD"/patches/p25/*.patch)
+builder=p25/rebuild.sh
 upstream=https://github.com/Alexbob0/mistral-5-flash-nemochonk-422b-2x-spark.git
-pin=c37230ecdecabd834ff196c5a41b787caee57e8b
-p25_pin=2636cf95f71efe5b12626c76ec565d8f9774d731
-if [[ "$ENGINE" == p25 ]]; then pin=$p25_pin; fi
+pin=2636cf95f71efe5b12626c76ec565d8f9774d731
 mkdir -p build runtime logs
 dest=$(mktemp -d "$PWD/build/$ENGINE.XXXXXXXX")
 echo "Build tree $dest"

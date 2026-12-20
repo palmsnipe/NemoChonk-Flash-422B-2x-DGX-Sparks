@@ -15,7 +15,5 @@ GID_INDEX=3
 # Optional P25 projection cache size per Spark in MiB (1024, 1536 or 2048).
 # Leave unset for the profile default. Check available memory before raising.
 # PROJECTION_CACHE_MIB=${PROJECTION_CACHE_MIB:-1024}
-# P25 is the default. A different ENGINE requires a rebuild on the head and sync.
-# ENGINE=p25
 # Set to 0 to restore the old top-p gate for sampling. No rebuild needed.
 # SAMPLED_TOPP_SPEC=${SAMPLED_TOPP_SPEC:-1}

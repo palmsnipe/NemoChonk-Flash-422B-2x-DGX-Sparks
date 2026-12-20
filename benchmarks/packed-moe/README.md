@@ -1,6 +1,6 @@
 # Packed expert prefill on two DGX Sparks
 
-The [fourth recipe patch](../../patches/0004-packed-moe-prefill.patch) changes the two packed expert projections used during prefill. The baseline includes [Tensor Core sparse attention scoring](../tensor-core-dsa/README.md). Both runs used the same EXL3 3.0 bpw model, four slots of 524,288 tokens each, 2,097,152 FP8 KV tokens in total, TP=2, native MTP with two shared drafts, 6,144-token chunks, round-robin scheduling and no projection cache. Both used a 10 GiB startup reserve, a 5 GiB guard sustained for four seconds and a 2 GiB hard floor per Spark.
+The [fourth recipe patch](https://github.com/palmsnipe/NemoChonk-Flash-422B-2x-DGX-Sparks/blob/7b9ad913c7a17dca5836c1c52b60e81e47fac4dd/patches/0004-packed-moe-prefill.patch) changes the two packed expert projections used during prefill. The baseline includes [Tensor Core sparse attention scoring](../tensor-core-dsa/README.md). Both runs used the same EXL3 3.0 bpw model, four slots of 524,288 tokens each, 2,097,152 FP8 KV tokens in total, TP=2, native MTP with two shared drafts, 6,144-token chunks, round-robin scheduling and no projection cache. Both used a 10 GiB startup reserve, a 5 GiB guard sustained for four seconds and a 2 GiB hard floor per Spark.
 
 ## Kernel measurements
 

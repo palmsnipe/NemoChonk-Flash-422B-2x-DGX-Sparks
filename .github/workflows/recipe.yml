@@ -4,9 +4,6 @@ permissions:
   contents: read
 jobs:
   host:
-    strategy:
-      matrix:
-        engine: [p24, p25]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -18,13 +15,8 @@ jobs:
       - name: Verify the patch series against the pinned engine
         run: |
           set -euo pipefail
-          if [[ "${{ matrix.engine }}" == p25 ]]; then
-            pin=$(sed -n 's/^p25_pin=//p' build.sh)
-            patches=("$PWD"/patches/p25/*.patch)
-          else
-            pin=$(sed -n 's/^pin=//p' build.sh)
-            patches=("$PWD"/patches/*.patch "$PWD"/patches/optional/*.patch)
-          fi
+          pin=$(sed -n 's/^pin=//p' build.sh)
+          patches=("$PWD"/patches/p25/*.patch)
           [[ "$pin" =~ ^[0-9a-f]{40}$ ]]
           dest=$(mktemp -d)
           git init -q "$dest"

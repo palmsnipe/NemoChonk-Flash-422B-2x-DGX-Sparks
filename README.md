@@ -39,7 +39,7 @@ For either sharded profile, look for `sharded=true trunk_pools=6 replicated_mtp=
 
 P25 stores dequantized FP8 projection weights for later prefill chunks. This cache is independent of prompt reuse and KV capacity. A larger cache consumes the extra memory **on each Spark**. A launch with `PROJECTION_CACHE_MIB=1536` uses 512 MiB more per rank than the 1 GiB default. Additional projections use scratch space once the cache fills.
 
-Upgrade both binaries once using the preparation steps below. For subsequent launches, set `PROJECTION_CACHE_MIB` to `1024`, `1536` or `2048` without rebuilding. P24 keeps this cache off. Keep the profile default until you measure the lowest available memory on the busier rank under load. Avoid increasing the cache if that leaves little margin above the 5 GiB watchdog.
+Upgrade both binaries once using the preparation steps below. For subsequent launches, set `PROJECTION_CACHE_MIB` to `1024`, `1536` or `2048` without rebuilding. Keep the profile default until you measure the lowest available memory on the busier rank under load. Avoid increasing the cache if that leaves little margin above the 5 GiB watchdog.
 
 ```bash
 # With both ranks stopped and enough headroom on each Spark
@@ -104,9 +104,9 @@ The default build applies the [four-slot patch](patches/p25/0001-four-slot-shard
 
 Sampled MTP now passes each request’s temperature, top-p and min-p to both drafting and verification. A single request uses the native sampled path. Two through four compatible streams use our shared verifier with up to two drafts per stream. Mixed greedy and sampled batches or requests with too little room for a full verification step use ordinary decoding. During active generation, incoming prefills run in slices up to 2,048 tokens to reduce stalls.
 
-Use the recipe launchers on both hosts. Bob’s standalone launcher selects two slots. Keep the existing container names for log access and shutdown. After an upgrade, run `./stop.sh`, then `./prepare.sh` and `./start.sh` from the head. The preparation step rebuilds and synchronizes both ranks, including the engine marker checked at launch. For troubleshooting, `SAMPLED_TOPP_SPEC=0 ./start.sh` restores the previous top-p gate on the next start. To return to P24, set `ENGINE=p24` in `local.sh` and repeat the stop, preparation and start steps.
+Use the recipe launchers on both hosts. Bob’s standalone launcher selects two slots. Keep the existing container names for log access and shutdown. After an upgrade, run `./stop.sh`, then `./prepare.sh` and `./start.sh` from the head. The preparation step rebuilds and synchronizes both ranks, including the engine marker checked at launch. For troubleshooting, `SAMPLED_TOPP_SPEC=0 ./start.sh` restores the previous top-p gate on the next start. The P25-only launcher retains the original Docker names for compatibility. Remove any legacy engine and single-graph overrides before upgrading.
 
-See [P25 measurements](benchmarks/p25/README.md) for tests on the sharded profile. The following optimization experiments record earlier P24 builds.
+See [P25 measurements](benchmarks/p25/README.md) and [cache sizing](benchmarks/projection-cache/README.md).
 
 ## Experimental lower-latency scheduling
 
@@ -116,77 +116,9 @@ During concurrent cold prefills the optional policy favors the shortest remainin
 
 In a **CPU scheduler simulation**, four equal 128K prompts took 88 chunks in either policy. Mean completion moved from 86.5 to 58.75 chunks. The simulation excludes GPU timing and decode cost. The option is off in the standard profile. The [live comparison](benchmarks/kv-sharding/README.md) used the optimized sharded engine with this policy enabled.
 
-## Grouped EXL3 decode
+## Historical experiments
 
-The [fifth patch](patches/0005-grouped-exl3-decode.patch) uses read-only caching for overlapping 3-bit weight loads in the grouped W1 and W2 kernels. It applies automatically. All 11 synthetic routing cases matched the original kernels bit for bit on both Sparks.
-
-| Concurrent requests | Previous aggregate decode | Updated aggregate decode | Change |
-|---:|---:|---:|---:|
-| 1 | 24.23 tok/s | 24.55 tok/s | +1.3% |
-| 2 | 42.23 tok/s | 44.31 tok/s | +4.9% |
-| 4 | 59.85 tok/s | 64.41 tok/s | +7.6% |
-
-These are medians of three cached waves with 128K tokens per client and 400 generated tokens each. Cold prefill took slightly longer in this run. See the [kernel measurements, timing ranges and test commands](benchmarks/grouped-decode/README.md).
-
-## Optional single-graph MTP and GDP rollback
-
-With `ENGINE=p24` in `local.sh` and both ranks stopped, `MTP_SINGLE_GRAPH=1 ./prepare.sh` builds the [experimental patch](patches/optional/0005-single-graph-mtp-gdp.patch) alongside the standard patches. The comparison below was measured before the grouped decode update. Start normally with `./start.sh`. Use `MTP_SINGLE_GRAPH=0 ./prepare.sh` on a stopped cluster to rebuild the default version. Changing the flag at startup has no effect.
-
-The candidate matched the original GPU decisions and recurrent state in the regression tests. At four concurrent 128K prompts, median aggregate decode measured **59.81 tok/s** versus **59.85 tok/s** on the standard build. The default build remains the better starting point. See the [side-by-side measurements and validation steps](benchmarks/graph-gdp/README.md).
-
-## Packed expert prefill
-
-The [fourth patch](patches/0004-packed-moe-prefill.patch) pads the shared-memory rows in the W1 and W2 projections and adjusts W1 loop unrolling. It applies automatically at build time. The attention scorer, KV layout, model weights and memory guards stay unchanged.
-
-With 128K tokens per request, the two-Spark system processed about **1,500 uncached tokens/s**. The comparison starts with the Tensor Core build described below. Each concurrency level had one cold wave and three cached repeats.
-
-| Streams | Mean cold time to first token | Time saved | Cached aggregate decode |
-|---:|---:|---:|---:|
-| 1 | 92.61 → 87.52 s | 5.5% | 25.52 tok/s |
-| 2 | 184.33 → 174.39 s | 5.4% | 41.25 tok/s |
-| 4 | 363.09 → 345.75 s | 4.8% | 60.13 tok/s |
-
-See the [kernel timings, validation and benchmark instructions](benchmarks/packed-moe/README.md) for the comparison with the previous build.
-
-## Tensor Core sparse attention scoring
-
-The third patch accelerates the attention indexer on full 64-row tiles of a single sequence during prefill, starting at 32,768 positions. The engine assigns eligible tiles to both ranks. Short prompts, partial tiles, mixed-slot verification and decode use the original kernels. No additional weight files, configuration or global GPU buffers are needed.
-
-The scorer uses BF16 Tensor Core operations with FP32 accumulation. A two-pass radix search estimates the cutoff for 2,048 keys. Scores close to the cutoff are recomputed in the original FP32 order before the existing selector handles ranking and ties. Raw scores can differ from the reference. The validation target is the ordered list of selected keys.
-
-Across both GB10s, 78 synthetic cases through 524,288 positions matched the reference on all 4,849,664 selected index positions. A separate comparison build ran both implementations on the same input tensors during a 128K prefill and recorded no differences across more than 2.4 billion index positions. Two retrieval prompts of 66,058 and 105,658 tokens returned the same codes. These checks cover the tested inputs. Even the original engine sometimes produces different free-form wording on repeated requests.
-
-### 128K prefill comparison
-
-With the standard scheduler and independent prompts, mean time to first token fell by roughly 6% in the Tensor Core run. The table compares one cold wave against an earlier baseline with identical seeds. Cached decode is the median of three repeated waves with 400 generated tokens per stream and full prompt reuse. The scoring change does not target decode.
-
-| Streams | Cold TTFT before → after | Cached aggregate decode before → after |
-|---:|---:|---:|
-| 1 | 98.38 → 92.61 s | 24.24 → 24.40 tok/s |
-| 2 | 196.66 → 184.33 s | 43.16 → 41.27 tok/s |
-| 4 | 386.04 → 363.09 s | 61.48 → 60.34 tok/s |
-
-See the [benchmark report and reproduction commands](benchmarks/tensor-core-dsa/README.md), [per-stream measurements](benchmarks/tensor-core-dsa/per-stream.csv) and [JSON summary](benchmarks/tensor-core-dsa/summary.json).
-
-## Earlier measurements and reproduction
-
-On the reference pair, four cold 128K requests took 391 s on average to first token. The engine processed 524,285 uncached tokens over about 393 s of prefill. The table uses repeated synthetic prompts with 100% reuse, three waves of 400 generated tokens per stream, temperature 1, top_p 1, min_p 0.005 and thinking enabled. TTFT includes the first nonempty reasoning or content event. Decode is total completion tokens divided by elapsed time from the first such event to the final stream ending.
-
-| Concurrent sessions | Median aggregate decode | Median cached TTFT |
-|---:|---:|---:|
-| 1 | 24.35 tok/s | 110 ms |
-| 2 | 42.05 tok/s | 160 ms |
-| 4 | 60.15 tok/s | 270 ms |
-
-The prior short-prompt four-stream median was 69.11 tok/s. These are observations from the reference deployment with the default policy. Different prompt content and acceptance rates will change results.
-
-```bash
-# Idle server only. Supply --base http://<LAN-IP>:8888 for LAN deployments.
-python3 tools/bench.py --long --tokens 12 4
-python3 tools/bench.py --long 1 2 4 4 2 1 2 1 4
-```
-
-For an uncached trial choose a new `--seed` or restart first. Inspect `prompt_tokens_cached_total` in the counters (zero deltas are omitted). A cold run can displace active histories. For mixed prompt timing use TTFT and server prefill counters separately, since staggered prefills can overlap decode.
+The [archived P24 recipe](https://github.com/palmsnipe/NemoChonk-Flash-422B-2x-DGX-Sparks/tree/7b9ad913c7a17dca5836c1c52b60e81e47fac4dd) retains its build instructions, CUDA experiments and optional patches. Earlier benchmark reports refer to that revision.
 
 ## Provenance and validation
 
@@ -194,6 +126,5 @@ For an uncached trial choose a new `--seed` or restart first. Inspect `prompt_to
 
 - [P24](https://github.com/Alexbob0/mistral-5-flash-nemochonk-422b-2x-spark) builds on [TensorFold](https://github.com/ashhart/TensorFold) and [David Kinnes’ fork](https://github.com/davidkinnes/TensorFold). The first patch adds concurrent native speculation, slot-local rollback, wider EXL3 verification, sparse attention changes, explicit listener binding and updated resource estimates. It draws on TensorFold [#10647](https://github.com/ashhart/TensorFold/pull/10647) and [#10746](https://github.com/ashhart/TensorFold/pull/10746). The second patch adds the optional scheduler and its tests. The third patch implements Tensor Core sparse index scoring and cutoff correction for the P24 prefill path. Patches 4 and 5 target expert prefill and grouped decode. Patches 6 through 8 add KV sharding, paired selection and short verification graphs. Patch 9 avoids evicting a recent conversation when no idle slot offers a reusable state. Patch 10 lets both GPUs process large prefill chunks with a temporary copy of one layer’s history. The optional single-graph patch is applied last only when explicitly enabled.
 - [MiaAI Lab](https://github.com/MiaAI-Lab/DeepSeek-V4.1-Flash-1214-2x-DGX-Sparks) provided the watchdog and the toolchain reference. See [NOTICE](NOTICE), [upstream notices](attribution/) and [third-party credits](THIRD_PARTY_NOTICES.md).
-- P24 is a separate engine fork. The checkout pins its own commit even when a newer upstream TensorFold tag appears. Both ranks used a freshly built Docker image and matching artifacts. The sharded deployment reused verified local weights and the native MTP pack. A download from an empty cache remains untested in this run.
-- Run `python3 tools/test.py` for offline profile checks. The CI workflow also applies every patch, including the optional one, to a clean tree at the pinned revision. Kernel correctness and server timing require real GPUs.
+- Run `python3 tools/test.py` for offline profile checks. The CI workflow also applies every P25 patch to a clean tree at the pinned revision. Kernel correctness and server timing require real GPUs.
 - Recipe and patches are distributed under [Apache-2.0](LICENSE), subject to retained third-party notices. Model weights, tokenizer and containers have their own terms and are fetched separately.

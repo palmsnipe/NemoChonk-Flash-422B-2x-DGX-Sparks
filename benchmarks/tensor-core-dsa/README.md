@@ -32,7 +32,7 @@ The new path runs on full 64-row prefill tiles from one slot when the tile ends 
 
 ## Reproduce the workload
 
-The [third patch](../../patches/0003-tensor-core-dsa.patch) adds the scoring path to the pinned P24 engine. Both runs used the standard scheduler, with the optional latency policy disabled. The baseline used the engine before this patch. Use the same checkpoint and build flags for both runs.
+The [third patch](https://github.com/palmsnipe/NemoChonk-Flash-422B-2x-DGX-Sparks/blob/7b9ad913c7a17dca5836c1c52b60e81e47fac4dd/patches/0003-tensor-core-dsa.patch) adds the scoring path to the pinned P24 engine. Both runs used the standard scheduler, with the optional latency policy disabled. The baseline used the engine before this patch. Use the same checkpoint and build flags for both runs.
 
 From the recipe root, run the [benchmark client](../../tools/bench.py) against an idle server. Change the base URL if the server is bound to a LAN address. Start with a fresh prompt cache on each build. The benchmark can displace existing prompt histories.
 

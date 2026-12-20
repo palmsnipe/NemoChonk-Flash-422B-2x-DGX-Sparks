@@ -1,6 +1,6 @@
 # Single-graph speculation and batched GDP rollback
 
-This optional [patch](../../patches/optional/0005-single-graph-mtp-gdp.patch) is applied after the four standard recipe patches. The original engine already fuses GDP convolution, recurrence and snapshots, and captures fixed-depth greedy solo speculation. The changes focus on the remaining host work and memory traffic.
+This optional [patch](https://github.com/palmsnipe/NemoChonk-Flash-422B-2x-DGX-Sparks/blob/7b9ad913c7a17dca5836c1c52b60e81e47fac4dd/patches/optional/0005-single-graph-mtp-gdp.patch) is applied after the four standard recipe patches. The original engine already fuses GDP convolution, recurrence and snapshots, and captures fixed-depth greedy solo speculation. The changes focus on the remaining host work and memory traffic.
 
 * For eligible sampled requests, one CUDA graph runs all draft steps, target verification and rejection sampling. Temperatures, probability thresholds and seeds are uploaded for each round. Draft logits stay in step-major order and a verifier block handles each sequence. The GPU reads the same draft IDs and seeds as in the original path.
 * Shared greedy rounds also capture drafting and target verification. CPU acceptance remains intact for greedy rounds. Short and long attention paths use separate graphs. The adaptive greedy and suffix paths continue to use their original logic.

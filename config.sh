@@ -40,25 +40,19 @@ MTP=1
 SHARED_MTP_DEPTH=2
 PREFILL_CHUNK=6144
 ENGINE=${ENGINE:-p25}
-case "$ENGINE" in
-    p25)
-        PREFILL_CACHE=1
-        if [[ "${PROFILE:-}" == performance ]]; then
-            PROJECTION_CACHE_MIB=${PROJECTION_CACHE_MIB-2048}
-        else
-            PROJECTION_CACHE_MIB=${PROJECTION_CACHE_MIB-1024}
-        fi
-        case "$PROJECTION_CACHE_MIB" in
-            1024|1536|2048) ;;
-            *) echo 'PROJECTION_CACHE_MIB must be 1024, 1536 or 2048 on P25.' >&2; return 1 ;;
-        esac
-        ;;
-    p24)
-        [[ "${PROJECTION_CACHE_MIB-0}" == 0 ]] || { echo 'Projection caching requires P25.' >&2; return 1; }
-        PREFILL_CACHE=0
-        PROJECTION_CACHE_MIB=0
-        ;;
-    *) echo 'ENGINE must be p24 or p25' >&2; return 1 ;;
+if [[ "$ENGINE" != p25 || "${MTP_SINGLE_GRAPH:-0}" != 0 ]]; then
+    echo 'This recipe supports P25 only. Remove legacy ENGINE and MTP_SINGLE_GRAPH settings.' >&2
+    return 1
+fi
+PREFILL_CACHE=1
+if [[ "${PROFILE:-}" == performance ]]; then
+    PROJECTION_CACHE_MIB=${PROJECTION_CACHE_MIB-2048}
+else
+    PROJECTION_CACHE_MIB=${PROJECTION_CACHE_MIB-1024}
+fi
+case "$PROJECTION_CACHE_MIB" in
+    1024|1536|2048) ;;
+    *) echo 'PROJECTION_CACHE_MIB must be 1024, 1536 or 2048 on P25.' >&2; return 1 ;;
 esac
 SAMPLED_TOPP_SPEC=${SAMPLED_TOPP_SPEC:-1}
 [[ "$SAMPLED_TOPP_SPEC" =~ ^[01]$ ]] || return 1

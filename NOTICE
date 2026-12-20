@@ -1,7 +1,7 @@
 NemoChonk Flash 422B on two DGX Sparks
 Copyright 2026 palmsnipe and contributors
 
-This recipe modifies Alexbob0's P24 and P25 TensorFold snapshots. The patches
+This recipe modifies Alexbob0's P25 TensorFold snapshot. The patches
 change CUDA projections and attention, native MTP verification and rollback,
 the scheduler, rank communication, network binding and memory accounting.
 See patches/ for the exact changes and attribution/ for the original notices. The upstream license and third-party notices are retained.

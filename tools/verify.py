@@ -1,4 +1,4 @@
-"""Validate the pinned local snapshot against P24's file inventory."""
+"""Validate the pinned local snapshot against the EXL3 file inventory."""
 import hashlib
 import json
 import sys
