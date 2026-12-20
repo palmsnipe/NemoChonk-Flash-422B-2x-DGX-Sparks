@@ -1,0 +1,27 @@
+diff --git a/p25/src/kernels/cuda/mistral5_exl3.cuh b/p25/src/kernels/cuda/mistral5_exl3.cuh
+index 4269a5d..5fedf1c 100644
+--- a/p25/src/kernels/cuda/mistral5_exl3.cuh
++++ b/p25/src/kernels/cuda/mistral5_exl3.cuh
+@@ -412,9 +412,19 @@ __device__ __forceinline__ void exl3_linear_sk_body(
+       for (int r = warp; r < M; r += WK) {
+         const int64_t off = (int64_t)r * N + col0 + 4 * lane;
+         float4 sum = ld_cg_f4(reinterpret_cast<const float4*>(z + off));
+-        for (int sp = 1; sp < SK; ++sp) {
+-          const float4 u = ld_cg_f4(reinterpret_cast<const float4*>(z + (int64_t)sp * M * N + off));
+-          sum.x += u.x; sum.y += u.y; sum.z += u.z; sum.w += u.w;
++        if constexpr (K_BITS == 5) {
++          // The small-batch dispatcher uses 2, 4 or 8 splits here.
++          // Stage up to four partials and preserve their accumulation order.
++#pragma unroll 4
++          for (int sp = 1; sp < SK; ++sp) {
++            const float4 u = ld_cg_f4(reinterpret_cast<const float4*>(z + (int64_t)sp * M * N + off));
++            sum.x += u.x; sum.y += u.y; sum.z += u.z; sum.w += u.w;
++          }
++        } else {
++          for (int sp = 1; sp < SK; ++sp) {
++            const float4 u = ld_cg_f4(reinterpret_cast<const float4*>(z + (int64_t)sp * M * N + off));
++            sum.x += u.x; sum.y += u.y; sum.z += u.z; sum.w += u.w;
++          }
+         }
+         float v[4] = { sum.x, sum.y, sum.z, sum.w };
+         fwht128(v, lane);

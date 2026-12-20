@@ -134,9 +134,10 @@ if __name__ == '__main__':
     mods = [gpu.module(path) for path in (args.reference, args.candidate)]
     print('rows,outputs,inputs,offset,reference_us,candidate_us,saved_pct')
     # rows=0 denotes the prefill dequantizer. Positive rows check the
-    # unmodified small-batch decode paths in the same CUDA module.
+    # split-K decode paths, including both sides of the eight-row cutoff.
     shapes = [(256, 5632), (1280, 5632), (2560, 5632), (3840, 5632), (7680, 5632),
-              (5632, 1280), (4096, 5632), (5632, 4096), (11264, 5632), (5632, 11264)]
+              (5632, 1280), (4096, 5632), (5632, 4096), (11264, 5632), (5632, 11264),
+              (3584, 5632), (5632, 3584), (1536, 5632), (5632, 1536), (512, 5632)]
     for n, k in shapes:
         for m in (0, 4, 6, 9, 12):
             compare(gpu, mods, m, n, k, 0)
