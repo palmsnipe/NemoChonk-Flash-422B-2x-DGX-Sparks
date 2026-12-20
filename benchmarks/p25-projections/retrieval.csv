@@ -1,0 +1,13 @@
+trial,run,prompt_tokens,reused,ttft_s,correct
+original,1,131025,0.0,64.926,True
+original,1,131025,131025.0,0.007,True
+original,2,131025,0.0,62.144,True
+original,2,131025,131025.0,0.009,True
+original,3,131025,0.0,62.052,True
+original,3,131025,131025.0,0.009,True
+normal,1,131025,0.0,61.433,True
+normal,1,131025,131025.0,0.009,True
+normal,2,131025,0.0,61.827,True
+normal,2,131025,131025.0,0.009,True
+normal,3,131025,0.0,62.843,True
+normal,3,131025,131025.0,0.007,True

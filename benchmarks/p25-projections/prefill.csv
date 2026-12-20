@@ -1,0 +1,13 @@
+trial,workload,prompt_tokens,generated,mean_ttft_s,prefill_tps
+original,cold_prefill_12k,12238,10,6.264,1954.13
+original,cold_prefill_20k,25038,10,11.171,2241.61
+original,cold4_long,49962,128,17.961,2070.44
+normal,cold_prefill_12k,12238,10,6.786,1803.65
+normal,cold_prefill_20k,25038,10,11.115,2252.96
+normal,cold4_long,49962,128,15.723,2129.45
+control,cold_prefill_12k,12238,10,6.298,1943.68
+control,cold_prefill_20k,25038,10,11.163,2243.42
+control,cold4_long,49962,128,18.01,2101.11
+forward,cold_prefill_12k,12238,10,6.079,2013.59
+forward,cold_prefill_20k,25038,10,11.473,2182.85
+forward,cold4_long,49962,128,18.191,2058.14

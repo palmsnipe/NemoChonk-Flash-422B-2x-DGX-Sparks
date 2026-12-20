@@ -11,6 +11,26 @@ Serve **NemoChonk-Flash-422B-A24B-Preview** with four independent sessions over 
 | Memory safeguards | 10 GiB startup reserve, watchdog at 5 GiB for 4 s or 2 GiB for two consecutive samples |
 | API | OpenAI-compatible chat completions at http://127.0.0.1:8888/v1 |
 
+## Performance on two DGX Sparks
+
+Measured with the **max-context** profile, four 1M-token slots, a 1 GiB projection cache per Spark, native MTP and profiling off. All rates are in tokens/second. The controlled tests used a shared draft cap of two.
+
+| Clients | Sampled decode, total | Average per client | Sampled end to end | Greedy end to end |
+|---:|---:|---:|---:|---:|
+| 1 | 31.34 | 31.34 | 35.38 | 36.19 |
+| 2 | 54.19 | 27.10 | 51.42 | 52.40 |
+| 4 | 77.27 | 19.32 | 62.81 | 61.79 |
+
+Decode measures from the first streamed token to the last completion. The decode columns use the median of three 192-token runs per client at temperature 0.7 and top-p 0.95. The per-client figure divides aggregate throughput by client count. The end-to-end columns include prompt processing and show one pass over four fixed tasks with 128 generated tokens each. Five additional four-client runs gave a median of **67.45** (66.38–69.84) tok/s sampled and **69.82** (69.63–70.36) tok/s greedy.
+
+| Cold prompt workload | Prefill (tokens/s) | Mean time to first token |
+|---|---:|---:|
+| 12,238 tokens, one client | 1,804 | 6.79 s |
+| 25,038 tokens, one client | 2,253 | 11.12 s |
+| 49,962 tokens, four clients combined | 2,129 | 15.72 s |
+
+A separate **131,025-token** retrieval took a median **61.83 s** to first token over three cold runs and **7–9 ms** on exact repeats with all input tokens cached. These tests verify the 4M allocation and exercise up to 128K in a single prompt. They do not measure four simultaneous 1M-token prompts. [Full results, comparisons and reproduction steps](benchmarks/p25-projections/README.md).
+
 ## Choose a profile
 
 All profiles keep four fixed slots. Each limit includes input, reasoning and output. Slots cannot borrow from each other. The launcher checks available memory on both hosts before starting. The engine separately checks its allocation including the 10 GiB reserve. Both watchdog thresholds stay the same.
@@ -109,6 +129,8 @@ By default, the [batched sampling patch](patches/p25/0005-batched-sampled-verifi
 The [KV transfer patch](patches/p25/0006-group-kv-staging.patch) groups the six existing NCCL broadcasts of a sparse layer’s history. Both ranks validate the regions before the first transfer. Grouping is on by default with staged sharded prefill and adds no staging buffers. Set `GROUP_KV=0` for individual broadcasts. The ranks check that both optimization flags agree at startup.
 
 For measurements, set `P25_PROFILE=1` on the head at launch. This enables [CUDA event logging](patches/p25/0004-profile-staging-and-shared-mtp.patch) on both ranks and is off by default. Feed each rank’s log separately to `python3 tools/p25_events.py` to see median sampled round timings. See [validation and benchmarks](benchmarks/p25-tuning/README.md) for the controlled comparisons.
+
+The [projection patch](patches/p25/0007-vectorize-fp8-projections.patch) converts adjacent 5-bit tiles to FP8 with aligned stores. The [expert cache patch](patches/p25/0008-hint-routed-expert-weight-reuse.patch) adjusts GPU cache hints for W1 and W2 based on how often a tile is read. Both are compiled into the P25 CUDA module. Rebuild and sync it before starting an upgraded deployment.
 
 Use the recipe launchers on both hosts. Bob’s standalone launcher selects two slots. Keep the existing container names for log access and shutdown. After an upgrade, run `./stop.sh`, then `./prepare.sh` and `./start.sh` from the head. The preparation step rebuilds and synchronizes both ranks, including the engine marker checked at launch. For troubleshooting, `SAMPLED_TOPP_SPEC=0 ./start.sh` restores the previous top-p gate on the next start. The P25-only launcher retains the original Docker names for compatibility. Remove any legacy engine and single-graph overrides before upgrading.
 
