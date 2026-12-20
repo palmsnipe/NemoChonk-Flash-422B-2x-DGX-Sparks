@@ -1,0 +1,74 @@
+diff --git a/p25/src/src/families/mistral5/astra.zig b/p25/src/src/families/mistral5/astra.zig
+index 0cc1262..31aec6e 100644
+--- a/p25/src/src/families/mistral5/astra.zig
++++ b/p25/src/src/families/mistral5/astra.zig
+@@ -108,6 +108,18 @@ pub const WeightCache = struct {
+     entries: [512]Entry = undefined,
+     hits: usize = 0,
+ 
++    // The pinned TP2 model uses local widths 11264 and 3584 for
++    // dense and shared feed-forward layers. Prioritize both directions
++    // of these pairs so W1 can feed W2 without a BF16 round trip.
++    // Let small matrices fill the tail after the last pair fits.
++    fn admit(c: *const WeightCache, n: i32, k: i32) bool {
++        if (c.limit != 1 << 30) return true;
++        const min_pair = 2 * (5632 * 3584 + 256);
++        if (c.limit - c.used < min_pair) return true;
++        const width = if (n == 5632) k else if (k == 5632) n else return true;
++        return width == 11264 or width == 3584;
++    }
++
+     // A fused W1 produces only quantized activations. The scratch W2
+     // fallback instead reads the activated BF16 tensor. Only fuse if both
+     // tensor-scaled tiles fit, or W2 is already resident. The matrices
+@@ -115,7 +127,7 @@ pub const WeightCache = struct {
+     pub fn canFusePair(c: *const WeightCache, w2: Ptr, n: i32, k: i32, bits: u8) bool {
+         if (c.slab == 0) return false;
+         const bytes = @as(usize, @intCast(n)) * @as(usize, @intCast(k));
+-        if (c.entries.len - c.count >= 2 and (c.limit - c.used) / 2 >= bytes + 256) return true;
++        if (c.admit(n, k) and c.entries.len - c.count >= 2 and (c.limit - c.used) / 2 >= bytes + 256) return true;
+         const key = Key{ .source = w2, .n = n, .k = k, .bits = bits };
+         for (c.entries[0..c.count]) |entry| {
+             if (entry.scale_ptr != 0 and std.meta.eql(key, entry.key)) return true;
+@@ -139,7 +151,7 @@ pub const WeightCache = struct {
+         }
+         const bytes = @as(usize, @intCast(n)) * @as(usize, @intCast(k));
+         const sb_aligned = (scale_bytes + 255) & ~@as(usize, 255);
+-        if (c.count == c.entries.len or bytes + sb_aligned > c.limit - c.used) {
++        if (!c.admit(n, k) or c.count == c.entries.len or bytes + sb_aligned > c.limit - c.used) {
+             return .{ .ptr = scratch, .scale_ptr = 0, .fill = true };
+         }
+         const base = c.slab + c.used;
+@@ -154,7 +166,7 @@ pub const WeightCache = struct {
+         if (c.slab == 0 or ptr != c.slab + c.used) return;
+         const bytes = @as(usize, @intCast(n)) * @as(usize, @intCast(k));
+         const sb_aligned = (scale_bytes + 255) & ~@as(usize, 255);
+-        if (c.count == c.entries.len or bytes + sb_aligned > c.limit - c.used) return;
++        if (!c.admit(n, k) or c.count == c.entries.len or bytes + sb_aligned > c.limit - c.used) return;
+         c.entries[c.count] = .{ .key = .{ .source = source, .n = n, .k = k, .bits = bits }, .ptr = ptr, .scale_ptr = scale_ptr };
+         c.count += 1;
+         c.used += bytes + sb_aligned;
+@@ -302,3 +314,23 @@ test "cache tail cannot fuse W1 into a scratch W2" {
+     c.entries[1].scale_ptr = 0;
+     try std.testing.expect(!c.canFusePair(2, 16, 16, 4));
+ }
++
++test "feed-forward admission honors pairs, hits and the cache tail" {
++    var c = WeightCache{ .slab = 4096, .limit = 1 << 30 };
++    const bytes = 3584 * 5632 + 256;
++    try std.testing.expect(!c.canFusePair(1, 1280, 5632, 5));
++    try std.testing.expectEqual(128, c.lookup(1, 1280, 5632, 5, 128).ptr);
++    try std.testing.expect(c.canFusePair(2, 11264, 5632, 5));
++    c.used = c.limit - 2 * bytes;
++    try std.testing.expect(c.canFusePair(3, 5632, 3584, 5));
++    const first = c.lookupScaled(2, 3584, 5632, 5, 4, 128);
++    c.commitScaled(2, 3584, 5632, 5, first.ptr, first.scale_ptr, 4);
++    try std.testing.expect(!c.canFusePair(3, 5632, 3584, 5));
++    const second = c.lookupScaled(3, 5632, 3584, 5, 4, 128);
++    c.commitScaled(3, 5632, 3584, 5, second.ptr, second.scale_ptr, 4);
++    try std.testing.expectEqual(c.limit, c.used);
++    try std.testing.expect(c.canFusePair(3, 5632, 3584, 5));
++    try std.testing.expect(!c.lookupScaled(3, 5632, 3584, 5, 4, 128).fill);
++    c.limit = 1536 << 20;
++    try std.testing.expect(c.canFusePair(4, 1280, 5632, 5));
++}
