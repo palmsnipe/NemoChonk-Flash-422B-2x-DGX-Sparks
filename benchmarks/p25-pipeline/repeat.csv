@@ -1,0 +1,4 @@
+seed,tokens,reference_s,combined_s,saved_pct,reference_repeat_ms,combined_repeat_ms,reused,correct
+82735,131025,62.426,66.046,-5.8,7,17,131025.0,True
+87412,131025,61.637,62.472,-1.35,8,7,131025.0,True
+87413,131025,60.693,62.191,-2.47,9,6,131025.0,True

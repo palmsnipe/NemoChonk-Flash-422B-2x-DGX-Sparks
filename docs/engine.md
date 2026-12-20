@@ -53,6 +53,10 @@ The [KV transfer patch](../patches/p25/0006-group-kv-staging.patch) groups the s
 
 For measurements, set `P25_PROFILE=1` on the head at launch. This enables [CUDA event logging](../patches/p25/0004-profile-staging-and-shared-mtp.patch) on both ranks and is off by default. Feed each rank’s log separately to `python3 tools/p25_events.py` to see median sampled round timings. See [validation and benchmarks](../benchmarks/p25-tuning/README.md) for the controlled comparisons.
 
+Set `PROJECTION_PIPELINE=1` to prepare the second matrix in eligible uncached EXL3 prefill pairs on another CUDA stream. It reuses the existing scratch buffer. The grouped expert kernels skip the final shared-memory barrier automatically. Both changes require a rebuild and sync. See [measurements and limitations](../benchmarks/p25-pipeline/README.md).
+
+For a breakdown of the target forward pass, use `P25_PROFILE=1 TRACE_TARGET=1`. This runs the first two eligible four-client sampled verification passes eagerly. Read the `TARGET_EAGER` lines separately from normal CUDA graph timings. Leave tracing off for throughput comparisons.
+
 The [projection patch](../patches/p25/0007-vectorize-fp8-projections.patch) converts adjacent 5-bit tiles to FP8 with aligned stores. The [expert cache patch](../patches/p25/0008-hint-routed-expert-weight-reuse.patch) adjusts GPU cache hints for W1 and W2 based on how often a tile is read. Both are compiled into the P25 CUDA module. Rebuild and sync it before starting an upgraded deployment.
 
 [The W2 reduction](../patches/p25/0012-specialize-w2-reduction.patch) uses a fixed-order sum for decode batches up to 16 rows. The two-Spark kernel benchmark showed about 38.5% less time in this individual reduction. The [benchmarks and accuracy checks](../benchmarks/p25-fusion/README.md) also cover a fused 5-bit EXL3 projection. Direct FP8 MMA was slower and changed some BF16 outputs, so only the standalone benchmark uses that kernel.

@@ -1,0 +1,5 @@
+build,rank,total_ms,exl3_ms,staged,scratch_dq_ms,scratch_gemm_ms,target_c2_ms,target_c3_ms,target_c4_ms
+baseline,head,63432.0,18037.6,,,,70.2486,77.2246,92.8942
+baseline,worker,63418.8,18287.2,,,,70.2587,77.1657,92.8901
+pipeline,head,61793.0,17604.1,2266,674.14,8981.07,69.8598,73.354,94.2209
+pipeline,worker,61793.2,18218.1,2266,693.84,9386.4,69.8478,73.3414,94.2316
