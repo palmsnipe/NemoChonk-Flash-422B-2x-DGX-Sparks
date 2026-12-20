@@ -11,27 +11,48 @@ Serve **NemoChonk-Flash-422B-A24B-Preview** with four independent sessions over 
 | Memory safeguards | 10 GiB startup reserve, watchdog at 5 GiB for 4 s or 2 GiB for two consecutive samples |
 | API | OpenAI-compatible chat completions at http://127.0.0.1:8888/v1 |
 
-The per-session limit includes input and output. One request cannot borrow the other slots. The default profile was tested with four simultaneous 128K prompts. An [optional 608K profile](benchmarks/context-608k/README.md) provides 622,592 tokens per slot (2,490,368 total). Both profiles use four fixed slots. Four completely full slots have yet to be tested.
+## Choose a profile
 
-With both ranks stopped, use `CONTEXT=622592 ./start.sh` for the larger profile. It requires at least 117 GiB available on each Spark. Use `./start.sh` without that override to return to 512K. Pass `--context 622592` to `tools/bench.py` when testing the larger profile.
+All profiles keep four fixed slots. Each limit includes input, reasoning and output. Slots cannot borrow from each other. The launcher checks available memory on both hosts before starting. The engine separately checks its allocation including the 10 GiB reserve. Both watchdog thresholds stay the same.
 
-## Four 1M slots with KV sharding
+| PROFILE | Tokens per slot | Total KV tokens | Sharded KV | P25 projection cache per Spark | Minimum available per Spark |
+|---|---:|---:|:---:|---:|---:|
+| `standard` (default) | 524,288 | 2,097,152 | No | 1 GiB | 109 GiB |
+| `performance` | 524,288 | 2,097,152 | Yes | 2 GiB | 117 GiB |
+| `max-context` | 1,048,576 | 4,194,304 | Yes | 1 GiB | 117 GiB |
 
-After setup, stop the running recipe with `./stop.sh`. With at least **117 GiB available per Spark**, run the following from the head.
+Use `standard` for the simplest setup. The experimental `performance` profile spends some of the memory saved by sharding on projection weights. Sharding adds communication, so benchmark your workload before assuming a speedup. Use `max-context` on dedicated headless hosts for long conversations. We have verified the allocation and retrieval at shorter lengths. We have yet to fill four 1M slots simultaneously.
+
+After setup, stop both ranks with `./stop.sh` before changing profiles. For a single launch on the head, run one of the following commands.
 
 ```bash
-KV_SHARD=1 CONTEXT=1048576 ./start.sh
-source ./config.sh
-curl -fsS "http://$API_HOST:$PORT/health" | python3 tools/health.py --context 1048576
+PROFILE=standard ./start.sh
+PROFILE=performance ./start.sh
+PROFILE=max-context ./start.sh
 ```
 
-Check both rank logs for `sharded=true trunk_pools=6 replicated_mtp=true`. The server allocates 4,194,304 tokens total across four **fixed** slots. Each limit includes the prompt, reasoning and answer. Sharding gives each rank six of the twelve sparse layers and a copy of the draft cache. It adds communication and can increase the cost of a cold prompt.
+To keep a profile across restarts, set `PROFILE=${PROFILE:-max-context}` in `local.sh` and sync the file to the worker as described under [Operate](#operate). Replace the old `KV_SHARD`, `CONTEXT`, `PREFILL_STAGE` and `PREFILL_LATENCY` lines when migrating. Without a named profile, manual settings still work, including the [608K option](benchmarks/context-608k/README.md) with `CONTEXT=622592`. A named profile sets context and sharding together.
 
-To persist this profile, uncomment the pair of overrides in `local.sh` and sync that file to the worker as described below. To return to the baseline for one launch, stop the recipe and run `KV_SHARD=0 CONTEXT=524288 PREFILL_LATENCY=0 ./start.sh`. All profiles retain the startup reserve and both watchdog thresholds. See [testing limits, accuracy and timing](benchmarks/kv-sharding/README.md) before using this profile.
+For either sharded profile, look for `sharded=true trunk_pools=6 replicated_mtp=true` in both logs. Each Spark holds six of twelve sparse layers and a copy of the draft cache. Sharded profiles enable [staged prefill](benchmarks/staged-prefill/README.md) and latency scheduling by default. Staging consumes 652 MiB plus the slot ID buffer per Spark at 1M. Use `PREFILL_STAGE=0` or `PREFILL_LATENCY=0` to disable either independently. See [sharding tests](benchmarks/kv-sharding/README.md).
 
-### Optional prefill optimization
+### Projection cache
 
-With the sharded profile, add `PREFILL_STAGE=1` to process long prompts on both GPUs. Each Spark needs an additional 652 MiB plus the slot ID buffer at 1M context. This feature requires a rebuild for users coming from v0.1.0. The default is off. See [measurements and launch instructions](benchmarks/staged-prefill/README.md).
+P25 stores dequantized FP8 projection weights for later prefill chunks. This cache is independent of prompt reuse and KV capacity. A larger cache consumes the extra memory **on each Spark**. A launch with `PROJECTION_CACHE_MIB=1536` uses 512 MiB more per rank than the 1 GiB default. Additional projections use scratch space once the cache fills.
+
+Upgrade both binaries once using the preparation steps below. For subsequent launches, set `PROJECTION_CACHE_MIB` to `1024`, `1536` or `2048` without rebuilding. P24 keeps this cache off. Keep the profile default until you measure the lowest available memory on the busier rank under load. Avoid increasing the cache if that leaves little margin above the 5 GiB watchdog.
+
+```bash
+# With both ranks stopped and enough headroom on each Spark
+PROFILE=max-context PROJECTION_CACHE_MIB=1536 ./start.sh
+source ./config.sh
+curl -fsS "http://$API_HOST:$PORT/health" | python3 tools/health.py --context 1048576
+docker logs nemochonk-p24-rank0 2>&1 | grep projection_cache_mib
+ssh "$WORKER" 'docker logs nemochonk-p24-rank1 2>&1 | grep projection_cache_mib'
+```
+
+In our [two-Spark tests](benchmarks/projection-cache/README.md), increasing the cache from 1 GiB to 2 GiB saved no time on a single 131K prompt and left only about 0.21 GiB above the watchdog on the head. We recommend 1 GiB for `max-context`.
+
+Check that both ranks report the same size. They exchange the configured size before allocation. The memory planner charges the full cache to each rank, including space for aligned scales within the configured limit.
 
 ## Before you start
 
@@ -79,7 +100,7 @@ Use `./stop.sh` to stop both ranks and `./start.sh` to resume. A restart clears 
 
 ## P25 prefill and sampled decoding
 
-The default build applies the [four-slot patch](patches/p25/0001-four-slot-sharded.patch) to Bob’s P25 snapshot. It uses MXFP8 expert projections, overlapped routing, FP8 prefill reductions, Tensor Core sparse indexing and fused projection kernels. The 1 GiB per-rank projection cache is independent of the KV pool. Once full, additional projections use scratch space. The budget includes the reduction buffers and the projection cache.
+The default build applies the [four-slot patch](patches/p25/0001-four-slot-sharded.patch) to Bob’s P25 snapshot. It uses MXFP8 expert projections, overlapped routing, FP8 prefill reductions, Tensor Core sparse indexing and fused projection kernels. The [projection cache patch](patches/p25/0002-projection-cache.patch) adds runtime sizing and accounts for it in the memory budget. The [activation fallback](patches/p25/0003-guard-partial-projection-pairs.patch) keeps the input needed by the second projection when only the first fits in cache.
 
 Sampled MTP now passes each request’s temperature, top-p and min-p to both drafting and verification. A single request uses the native sampled path. Two through four compatible streams use our shared verifier with up to two drafts per stream. Mixed greedy and sampled batches or requests with too little room for a full verification step use ordinary decoding. During active generation, incoming prefills run in slices up to 2,048 tokens to reduce stalls.
 
@@ -89,11 +110,11 @@ See [P25 measurements](benchmarks/p25/README.md) for tests on the sharded profil
 
 ## Experimental lower-latency scheduling
 
-With both ranks stopped, use `PREFILL_LATENCY=1 ./start.sh` to try it for one launch. Restart normally to restore round-robin scheduling. Leave the variable unset in local.sh when testing overrides.
+With both ranks stopped, use `PREFILL_LATENCY=1 ./start.sh` to try it for one launch. Use `PREFILL_LATENCY=0 ./start.sh` to restore round-robin scheduling. Leave the variable unset in local.sh when testing overrides.
 
 During concurrent cold prefills the optional policy favors the shortest remaining uncached prompt for three chunks, then gives the next waiting slot a turn in rotating order. It gives active streams up to seven additional decode rounds between expensive chunks. This may reduce mean time to first token (TTFT) at the expense of the last prompt’s wait. It does not reduce the work for a single cold prompt.
 
-In a **CPU scheduler simulation**, four equal 128K prompts took 88 chunks in either policy. Mean completion moved from 86.5 to 58.75 chunks. The simulation excludes GPU timing and decode cost. The option is off by default. The [live comparison](benchmarks/kv-sharding/README.md) used the optimized sharded engine with this policy enabled.
+In a **CPU scheduler simulation**, four equal 128K prompts took 88 chunks in either policy. Mean completion moved from 86.5 to 58.75 chunks. The simulation excludes GPU timing and decode cost. The option is off in the standard profile. The [live comparison](benchmarks/kv-sharding/README.md) used the optimized sharded engine with this policy enabled.
 
 ## Grouped EXL3 decode
 

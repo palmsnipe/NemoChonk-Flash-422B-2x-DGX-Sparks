@@ -1,0 +1,4 @@
+mib,free_head_min_gib,free_worker_min_gib,cold_prefill_12k_ttft_s,cold_prefill_12k_prefill_tps,cold_prefill_20k_ttft_s,cold_prefill_20k_prefill_tps,cold4_long_ttft_s,cold4_long_prefill_tps,prefix_turn1_ttft_s,prefix_turn2_reuse_ttft_s,prompt_tokens,cold_s,warm_s,warm_hits,passed,sample1_tps,sample2_tps,sample4_tps,greedy1_tps,greedy2_tps,greedy4_tps
+1024,6.242,6.529,6.0763,2014.02,12.486,2005.55,17.4927,2021.98,5.563,0.321,131025,62.246,0.007,131025,10,35.33,49.2,68.51,36.13,51.39,69.98
+1536,5.744,6.044,5.9085,2071.45,12.0578,2076.86,20.8129,1826.43,5.5293,0.3228,131025,61.936,0.009,131025,10,33.26,50.1,66.01,34.32,52.44,70.62
+2048,5.211,5.496,6.0292,2029.99,10.9769,2281.26,16.5562,2035.82,5.5538,0.435,131025,62.795,0.006,131025,10,33.8,48.07,66.74,35.54,51.08,70.43
