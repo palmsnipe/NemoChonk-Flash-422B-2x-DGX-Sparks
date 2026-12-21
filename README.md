@@ -2,13 +2,15 @@
 
 Serve **NemoChonk-Flash-422B-A24B-Preview** through an OpenAI-compatible API. Two NVIDIA GB10s run one TensorFold rank each with 3.0 bpw EXL3 weights, FP8 KV and native MTP. All profiles support four concurrent requests.
 
-**Experimental four-layer EXL3 pruning.** This branch adds patch 0022 and requires a separate overlay. Read the [conversion and validation instructions](tools/prune/README.md) first. Use the [frozen recipe](https://github.com/palmsnipe/NemoChonk-Flash-422B-2x-DGX-Sparks/tree/5a5af0e) for the original model. Choose `max-context` for four 1M-token sessions on dedicated headless Sparks.
+**Experimental four-layer EXL3 pruning.** This branch adds four-layer pruning in patch 0022 and opt-in 3 GiB projection caching in patch 0023. It requires a separate overlay. Read the [conversion and validation instructions](tools/prune/README.md) first. Use the [frozen recipe](https://github.com/palmsnipe/NemoChonk-Flash-422B-2x-DGX-Sparks/tree/5a5af0e) for the original model. Choose `max-context` for four 1M-token sessions on dedicated headless Sparks.
 
 [Profiles](#choose-a-profile) · [Installation](#install-on-the-head) · [Operations](#operate) · [Engine and upgrades](docs/engine.md) · [Benchmarks](benchmarks/README.md)
 
 ## Experimental results
 
 The [four-layer comparison](benchmarks/pruned-4l/README.md) measured 79.84 aggregate tok/s at four clients versus 76.75 on the frozen build. The trial frees 2.40 GiB per Spark. Single-client median decode fell from 31.44 to 30.01 tok/s. The short task scores matched, but the new weights showed more reconstruction error.
+
+The [projection cache comparison](benchmarks/pruned-projection-cache/README.md) keeps all four 1M slots. At 3 GiB, cold 128K TTFT fell from 61.39 to 60.36 seconds and four-client decode was almost unchanged. The default stays at 1 GiB to preserve headroom.
 
 ## Frozen baseline performance on two DGX Sparks
 

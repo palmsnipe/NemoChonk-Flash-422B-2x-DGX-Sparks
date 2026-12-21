@@ -24,6 +24,18 @@ For either sharded profile, look for `sharded=true trunk_pools=6 replicated_mtp=
 
 ### Projection cache
 
+The four-layer pruning branch accepts an experimental **3 GiB per Spark** with four sharded 1,048,576-token slots. This requires patch 0023 on both nodes and the overlay from [the conversion instructions](../tools/prune/README.md). After a rebuild, start a stopped deployment from the head with one of these commands.
+
+```bash
+# One launch at 3 GiB with all 4,194,304 KV tokens
+PROFILE=max-context PROJECTION_CACHE_MIB=3072 ./start.sh
+
+# After stopping both ranks, return to 1 GiB with the same slot geometry
+PROFILE=max-context PROJECTION_CACHE_MIB=1024 ./start.sh
+```
+
+The 3 GiB option is specific to this pruned engine. Both launcher and engine reject it with shorter slots. The budget still charges the full projection cache, full-width expert estimate, KV and 10 GiB reserve. The 117 GiB launch minimum and both runtime watchdog floors are unchanged. Always check both rank logs for the actual allocation. A larger projection cache helps only when the associated projection work would otherwise repeat.
+
 For a one-launch trade of context capacity for prefill speed, prepare the same build on both ranks and stop the model before running the following on the head.
 
 ```bash

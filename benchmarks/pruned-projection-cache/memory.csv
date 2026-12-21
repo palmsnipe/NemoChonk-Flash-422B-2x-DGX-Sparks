@@ -1,0 +1,7 @@
+cache_mib,rank,samples,min_available_gib
+1024,head,430,8.9071
+1024,worker,430,9.201
+2048,head,432,7.5869
+2048,worker,432,7.9578
+3072,head,428,6.6445
+3072,worker,428,6.8695
