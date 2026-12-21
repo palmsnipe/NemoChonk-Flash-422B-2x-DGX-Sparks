@@ -1,0 +1,90 @@
+diff --git a/p25/src/src/families/mistral5/astra.zig b/p25/src/src/families/mistral5/astra.zig
+index 0b70a3a..4e40ae1 100644
+--- a/p25/src/src/families/mistral5/astra.zig
++++ b/p25/src/src/families/mistral5/astra.zig
+@@ -18,16 +18,26 @@ pub const Options = extern struct {
+         if (o.tile != 16 and o.tile != 32 and o.tile != 64) return error.BadDsaTile;
+         if (o.producers != 0 and o.producers != 1 and o.producers != 2 and o.producers != 4)
+             return error.BadProducerCount;
+-        if (o.split_dsa > 1 or o.overlap > 3 or (o.cache != 0 and ((o.cache < 2 or o.cache > 4) and o.cache != 12)) or o.trace > 1) return error.BadExperimentFlag;
++        if (o.split_dsa > 1 or o.overlap > 3 or o.trace > 1) return error.BadExperimentFlag;
++        switch (o.cache) {
++            0, 2, 3, 4, 6, 12 => {},
++            else => return error.BadExperimentFlag,
++        }
+         if ((o.split_dsa != 0 or o.overlap != 0) and (ranks != 2 or !nccl)) return error.RequireTwoNcclRanks;
+         if (o.cache != 0 and mode != 1) return error.RequireFp8Prefill;
+         if (o.overlap != 0 and (mode != 1 or (profile and o.overlap == 1) or o.trace != 0)) return error.BadOverlapConfig;
+     }
+ 
+-    // The extra slab is for four short sharded slots only. Keep the
+-    // ordinary memory estimator and all startup reserves in effect.
++    // The pruned 3 GiB experiment and the 6 GiB performance profile have
++    // different slot geometry. Charge the entire slab in both budgets.
+     pub fn checkCacheGeometry(o: Options, shard: bool, slots: usize, context: usize) !void {
+-        if (o.cache > 4 and (!shard or slots != 4 or context != 524288)) return error.BadProjectionCache;
++        const required_context: usize = switch (o.cache) {
++            0, 2, 3, 4 => return,
++            6 => 1048576,
++            12 => 524288,
++            else => return error.BadProjectionCache,
++        };
++        if (!shard or slots != 4 or context != required_context) return error.BadProjectionCache;
+     }
+ 
+     pub fn cacheBytes(o: Options) usize {
+@@ -99,6 +109,7 @@ pub fn cacheUnits(enabled: u8, raw: ?[]const u8) !u8 {
+     if (std.mem.eql(u8, value, "1024")) return 2;
+     if (std.mem.eql(u8, value, "1536")) return 3;
+     if (std.mem.eql(u8, value, "2048")) return 4;
++    if (std.mem.eql(u8, value, "3072")) return 6;
+     if (std.mem.eql(u8, value, "6144")) return 12;
+     return error.BadProjectionCache;
+ }
+@@ -278,7 +289,7 @@ test "projection cache includes aligned scales and never commits scratch overflo
+     try std.testing.expectEqual(2, try cacheUnits(1, null));
+     try std.testing.expectError(error.BadProjectionCache, cacheUnits(1, "4096"));
+     try std.testing.expectError(error.BadExperimentFlag, cacheUnits(2, null));
+-    for ([_][]const u8{ "1024", "1536", "2048" }, 2..) |raw, units| {
++    for ([_][]const u8{ "1024", "1536", "2048", "3072", "6144" }, [_]usize{ 2, 3, 4, 6, 12 }) |raw, units| {
+         const opts = Options{ .cache = try cacheUnits(1, raw) };
+         try opts.validate(1, 2, true, false);
+         try std.testing.expectEqual(units << 29, opts.cacheBytes());
+@@ -320,3 +331,16 @@ test "large slab is restricted to the sharded 512K profile" {
+     try std.testing.expectError(error.BadProjectionCache, o.checkCacheGeometry(true, 3, 524288));
+     try std.testing.expectError(error.BadProjectionCache, cacheUnits(1, "6145"));
+ }
++
++test "pruned 3 GiB projection cache requires four sharded 1M slots" {
++    const o = Options{ .cache = try cacheUnits(1, "3072") };
++    try o.validate(1, 2, true, false);
++    try std.testing.expectEqual(@as(usize, 3) << 30, o.cacheBytes());
++    try o.checkCacheGeometry(true, 4, 1048576);
++    try std.testing.expectError(error.BadProjectionCache, o.checkCacheGeometry(false, 4, 1048576));
++    try std.testing.expectError(error.BadProjectionCache, o.checkCacheGeometry(true, 4, 524288));
++    try std.testing.expectError(error.BadProjectionCache, o.checkCacheGeometry(true, 3, 1048576));
++    try std.testing.expectError(error.BadProjectionCache, cacheUnits(1, "3073"));
++    try std.testing.expectError(error.RequireFp8Prefill, o.validate(0, 2, true, false));
++    try std.testing.expectError(error.BadExperimentFlag, (Options{ .cache = 5 }).validate(1, 2, true, false));
++}
+diff --git a/p25/src/src/families/mistral5/tp_plan.zig b/p25/src/src/families/mistral5/tp_plan.zig
+index 6bacc46..23555a1 100644
+--- a/p25/src/src/families/mistral5/tp_plan.zig
++++ b/p25/src/src/families/mistral5/tp_plan.zig
+@@ -569,11 +569,15 @@ test "tp_plan: Flash 422B TP=2 geometry and expert ownership" {
+         const plain = estimateRankMemoryProfile(&cfg, rank, 1048576, 4, true, true, 6144, host_121_gib, reserve_10_gib, .{});
+         const split = estimateRankMemoryProfile(&cfg, rank, 1048576, 4, true, true, 6144, host_121_gib, reserve_10_gib, .{ .kv_shard = true });
+         const stage = estimateRankMemoryProfile(&cfg, rank, 1048576, 4, true, true, 6144, host_121_gib, reserve_10_gib, .{ .kv_shard = true, .prefill_stage = true });
+-        for ([_]u8{ 2, 3, 4 }) |units| {
++        for ([_]u8{ 2, 3, 4, 6 }) |units| {
+             const cached = estimateRankMemoryProfile(&cfg, rank, 1048576, 4, true, true, 6144, host_121_gib, reserve_10_gib, .{ .kv_shard = true, .prefill_stage = true, .astra = .{ .cache = units } });
+             try std.testing.expectEqual(stage.runtime_buffer_bytes + (@as(u64, units) << 29), cached.runtime_buffer_bytes);
+             try std.testing.expectEqual(stage.kv_bytes, cached.kv_bytes);
+             try std.testing.expectEqual(reserve_10_gib, cached.reserve_bytes);
++            try std.testing.expectEqual(stage.total_bytes + (@as(u64, units) << 29), cached.total_bytes);
++            var tight = cached;
++            tight.host_ram_bytes = cached.total_bytes - 1;
++            try std.testing.expectError(error.InsufficientMemoryBudget, checkMemoryBudget(tight));
+         }
+         try std.testing.expectEqual(split.runtime_buffer_bytes + 1048576 * 652 + 6144 * 4, stage.runtime_buffer_bytes);
+         try std.testing.expectEqual(split.kv_bytes, stage.kv_bytes);

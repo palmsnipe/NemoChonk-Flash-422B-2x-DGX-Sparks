@@ -52,6 +52,7 @@ else
 fi
 case "$PROJECTION_CACHE_MIB" in
     1024|1536|2048) ;;
+    3072) [[ "$KV_SHARD:$CONTEXT:$PARALLEL" == 1:1048576:4 ]] || { echo 'Experimental 3 GiB requires four sharded 1M slots.' >&2; return 1; } ;;
     6144) [[ "$KV_SHARD:$CONTEXT" == 1:524288 ]] || { echo '6 GiB requires the sharded 512K profile.' >&2; return 1; } ;;
     *) echo 'Invalid projection cache size.' >&2; return 1 ;;
 esac

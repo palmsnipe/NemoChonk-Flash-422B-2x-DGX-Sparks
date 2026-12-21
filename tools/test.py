@@ -37,12 +37,12 @@ class RecipeTests(unittest.TestCase):
                     cwd=tmp, capture_output=True, text=True)
 
             patches = sorted(work.glob('*.patch'))
-            self.assertEqual([p.name[:4] for p in patches], [f'{n:04d}' for n in range(1, 23)])
+            self.assertEqual([p.name[:4] for p in patches], [f'{n:04d}' for n in range(1, 24)])
             selected = select()
             self.assertEqual(selected.returncode, 0, selected.stderr)
             self.assertEqual([Path(p).resolve() for p in selected.stdout.splitlines()],
                              [p.resolve() for p in patches])
-            extra = work/'0023-untracked.patch'
+            extra = work/'0024-untracked.patch'
             extra.touch()
             self.assertNotEqual(select().returncode, 0)
             extra.unlink()
@@ -226,6 +226,9 @@ class RecipeTests(unittest.TestCase):
                 (dict(PROFILE='performance'), '1 524288 1 117 1 2048'),
                 (dict(PROFILE='max-context', PROJECTION_CACHE_MIB='1536'), '1 1048576 1 117 1 1536'),
                 (dict(PROFILE='max-context', PROJECTION_CACHE_MIB='2048'), '1 1048576 1 117 1 2048'),
+                (dict(PROFILE='max-context', PROJECTION_CACHE_MIB='3072'), '1 1048576 1 117 1 3072'),
+                (dict(PROFILE='standard', PROJECTION_CACHE_MIB='3072'), None),
+                (dict(PROFILE='performance', PROJECTION_CACHE_MIB='3072'), None),
                 (dict(PROFILE='performance', PREFILL_STAGE='0', PROJECTION_CACHE_MIB='1024'), '1 524288 1 117 0 1024'),
                 (dict(PROFILE='performance', PROJECTION_CACHE_MIB='6144'), '1 524288 1 117 1 6144'),
                 (dict(PROFILE='standard', PROJECTION_CACHE_MIB='6144'), None),
@@ -234,7 +237,7 @@ class RecipeTests(unittest.TestCase):
                 (dict(MTP_SINGLE_GRAPH='1'), None),
                 (dict(PROFILE='standard', PREFILL_STAGE='1'), None),
             ]
-            for value in ('', '1.5', '-1', '0', '1025', '1024 ', '3072', '1+1'):
+            for value in ('', '1.5', '-1', '0', '1025', '1024 ', '3073', '2560', '1+1'):
                 cases.append((dict(PROJECTION_CACHE_MIB=value), None))
             for settings, expected in cases:
                 with self.subTest(settings=settings):

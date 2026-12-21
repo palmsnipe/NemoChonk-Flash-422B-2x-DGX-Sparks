@@ -13,6 +13,7 @@ GID_INDEX=3
 # syntax so PROFILE=standard ./start.sh remains a one-time override.
 # PROFILE=${PROFILE:-max-context}
 # Optional P25 projection cache size per Spark in MiB (1024, 1536 or 2048).
+# Experimental 3072 requires the pruned engine and four sharded 1M slots.
 # 6144 requires the sharded 512K performance profile.
 # Leave unset for the profile default. Check available memory before raising.
 # PROJECTION_CACHE_MIB=${PROJECTION_CACHE_MIB:-1024}
