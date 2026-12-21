@@ -6,6 +6,10 @@ Serve **NemoChonk-Flash-422B-A24B-Preview** through an OpenAI-compatible API. Tw
 
 [Profiles](#choose-a-profile) · [Installation](#install-on-the-head) · [Operations](#operate) · [Engine and upgrades](docs/engine.md) · [Benchmarks](benchmarks/README.md)
 
+## Experimental results
+
+The [four-layer comparison](benchmarks/pruned-4l/README.md) measured 79.84 aggregate tok/s at four clients versus 76.75 on the frozen build. The trial frees 2.40 GiB per Spark. Single-client median decode fell from 31.44 to 30.01 tok/s. The short task scores matched, but the new weights showed more reconstruction error.
+
 ## Frozen baseline performance on two DGX Sparks
 
 The final benchmark used `max-context`, with four slots allocated throughout. Decode rates are **aggregate medians** on short prompts, with 192 generated tokens per client.
@@ -46,11 +50,11 @@ All profiles keep the 10 GiB startup reserve and both watchdogs. The watchdog st
 
 ## Install on the head
 
-For this experimental checkout follow [the overlay preparation steps](tools/prune/README.md) before running prepare.sh. The clone below retrieves the frozen base on main.
+For this experimental checkout follow [the overlay preparation steps](tools/prune/README.md) before running prepare.sh. The worktree command assumes the experimental branch is already present in your local repository.
 
 ```bash
-git clone https://github.com/palmsnipe/NemoChonk-Flash-422B-2x-DGX-Sparks.git
-cd NemoChonk-Flash-422B-2x-DGX-Sparks
+git worktree add ../nemo-pruned-4l experimental/pruned-exl3-4l
+cd ../nemo-pruned-4l
 cp local.sh.example local.sh
 ${EDITOR:-vi} local.sh
 ```

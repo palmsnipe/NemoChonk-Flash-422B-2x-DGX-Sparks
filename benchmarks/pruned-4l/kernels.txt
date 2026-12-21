@@ -1,0 +1,15 @@
+decode 7168 W1 exact, W2 relative L2 0.0
+ordered 7168 W1 exact, W2 relative L2 0.0
+atomic 7168 W1 exact, W2 relative L2 0.0
+decode 5376 W1 exact, W2 relative L2 4.043613444082439e-07
+ordered 5376 W1 exact, W2 relative L2 0.0
+atomic 5376 W1 exact, W2 relative L2 0.0
+decode 5632 W1 exact, W2 relative L2 3.8371143773474614e-07
+ordered 5632 W1 exact, W2 relative L2 0.0
+atomic 5632 W1 exact, W2 relative L2 0.0
+decode 2560 W1 exact, W2 relative L2 4.4677867094833346e-07
+ordered 2560 W1 exact, W2 relative L2 0.0
+atomic 2560 W1 exact, W2 relative L2 0.0
+decode 6400 W1 exact, W2 relative L2 4.1739224343473325e-07
+ordered 6400 W1 exact, W2 relative L2 0.0
+atomic 6400 W1 exact, W2 relative L2 0.0
