@@ -20,6 +20,8 @@ A separate single-client test with **131,025 uncached tokens** averaged **61.17 
 
 [Benchmark chart](benchmarks/p25-clocks/benchmark.png) · [Method, power and raw results](benchmarks/p25-clocks/README.md) · [Previous experiments](benchmarks/README.md)
 
+The [Blackwell CUDA trials](benchmarks/p25-blackwell/README.md) tested asynchronous sparse attention, staged K5 projections and grouped W1/W2 independently. The staged projections matched the original 131K prefill time. The other trials added 3–6 seconds. The three changes remain opt-in.
+
 In the [EXL3 pipeline tests](benchmarks/p25-pipeline/README.md), overlapping weight preparation with prefill increased cold latency from 64.24 to 66.05 seconds with profiling off. The pipeline remains opt-in. Skipping a final synchronization in the grouped expert kernels saved 0.3% in isolated tests, with no clear end-to-end decode gain.
 
 The [draft verification tests](benchmarks/p25-draft/README.md) reduced the isolated four-stream verifier from 1.82 to 0.52 ms. Shorter solo chains raised draft acceptance from 36.9% to 45.3%. Four-client throughput reached 77.44–80.16 tok/s across two starts, versus 80.90 originally. Both changes remain opt-in.

@@ -4,6 +4,7 @@ Start with the [GPU clock comparison](p25-clocks/README.md) for the current four
 
 | Question | Results and test data |
 |---|---|
+| How did asynchronous attention, staged projections and narrower expert tiles perform? | [Blackwell CUDA tests](p25-blackwell/README.md) |
 | How much does parallel verification save? | [Speculative acceptance and target verification](p25-draft/README.md) |
 | Does splitting K5 projections across more warps help? | [Projection computation and server benchmarks](p25-columns/README.md) |
 | Can EXL3 overlap and fewer expert barriers help? | [Projection pipeline and target forward pass](p25-pipeline/README.md) |

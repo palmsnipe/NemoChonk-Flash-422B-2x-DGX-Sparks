@@ -1,0 +1,6 @@
+trial,prompt_tokens,cold_s,repeat_s,reused_tokens,c1_median_tps,c2_median_tps,c4_median_tps,sampled_matches_of_28,greedy_matches_of_7,correct_of_12,labels_of_20
+baseline,131025,61.56,0.01,131025,28.995,52.3615,78.753,28,7,10,20
+attention,131025,67.422,0.006,131025,31.6205,53.454,79.133,10,7,10,20
+projection,131025,61.859,0.007,131025,31.8285,53.5735,79.459,4,7,10,20
+experts,131025,65.304,0.009,131025,31.691,53.078,80.592,11,7,10,20
+repeat,131025,61.883,0.007,131025,31.182,53.034,78.8605,10,7,10,20

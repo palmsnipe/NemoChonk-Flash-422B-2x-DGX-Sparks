@@ -65,6 +65,20 @@ For measurements, set `P25_PROFILE=1` on the head at launch. This enables [CUDA 
 
 The optional [K5 projection patch](../patches/optional/k5-columns.patch) uses 256 threads for up to eight input rows. For 9–16 rows it uses 512 threads on grids of at most 48 blocks and 128 threads otherwise. The additional warps work on separate output columns. The four K partitions and sum order stay fixed. With the server stopped, run `K5_COLUMNS=1 ./prepare.sh` to rebuild and sync both ranks with the new kernel entry points. Repeating preparation with `K5_COLUMNS=0` restores the original kernels. This is a build option. See [measurements and validation](../benchmarks/p25-columns/README.md).
 
+### Experimental Blackwell kernels
+
+Use `BLACKWELL_TRIAL` only when building. Each value selects one patch on top of the normal P25 series. Leave `K5_COLUMNS=0` during these trials. With both ranks stopped, run `BLACKWELL_TRIAL=projection ./prepare.sh` to rebuild and sync, then start the service as usual. To revert, stop both ranks and repeat preparation with `BLACKWELL_TRIAL=off`. Setting the variable at launch does not change an existing CUDA module.
+
+| Value | CUDA changes |
+|---|---|
+| `off` (default) | Standard P25 patch series |
+| `attention` | Double-buffer sparse index keys, permute 16-byte sectors and use matrix loads |
+| `compact` | Same attention pipeline with shared storage for query and key tiles and warp-level position lookup. Tested in isolation only |
+| `projection` | Stage packed K5 weights and use aligned 16-byte writes for FP8 conversion |
+| `experts` | Transpose grouped K3 tensor operations to avoid duplicate work on partially filled route tiles |
+
+See the [two-Spark tests](../benchmarks/p25-blackwell/README.md) for measured trade-offs and parity checks.
+
 Set `PROJECTION_PIPELINE=1` to prepare the second matrix in eligible uncached EXL3 prefill pairs on another CUDA stream. It reuses the existing scratch buffer. The grouped expert kernels skip the final shared-memory barrier automatically. Both changes require a rebuild and sync. See [measurements and limitations](../benchmarks/p25-pipeline/README.md).
 
 For a breakdown of the target forward pass, use `P25_PROFILE=1 TRACE_TARGET=1`. This runs the first two eligible four-client sampled verification passes eagerly. Read the `TARGET_EAGER` lines separately from normal CUDA graph timings. Leave tracing off for throughput comparisons.
