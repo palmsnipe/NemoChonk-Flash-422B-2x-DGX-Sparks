@@ -1,6 +1,10 @@
 # Benchmarks on two DGX Sparks
 
-Start with the [GPU clock comparison](p25-clocks/README.md) for the current four-slot, 1M configuration. The experiments below used different builds, sampling settings or prompt lengths. Compare variants within a report.
+Start with the [final P25 benchmark](p25-final/README.md) for the frozen four-slot build, or see the [GPU clock comparison](p25-clocks/README.md) for performance and power at 2,200 MHz and default clocks.
+
+## Experiment archive
+
+Earlier trials used different builds, sampling settings or prompt lengths. Compare variants within each report. Historical commands and patches for retired P25 variants are available in the [last experimental revision](https://github.com/palmsnipe/NemoChonk-Flash-422B-2x-DGX-Sparks/tree/2b83fc87c0334898f555a542dcc67112fa184800).
 
 | Question | Results and test data |
 |---|---|

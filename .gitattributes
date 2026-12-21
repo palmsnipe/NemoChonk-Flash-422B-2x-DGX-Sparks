@@ -2,4 +2,3 @@
 # Preserve the single-space unified diff marker on empty context lines.
 patches/*.patch text eol=lf whitespace=-blank-at-eol
 patches/p25/*.patch text eol=lf whitespace=-blank-at-eol
-patches/optional/*.patch text eol=lf whitespace=-blank-at-eol

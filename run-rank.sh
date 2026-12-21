@@ -31,29 +31,13 @@ fi
 [[ "$PREFILL_CHUNK" =~ ^(4096|6144|8192|12288)$ && "$PREFILL_CACHE" =~ ^[01]$ ]]
 # Preserve legacy Docker identifiers so existing deployments can stop and restart safely.
 [[ "$(cat runtime/ENGINE)" == "$ENGINE" ]] || { echo 'Engine mismatch. Rebuild and sync both ranks.' >&2; exit 1; }
-# Do not silently accept flags with an older executable.
-if ! grep -aqF TF_M5_ADAPTIVE_SHARED runtime/mistral5-server-tp2.dual; then
-    echo 'P25 scheduling support missing. Rebuild the engine and sync both ranks.' >&2
+# This marker was added with the last P25 projection changes in the
+# deployed engine. Retired experiment switches use the engine's defaults.
+if ! grep -aqF TF_M5_PROJECTION_PIPELINE runtime/mistral5-server-tp2.dual; then
+    echo 'Rebuild the frozen P25 engine and sync both ranks with ./prepare.sh.' >&2
     exit 1
 fi
-if [[ "$PACKET_PIPELINE" == 1 || "$EXPERT_PIPELINE" == 3 || "$PROJECTION_CACHE_MIB" == 6144 ]] && ! grep -aqF TF_M5_PACKET_PIPELINE runtime/mistral5-server-tp2.dual; then
-    echo 'Rebuild and sync the P25 server before enabling the new options.' >&2
-    exit 1
-fi
-if [[ "$PROJECTION_PIPELINE" == 1 || "$TRACE_TARGET" == 1 ]] && ! grep -aqF TF_M5_PROJECTION_PIPELINE runtime/mistral5-server-tp2.dual; then
-    echo 'Rebuild and sync the P25 server before using projection overlap or target traces.' >&2
-    exit 1
-fi
-if [[ "$SPEC_POLICY" != 0 ]] && ! grep -aqF TF_M5_SPEC_POLICY runtime/mistral5-server-tp2.dual; then
-    echo 'Rebuild and sync both ranks before changing speculative verification.' >&2
-    exit 1
-fi
-fast=(-e TF_M5_SPEC_POLICY="$SPEC_POLICY"
-      -e TF_M5_PROJECTION_PIPELINE="$PROJECTION_PIPELINE"
-      -e TF_M5_TRACE_TARGET="$TRACE_TARGET"
-      -e TF_M5_PACKET_PIPELINE="$PACKET_PIPELINE"
-      -e TF_M5_EXPERT_PIPELINE="$EXPERT_PIPELINE"
-      -e TF_M5_ADAPTIVE_SHARED="$ADAPTIVE_SHARED"
+fast=(
       -e TF_M5_GROUP_KV="$GROUP_KV"
       -e TF_M5_BATCH_VERIFY="$BATCH_VERIFY"
       -e TF_M5_PROFILE_PREFILL="$((2 * P25_PROFILE))"
@@ -64,9 +48,6 @@ fast=(-e TF_M5_SPEC_POLICY="$SPEC_POLICY"
       -e TF_M5_GDP_FUSED=1 -e TF_M5_GDP_WY=1 -e TF_M5_AR_FP8=1
       -e TF_M5_AR2_OVERLAP=0 -e TF_M5_STREAM_PRIO=1
       -e TF_M5_SAMPLED_TOPP_SPEC="$SAMPLED_TOPP_SPEC")
-if [[ "$NET_CHANNELS" != auto ]]; then
-    fast+=(-e NCCL_NCHANNELS_PER_NET_PEER="$NET_CHANNELS")
-fi
 name="nemochonk-p24-rank$rank"
 ./memguard.sh start "$name" "$MEMGUARD_GIB" "$PWD/logs/memguard.log" "$PWD/memguard.pid" 4 "$MEMGUARD_HARD_GIB"
 if ! docker run --label "nemochonk.recipe=$PWD" -d --name "$name" --gpus all --network host --ipc host \

@@ -1,5 +1,7 @@
 # Expert overlap and shared drafting on two Sparks
 
+> Historical benchmark. For these trial commands and patches, use the [archived revision](https://github.com/palmsnipe/NemoChonk-Flash-422B-2x-DGX-Sparks/tree/2b83fc87c0334898f555a542dcc67112fa184800/). See the [frozen build](../p25-final/README.md) for current results.
+
 Two NVIDIA GB10s served NemoChonk Flash 422B A24B Preview EXL3 3.0 bpw with native MTP. Each run allocated four fixed slots of 1,048,576 tokens, 4,194,304 total, using sharded FP8 KV. Both ranks kept the 1,024 MiB projection cache, 6,144-token prefill chunks, batched sampled verification, grouped KV transfers and the two-draft cap. The 117 GiB preflight floor, 10 GiB startup reserve, and 5 GiB sustained and 2 GiB hard watchdog thresholds were unchanged.
 
 ## Prefill

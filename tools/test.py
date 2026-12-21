@@ -25,31 +25,31 @@ class RecipeTests(unittest.TestCase):
         for script in ROOT.glob('*.sh'):
             subprocess.run(['bash', '-n', str(script)], check=True)
 
-    def test_p25_build_options(self):
-        def select(trial='off', columns='0'):
-            return subprocess.run(
-                ['bash', '-euc', 'source tools/p25-patches.sh; printf "%s\\n" "${patch_list[@]}"'],
-                cwd=ROOT, capture_output=True, text=True,
-                env=dict(PATH=os.environ['PATH'], BLACKWELL_TRIAL=trial, K5_COLUMNS=columns))
+    def test_frozen_series(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = ROOT/'patches/p25'
+            work = Path(tmp)/'patches/p25'
+            shutil.copytree(src, work)
+            def select():
+                return subprocess.run(
+                    ['bash', '-euc', 'source "$1"; printf "%s\\n" "${patch_list[@]}"',
+                     'bash', str(ROOT/'tools/p25-patches.sh')],
+                    cwd=tmp, capture_output=True, text=True)
 
-        series = sorted((ROOT/'patches/p25').glob('*.patch'))
-        self.assertTrue(series)
-        for trial in ('off', 'attention', 'compact', 'adaptive', 'projection', 'experts'):
-            for columns in ('0', '1'):
-                result = select(trial, columns)
-                if columns == '1' and trial != 'off':
-                    self.assertNotEqual(result.returncode, 0)
-                    continue
-                self.assertEqual(result.returncode, 0, result.stderr)
-                expected = series.copy()
-                if columns == '1':
-                    expected.append(ROOT/'patches/optional/k5-columns.patch')
-                elif trial != 'off':
-                    expected.append(ROOT/f'patches/optional/blackwell-{trial}.patch')
-                self.assertEqual(list(map(Path, result.stdout.splitlines())), expected)
-                self.assertTrue(all(path.is_file() for path in expected))
-        self.assertNotEqual(select('unknown').returncode, 0)
-        self.assertNotEqual(select(columns='2').returncode, 0)
+            patches = sorted(work.glob('*.patch'))
+            self.assertEqual([p.name[:4] for p in patches], [f'{n:04d}' for n in range(1, 22)])
+            selected = select()
+            self.assertEqual(selected.returncode, 0, selected.stderr)
+            self.assertEqual([Path(p).resolve() for p in selected.stdout.splitlines()],
+                             [p.resolve() for p in patches])
+            extra = work/'0022-untracked.patch'
+            extra.touch()
+            self.assertNotEqual(select().returncode, 0)
+            extra.unlink()
+            patches[0].write_bytes(b'changed')
+            self.assertNotEqual(select().returncode, 0)
+            patches[0].unlink()
+            self.assertNotEqual(select().returncode, 0)
 
     def test_engine_profiles(self):
         with tempfile.TemporaryDirectory(dir='/tmp') as tmp:
@@ -73,42 +73,42 @@ class RecipeTests(unittest.TestCase):
             shutil.copy(ROOT/'local.sh.example', Path(tmp)/'local.sh')
             env = dict(HOME=os.environ['HOME'], PATH=os.environ['PATH'], PROFILE='max-context')
             for options, expected in [
-                ({}, '1 1 0 0 0 0'),
-                (dict(PROFILE='standard'), '1 0 0 0 0 0'),
-                (dict(BATCH_VERIFY='0', GROUP_KV='0', P25_PROFILE='1', EXPERT_PIPELINE='2', ADAPTIVE_SHARED='1'), '0 0 1 2 1 0'),
-                (dict(EXPERT_PIPELINE='3', PACKET_PIPELINE='1'), '1 1 0 3 0 1'),
-                (dict(EXPERT_PIPELINE='4'), None),
-                (dict(NET_CHANNELS='8'), '1 1 0 0 0 0'),
-                (dict(NET_CHANNELS='0'), None),
-                (dict(NET_CHANNELS='8 9'), None),
-                (dict(PACKET_PIPELINE='yes'), None),
-                (dict(PACKET_PIPELINE='2'), None),
-                (dict(ADAPTIVE_SHARED='true'), None),
+                ({}, '1 1 0'),
+                (dict(PROFILE='standard'), '1 0 0'),
+                (dict(BATCH_VERIFY='0', GROUP_KV='0', P25_PROFILE='1'), '0 0 1'),
                 (dict(PROFILE='standard', GROUP_KV='1'), None),
                 (dict(PREFILL_STAGE='0', GROUP_KV='1'), None),
                 (dict(BATCH_VERIFY='true'), None),
-                (dict(SPEC_POLICY='0'), '1 1 0 0 0 0'),
-                (dict(SPEC_POLICY='1'), '1 1 0 0 0 0'),
-                (dict(SPEC_POLICY='2'), '1 1 0 0 0 0'),
-                (dict(SPEC_POLICY='3'), None),
-                (dict(SPEC_POLICY='1 2'), None),
                 (dict(GROUP_KV='2'), None),
-                (dict(PROJECTION_PIPELINE='1'), '1 1 0 0 0 0'),
-                (dict(PROJECTION_PIPELINE='2'), None),
-                (dict(TRACE_TARGET='1'), None),
-                (dict(TRACE_TARGET='1', P25_PROFILE='1'), '1 1 1 0 0 0'),
-                (dict(TRACE_TARGET='yes', P25_PROFILE='1'), None),
                 (dict(P25_PROFILE='yes'), None),
             ]:
                 with self.subTest(options=options):
                     proc = subprocess.run(['bash', '-euc', 'source ./config.sh; '
-                        'echo "$BATCH_VERIFY $GROUP_KV $P25_PROFILE $EXPERT_PIPELINE $ADAPTIVE_SHARED $PACKET_PIPELINE"'],
+                        'echo "$BATCH_VERIFY $GROUP_KV $P25_PROFILE"'],
                         cwd=tmp, env=env | options, text=True, capture_output=True)
                     if expected is None:
                         self.assertNotEqual(proc.returncode, 0)
                     else:
                         self.assertEqual(proc.returncode, 0, proc.stderr)
                         self.assertEqual(proc.stdout.strip(), expected)
+
+    def test_retired_options(self):
+        defaults = dict(K5_COLUMNS='0', BLACKWELL_TRIAL='off', NET_CHANNELS='auto',
+                        PROJECTION_PIPELINE='0', TRACE_TARGET='0', PACKET_PIPELINE='0',
+                        EXPERT_PIPELINE='0', ADAPTIVE_SHARED='0', SPEC_POLICY='0')
+        with tempfile.TemporaryDirectory(dir='/tmp') as tmp:
+            shutil.copy(ROOT/'config.sh', tmp)
+            shutil.copy(ROOT/'local.sh.example', Path(tmp)/'local.sh')
+            env = dict(PATH=os.environ['PATH'], HOME=os.environ['HOME'], **defaults)
+            cmd = ['bash', '-euc', 'source ./config.sh']
+            subprocess.run(cmd, cwd=tmp, env=env, check=True)
+            for name in defaults:
+                with self.subTest(option=name):
+                    value = {'BLACKWELL_TRIAL':'adaptive', 'NET_CHANNELS':'8'}.get(name, '1')
+                    result = subprocess.run(cmd, cwd=tmp, env=env | {name:value},
+                                            capture_output=True, text=True)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(name, result.stderr)
 
     def test_quality_only(self):
         from types import SimpleNamespace

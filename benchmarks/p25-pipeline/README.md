@@ -1,5 +1,7 @@
 # EXL3 prefill overlap and the target forward pass
 
+> Historical benchmark. For these trial commands and patches, use the [archived revision](https://github.com/palmsnipe/NemoChonk-Flash-422B-2x-DGX-Sparks/tree/2b83fc87c0334898f555a542dcc67112fa184800/). See the [frozen build](../p25-final/README.md) for current results.
+
 **Keep the projection pipeline off by default.** With profiling off, enabling it increased cold time to first token on a 131,025-token prompt from **64.24 to 66.05 seconds** (+2.8%). In the earlier profiled pair, the direction was reversed (63.55 to 61.93 seconds). Each configuration got one fresh start. The result is sensitive to run conditions and does not establish a speedup.
 
 Skipping the last barrier in the grouped expert kernels saved **0.3%** in isolated W1 and W2 tests. The change is in the serving build. The measured difference is too small to infer a gain in end-to-end decode from three sampled waves per concurrency level.

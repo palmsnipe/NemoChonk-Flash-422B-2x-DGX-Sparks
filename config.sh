@@ -60,29 +60,22 @@ if [[ ! "$GROUP_KV" =~ ^[01]$ || ( "$GROUP_KV" == 1 && "$PREFILL_STAGE" != 1 ) ]
     echo 'GROUP_KV must be 0 or 1. Grouped transfers require PREFILL_STAGE=1.' >&2
     return 1
 fi
-# 0 = original join, 1 = late join, 2 = split exchange, 3 = earlier GDP fork and join after shared W1.
-EXPERT_PIPELINE=${EXPERT_PIPELINE:-0}
-ADAPTIVE_SHARED=${ADAPTIVE_SHARED:-0}
-[[ "$EXPERT_PIPELINE" =~ ^[0123]$ ]] || { echo 'EXPERT_PIPELINE must be 0, 1, 2 or 3.' >&2; return 1; }
-[[ "$ADAPTIVE_SHARED" =~ ^[01]$ ]] || { echo 'ADAPTIVE_SHARED must be 0 or 1.' >&2; return 1; }
-# Use auto by default so NCCL picks its own network channel count.
-NET_CHANNELS=${NET_CHANNELS:-auto}
-case "$NET_CHANNELS" in
-    auto|4|8) ;;
-    *) echo 'NET_CHANNELS must be auto, 4 or 8.' >&2; return 1 ;;
-esac
-PACKET_PIPELINE=${PACKET_PIPELINE:-0}
-[[ "$PACKET_PIPELINE" =~ ^[01]$ ]] || { echo 'PACKET_PIPELINE must be 0 or 1.' >&2; return 1; }
+# Keep saved configurations with the old defaults working. Refuse an
+# enabled experiment instead of silently launching with different settings.
+for flag in EXPERT_PIPELINE ADAPTIVE_SHARED PACKET_PIPELINE SPEC_POLICY PROJECTION_PIPELINE TRACE_TARGET K5_COLUMNS; do
+    if [[ ${!flag:-0} != 0 ]]; then
+        echo "Remove $flag from local.sh or the environment. The frozen recipe uses the original P25 path." >&2
+        return 1
+    fi
+done
+unset flag
+if [[ ${BLACKWELL_TRIAL:-off} != off || ${NET_CHANNELS:-auto} != auto ]]; then
+    echo 'Remove BLACKWELL_TRIAL and NET_CHANNELS overrides before using the frozen recipe.' >&2
+    return 1
+fi
 BATCH_VERIFY=${BATCH_VERIFY:-1}
-# 0 legacy, 1 parallel rejection, 2 also use three solo sampled drafts.
-SPEC_POLICY=${SPEC_POLICY:-0}
-[[ "$SPEC_POLICY" =~ ^[012]$ ]] || { echo 'SPEC_POLICY must be 0, 1 or 2.' >&2; return 1; }
 [[ "$BATCH_VERIFY" =~ ^[01]$ ]] || { echo 'BATCH_VERIFY must be 0 or 1.' >&2; return 1; }
-PROJECTION_PIPELINE=${PROJECTION_PIPELINE:-0}
-TRACE_TARGET=${TRACE_TARGET:-0}
-[[ "$PROJECTION_PIPELINE" =~ ^[01]$ && "$TRACE_TARGET" =~ ^[01]$ ]] || { echo 'Projection pipeline and target trace require 0 or 1.' >&2; return 1; }
 P25_PROFILE=${P25_PROFILE:-0}
-[[ "$TRACE_TARGET" == 0 || "$P25_PROFILE" == 1 ]] || { echo 'TRACE_TARGET requires P25_PROFILE=1.' >&2; return 1; }
 [[ "$P25_PROFILE" =~ ^[01]$ ]] || { echo 'P25_PROFILE must be 0 or 1.' >&2; return 1; }
 SAMPLED_TOPP_SPEC=${SAMPLED_TOPP_SPEC:-1}
 [[ "$SAMPLED_TOPP_SPEC" =~ ^[01]$ ]] || return 1

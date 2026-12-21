@@ -1,5 +1,7 @@
 # EXL3 FP8 fusion and W2 reduction
 
+> Historical benchmark. For these trial commands and patches, use the [archived revision](https://github.com/palmsnipe/NemoChonk-Flash-422B-2x-DGX-Sparks/tree/2b83fc87c0334898f555a542dcc67112fa184800/). See the [frozen build](../p25-final/README.md) for current results.
+
 We tested two independent changes on both GB10s against the CUDA module from `7349377`. The regular build includes only the faster, bit-exact W2 reduction. The direct K5 MMA kernel is a standalone experiment. It has no server dispatch path.
 
 ## W2 reduction
@@ -18,9 +20,9 @@ At four clients with two drafts each the verifier can process 12 rows. Savings o
 
 ## Fused EXL3 projections
 
-[The optional kernel](../../patches/optional/fused-k5-mma.patch) reads compressed 5-bit weights, decodes them in registers and feeds E4M3 Tensor Core operations directly. It computes BF16 projection outputs in the rotated basis. The current path converts the weight tile once and reuses it. The fused implementation repeats that work for each 64-row block. The repeated decoding is a likely explanation for the slowdown as the prompt grows.
+[The optional kernel](https://github.com/palmsnipe/NemoChonk-Flash-422B-2x-DGX-Sparks/blob/2b83fc87c0334898f555a542dcc67112fa184800/patches/optional/fused-k5-mma.patch) reads compressed 5-bit weights, decodes them in registers and feeds E4M3 Tensor Core operations directly. It computes BF16 projection outputs in the rotated basis. The current path converts the weight tile once and reuses it. The fused implementation repeats that work for each 64-row block. The repeated decoding is a likely explanation for the slowdown as the prompt grows.
 
-[The verifier](../../tools/verify-fused.cu) compares uncached conversion plus cuBLASLt against the fused projection using identical synthetic inputs, output stride and BF16 layout. The input rotation and output transform are outside both timings. Each entry below sums the medians of nine alternating CUDA-event measurements over ten production matrix shapes, one invocation of each. The separate 128-column offset case checks tails and padding. These are kernel measurements, not prompt times.
+[The verifier](https://github.com/palmsnipe/NemoChonk-Flash-422B-2x-DGX-Sparks/blob/2b83fc87c0334898f555a542dcc67112fa184800/tools/verify-fused.cu) compares uncached conversion plus cuBLASLt against the fused projection using identical synthetic inputs, output stride and BF16 layout. The input rotation and output transform are outside both timings. Each entry below sums the medians of nine alternating CUDA-event measurements over ten production matrix shapes, one invocation of each. The separate 128-column offset case checks tails and padding. These are kernel measurements, not prompt times.
 
 | Rows | [spark1](eval-fused0.csv) reference → fused, ms | [spark2](eval-fused1.csv) reference → fused, ms |
 |---:|---:|---:|

@@ -13,31 +13,8 @@ GID_INDEX=3
 # syntax so PROFILE=standard ./start.sh remains a one-time override.
 # PROFILE=${PROFILE:-max-context}
 # Optional P25 projection cache size per Spark in MiB (1024, 1536 or 2048).
-# 6144 is experimental and requires the sharded 512K performance profile.
+# 6144 requires the sharded 512K performance profile.
 # Leave unset for the profile default. Check available memory before raising.
 # PROJECTION_CACHE_MIB=${PROJECTION_CACHE_MIB:-1024}
-# Set to 0 to restore the old top-p gate for sampling. No rebuild needed.
-# SAMPLED_TOPP_SPEC=${SAMPLED_TOPP_SPEC:-1}
-# Sample CUDA event times for prefill and shared sampled verification.
+# Optional CUDA event timings for diagnosis. Keep off for benchmarks.
 # P25_PROFILE=${P25_PROFILE:-0}
-# Opt in to double-buffered EXL3 prefill using existing scratch space.
-# PROJECTION_PIPELINE=${PROJECTION_PIPELINE:-0}
-# Requires P25_PROFILE=1. Trace the first two four-client sampled target
-# passes in eager mode, excluding them from the CUDA graph measurements.
-# TRACE_TARGET=${TRACE_TARGET:-0}
-# Shared sampled MTP. Use 0 for the per-stream verifier.
-# BATCH_VERIFY=${BATCH_VERIFY:-1}
-# SPEC_POLICY=1 computes sampling cutoffs in parallel, 2 also shortens
-# the solo sampled draft chain to three. Use 0 for legacy verification.
-# SPEC_POLICY=1
-# Grouping follows PREFILL_STAGE. Uncomment for individual broadcasts.
-# GROUP_KV=${GROUP_KV:-0}
-# Optional prefill schedules. 1 delays the join, 2 also splits FP8 exchange.
-# 3 starts GDP experts earlier and waits between shared W1 and W2.
-# PACKET_PIPELINE=1 overlaps FP8 conversion and exchange for large packets.
-# PACKET_PIPELINE=${PACKET_PIPELINE:-0}
-# Optional NCCL network peer channels. Leave at auto or try 4 or 8.
-# NET_CHANNELS=${NET_CHANNELS:-auto}
-# EXPERT_PIPELINE=${EXPERT_PIPELINE:-0}
-# Use 1 to probe ordinary batched decode after sustained low draft acceptance.
-# ADAPTIVE_SHARED=${ADAPTIVE_SHARED:-0}

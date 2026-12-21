@@ -1,5 +1,7 @@
 # K5 projection computation on two Sparks
 
+> Historical benchmark. For these trial commands and patches, use the [archived revision](https://github.com/palmsnipe/NemoChonk-Flash-422B-2x-DGX-Sparks/tree/2b83fc87c0334898f555a542dcc67112fa184800/). See the [frozen build](../p25-final/README.md) for current results.
+
 **Keep the original kernels as the default.** The optional K5 kernels took less time in isolation. Sampled throughput fell by 1.0–4.8% while draft acceptance also fell. With greedy decoding the new build was 0.1–1.9% faster, with overlapping ranges at every concurrency level. The trials do not establish a consistent end-to-end gain.
 
 ## Decode with short prompts
@@ -30,7 +32,7 @@ All 21 replies matched by hash between the builds. The table shows median aggreg
 
 ## What changed
 
-[The optional patch](../../patches/optional/k5-columns.patch) divides the output columns of the 5-bit EXL3 projections among additional warps. Each output still uses the original four K partitions, Tensor Core math, split count and accumulation order. The change uses existing scratch space. It requires rebuilding the Zig executable and CUDA module together. The larger blocks use distinct entry point names so a mismatched launcher fails lookup.
+[The optional patch](https://github.com/palmsnipe/NemoChonk-Flash-422B-2x-DGX-Sparks/blob/2b83fc87c0334898f555a542dcc67112fa184800/patches/optional/k5-columns.patch) divides the output columns of the 5-bit EXL3 projections among additional warps. Each output still uses the original four K partitions, Tensor Core math, split count and accumulation order. The change uses existing scratch space. It requires rebuilding the Zig executable and CUDA module together. The larger blocks use distinct entry point names so a mismatched launcher fails lookup.
 
 | Rows in a projection | Threads per block | Work per warp |
 |---|---:|---|

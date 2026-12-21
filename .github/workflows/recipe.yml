@@ -16,21 +16,14 @@ jobs:
         run: |
           set -euo pipefail
           pin=$(sed -n 's/^pin=//p' build.sh)
-          patches=("$PWD"/patches/p25/*.patch)
+          source tools/p25-patches.sh
           [[ "$pin" =~ ^[0-9a-f]{40}$ ]]
           dest=$(mktemp -d)
           git init -q "$dest"
           git -C "$dest" fetch --depth=1 https://github.com/Alexbob0/mistral-5-flash-nemochonk-422b-2x-spark.git "$pin"
           git -C "$dest" checkout -q --detach FETCH_HEAD
-          for patch in "${patches[@]}"; do
+          for patch in "${patch_list[@]}"; do
             git -C "$dest" apply --check "$patch"
             git -C "$dest" apply "$patch"
           done
           git -C "$dest" diff --check
-          # Test each supported build option over a clean P25 series.
-          for patch in "$PWD"/patches/optional/{k5-columns,blackwell-*}.patch; do
-            git -C "$dest" apply --check "$patch"
-            git -C "$dest" apply "$patch"
-            git -C "$dest" diff --check
-            git -C "$dest" apply --reverse "$patch"
-          done

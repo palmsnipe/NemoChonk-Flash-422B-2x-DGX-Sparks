@@ -1,5 +1,7 @@
 # Adaptive sparse attention on two DGX Sparks
 
+> Historical benchmark. For these trial commands and patches, use the [archived revision](https://github.com/palmsnipe/NemoChonk-Flash-422B-2x-DGX-Sparks/tree/2b83fc87c0334898f555a542dcc67112fa184800/). See the [frozen build](../p25-final/README.md) for current results.
+
 **Keep the original build for this workload.** Selecting the compact scorer at medium lengths saved 28.5% of score and selection time at 32,768 tokens. That operation is only part of prefill. The first token on the server took longer at both lengths we tried.
 
 | Server | Cold 32K | Cold 128K | 1 client | 2 clients | 4 clients |
@@ -39,7 +41,7 @@ Positive percentages mean less time for scoring and exact top-K together. Each c
 
 The server used the P25 deployment through patch 0021, with native MTP, sharded KV, four slots of 1,048,576 tokens, 4,194,304 KV tokens total, 6,144-token prefill chunks and 1,024 MiB of projection cache per rank. Both nodes required 117 GiB available before startup and kept the 10 GiB reserve, 5 GiB floor for four seconds and 2 GiB hard floor. The server tests used prompts up to 131,025 tokens. Only the isolated GPU tests reached 1M positions.
 
-The [optional build](../../docs/engine.md#experimental-blackwell-kernels) also applies after patch 0022 in the current recipe. Stop both ranks before rebuilding. Use `BLACKWELL_TRIAL=adaptive ./prepare.sh` to build and sync, then `PROFILE=max-context ./start.sh`. Rebuild with `BLACKWELL_TRIAL=off` to revert. The server and CUDA module must be built together.
+The [optional build](https://github.com/palmsnipe/NemoChonk-Flash-422B-2x-DGX-Sparks/blob/2b83fc87c0334898f555a542dcc67112fa184800/docs/engine.md#experimental-blackwell-kernels) also applies after patch 0022 in the current recipe. Stop both ranks before rebuilding. Use `BLACKWELL_TRIAL=adaptive ./prepare.sh` to build and sync, then `PROFILE=max-context ./start.sh`. Rebuild with `BLACKWELL_TRIAL=off` to revert. The server and CUDA module must be built together.
 
 For isolated checks, keep copies of the original, compact and adaptive modules. In the CUDA development environment on each idle GPU, set the paths below and run twice.
 

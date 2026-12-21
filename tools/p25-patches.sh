@@ -1,19 +1,7 @@
-# Sourced by build.sh from the recipe root.
+# Sourced from the recipe root by build.sh and CI. Check names, order and
+# contents together so a stray local patch cannot change the frozen build.
 patch_list=("$PWD"/patches/p25/*.patch)
-case "${K5_COLUMNS:-0}" in
-    0) ;;
-    1) patch_list+=("$PWD/patches/optional/k5-columns.patch") ;;
-    *) echo 'K5_COLUMNS must be 0 or 1.' >&2; exit 1 ;;
-esac
-# Compare one CUDA change against the normal P25 series at a time.
-case "${BLACKWELL_TRIAL:-off}" in
-    off) ;;
-    attention|compact|adaptive|projection|experts)
-        if [[ "${K5_COLUMNS:-0}" != 0 ]]; then
-            echo 'Disable K5_COLUMNS before selecting a Blackwell trial.' >&2
-            return 1
-        fi
-        patch_list+=("$PWD/patches/optional/blackwell-$BLACKWELL_TRIAL.patch")
-        ;;
-    *) echo 'BLACKWELL_TRIAL must be off, attention, compact, adaptive, projection or experts.' >&2; return 1 ;;
-esac
+if ! (cd patches/p25 && sha256sum ./*.patch) | cmp -s - patches/p25/SHA256SUMS; then
+    echo 'The P25 patch series differs from the frozen manifest. Check patches/p25 before building.' >&2
+    return 1
+fi

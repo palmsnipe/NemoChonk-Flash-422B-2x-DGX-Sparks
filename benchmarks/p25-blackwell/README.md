@@ -1,5 +1,7 @@
 # Blackwell kernel trials on two DGX Sparks
 
+> Historical benchmark. For these trial commands and patches, use the [archived revision](https://github.com/palmsnipe/NemoChonk-Flash-422B-2x-DGX-Sparks/tree/2b83fc87c0334898f555a542dcc67112fa184800/). See the [frozen build](../p25-final/README.md) for current results.
+
 **Keep the original kernels for the four-slot profile.** We tested three CUDA changes independently. We also screened a smaller version of the attention kernel on both GPUs.
 
 Time to first token (TTFT) used a single 131,025-token prompt. The last three columns show aggregate decode in tokens per second on short prompts, reported as the median of four waves at each concurrency. Rows follow test order. [Summary](summary.csv) · [Individual waves](waves.csv)
@@ -49,7 +51,7 @@ Each pair of percentages is in rank order. For attention, use mode 0 and 64 rows
 
 ## Reproduce
 
-[Select a build](../../docs/engine.md#experimental-blackwell-kernels) and keep a reference and candidate CUDA module for the isolated checks. On each idle Spark, run the CUDA tests in the recipe's CUDA development environment. Set `REF` and `TEST` to the module paths.
+[Select a build](https://github.com/palmsnipe/NemoChonk-Flash-422B-2x-DGX-Sparks/blob/2b83fc87c0334898f555a542dcc67112fa184800/docs/engine.md#experimental-blackwell-kernels) and keep a reference and candidate CUDA module for the isolated checks. On each idle Spark, run the CUDA tests in the recipe's CUDA development environment. Set `REF` and `TEST` to the module paths.
 
 ```bash
 nvcc -arch=sm_121a -O3 -std=c++20 tools/verify-dsa-score.cu -lcuda -o dsa-score

@@ -1,5 +1,7 @@
 # Inter-GPU transfers, expert scheduling and projection capacity
 
+> Historical benchmark. For these trial commands and patches, use the [archived revision](https://github.com/palmsnipe/NemoChonk-Flash-422B-2x-DGX-Sparks/tree/2b83fc87c0334898f555a542dcc67112fa184800/). See the [frozen build](../p25-final/README.md) for current results.
+
 **For four 1M slots**, the earlier expert schedule reduced time waiting at the expert join from 9.80 to 9.00 seconds on the head and from 10.95 to 10.39 seconds on the worker. Cold TTFT improved by 0.63 seconds (1.0%). That is small enough that another launch could reverse the result. The packet experiment and eight-channel override both increased cold latency. Keep automatic NCCL channel selection and serial FP8 reductions.
 
 **For four 512K slots**, increasing the projection cache from 1 to 6 GiB per rank reduced cold TTFT from 61.83 to 58.58 seconds (5.3%). The control run with smaller slots alone saved just 0.38 seconds relative to the 4M reference. Projection time fell by 4.47 seconds on the head and 3.93 seconds on the worker with the larger cache. The minimum available memory was 10.65 and 10.92 GiB respectively. The speed benefit is mainly for uncached prompts. These sampled waves do not establish a sustained decode gain.

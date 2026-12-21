@@ -1,5 +1,7 @@
 # Single-graph speculation and batched GDP rollback
 
+> Historical benchmark. For these trial commands and patches, use the [archived revision](https://github.com/palmsnipe/NemoChonk-Flash-422B-2x-DGX-Sparks/tree/2b83fc87c0334898f555a542dcc67112fa184800/). See the [frozen build](../p25-final/README.md) for current results.
+
 This optional [patch](https://github.com/palmsnipe/NemoChonk-Flash-422B-2x-DGX-Sparks/blob/7b9ad913c7a17dca5836c1c52b60e81e47fac4dd/patches/optional/0005-single-graph-mtp-gdp.patch) is applied after the four standard recipe patches. The original engine already fuses GDP convolution, recurrence and snapshots, and captures fixed-depth greedy solo speculation. The changes focus on the remaining host work and memory traffic.
 
 * For eligible sampled requests, one CUDA graph runs all draft steps, target verification and rejection sampling. Temperatures, probability thresholds and seeds are uploaded for each round. Draft logits stay in step-major order and a verifier block handles each sequence. The GPU reads the same draft IDs and seeds as in the original path.
@@ -10,7 +12,7 @@ This optional [patch](https://github.com/palmsnipe/NemoChonk-Flash-422B-2x-DGX-S
 
 Use a separate recipe checkout or save both baseline binaries first. Follow the normal cluster preparation instructions with both ranks stopped. Run `MTP_SINGLE_GRAPH=1 ./prepare.sh`, then `./start.sh`. This is a build option. A normal start reuses whichever binaries were last prepared. To return to the standard build, stop both ranks, run `MTP_SINGLE_GRAPH=0 ./prepare.sh` and start again. The patched server and CUDA module must be installed as a pair on both ranks.
 
-To check the CUDA changes independently, run the [comparison harness](../../tools/verify-graph-gdp.cu) on each idle Spark with an unpatched module built from the four standard patches and the candidate module. The modules are passed in baseline-first order. Use the CUDA build environment from the recipe.
+To check the CUDA changes independently, run the [comparison harness](https://github.com/palmsnipe/NemoChonk-Flash-422B-2x-DGX-Sparks/blob/2b83fc87c0334898f555a542dcc67112fa184800/tools/verify-graph-gdp.cu) on each idle Spark with an unpatched module built from the four standard patches and the candidate module. The modules are passed in baseline-first order. Use the CUDA build environment from the recipe.
 
 ```sh
 nvcc -arch=sm_121a -O3 -L/usr/local/cuda/lib64/stubs tools/verify-graph-gdp.cu -lcuda -o verify-graph-gdp

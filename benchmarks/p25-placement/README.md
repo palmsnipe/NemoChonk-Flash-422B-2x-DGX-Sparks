@@ -1,5 +1,7 @@
 # Projection placement and small-batch verification
 
+> Historical benchmark. For these trial commands and patches, use the [archived revision](https://github.com/palmsnipe/NemoChonk-Flash-422B-2x-DGX-Sparks/tree/2b83fc87c0334898f555a542dcc67112fa184800/). See the [frozen build](../p25-final/README.md) for current results.
+
 Keep the current first-fit cache. Enable the small-batch reduction in the normal build. It reduced the sum of small projection timings by 2.76% and 3.09% across the two Sparks. The server results show a much smaller effect on the full forward pass.
 
 ## Matched server runs
@@ -30,7 +32,7 @@ All three policies kept the same 1 GiB budget. We compared the cache hits on the
 | Reserve narrow projections | 119 | 18.06 / 18.90 | 64.550 s | 6 ms |
 | Prefer feed-forward pairs | 47 | 18.38 / 18.13 | 62.794 s | 7 ms |
 
-First fit stays active. The [narrow policy](../../patches/optional/reserve-narrow-projections.patch) caps wide tiles at 440 MiB. It doubled hits, but the worker spent more time on projections. The [paired policy](../../patches/optional/prefer-ffn-pairs.patch) favors 11,264- and 3,584-wide local feed-forward projections until fewer than two shared matrices fit. Its 0.36 s cold advantage is smaller than the change in communication time alone. Neither policy demonstrated a reliable reduction in projection time on both ranks.
+First fit stays active. The [narrow policy](https://github.com/palmsnipe/NemoChonk-Flash-422B-2x-DGX-Sparks/blob/2b83fc87c0334898f555a542dcc67112fa184800/patches/optional/reserve-narrow-projections.patch) caps wide tiles at 440 MiB. It doubled hits, but the worker spent more time on projections. The [paired policy](https://github.com/palmsnipe/NemoChonk-Flash-422B-2x-DGX-Sparks/blob/2b83fc87c0334898f555a542dcc67112fa184800/patches/optional/prefer-ffn-pairs.patch) favors 11,264- and 3,584-wide local feed-forward projections until fewer than two shared matrices fit. Its 0.36 s cold advantage is smaller than the change in communication time alone. Neither policy demonstrated a reliable reduction in projection time on both ranks.
 
 Both patches are independent alternatives to apply **one at a time** after the regular patch series in a clean P25 source checkout. The normal build ignores them. Rebuild and distribute the same binaries to both ranks for each experiment. The cache stores preconverted FP8 weights. Changing which tensors are resident can change rounding even though the fixed replies matched.
 

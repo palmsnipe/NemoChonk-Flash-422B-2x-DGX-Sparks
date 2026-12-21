@@ -1,34 +1,26 @@
 # NemoChonk Flash 422B on two DGX Sparks
 
-Run **NemoChonk-Flash-422B-A24B-Preview** on two NVIDIA GB10s with four concurrent sessions and an OpenAI-compatible API. Each Spark runs one TensorFold rank. The standard profile provides **512K tokens per session**. Experimental KV sharding doubles that to **1M per session**.
+Serve **NemoChonk-Flash-422B-A24B-Preview** through an OpenAI-compatible API. Two NVIDIA GB10s run one TensorFold rank each with 3.0 bpw EXL3 weights, FP8 KV and native MTP. All profiles support four concurrent requests.
 
-[Benchmarks](#performance-on-two-dgx-sparks) · [Profiles](#choose-a-profile) · [Setup](#before-you-start) · [API and logs](#operate) · [Engine and tuning](docs/engine.md)
+**Frozen P25 recipe.** The build uses [21 pinned patches](patches/p25/SHA256SUMS) and the original 61 expert swaps. Choose `max-context` for four 1M-token sessions on dedicated headless Sparks. The default `standard` profile provides four 512K slots.
+
+[Profiles](#choose-a-profile) · [Installation](#install-on-the-head) · [Operations](#operate) · [Engine and upgrades](docs/engine.md) · [Benchmarks](benchmarks/README.md)
 
 ## Performance on two DGX Sparks
 
-**Four clients reached 78 tok/s under both clock policies.** Capping both GPUs at 2,200 MHz cut mean combined GPU power by 34% across the decode tests. We used the `max-context` profile with four 1M slots allocated and native MTP throughout.
+The final benchmark used `max-context`, with four slots allocated throughout. Decode rates are **aggregate medians** on short prompts, with 192 generated tokens per client.
 
-| Concurrent clients | 2,200 MHz cap | NVIDIA default | Change |
-|---:|---:|---:|---:|
-| 1 | 31.33 tok/s | 31.68 tok/s | +1.1% |
-| 2 | 52.50 tok/s | 54.26 tok/s | +3.4% |
-| 4 | 78.14 tok/s | 78.15 tok/s | +0.02% |
+| Simultaneous clients | Decode | Waves |
+|---:|---:|---:|
+| 1 | 31.44 tok/s | 4 |
+| 2 | 52.31 tok/s | 4 |
+| 4 | 76.75 tok/s | 10 |
 
-These are **aggregate decode rates** for short prompts, measured as the median of four runs with 256 output tokens per client. The two GPUs together averaged 71.8 W capped and 109.2 W at NVIDIA defaults during active decode. Individual runs overlap at every client count.
+A cold 32,753-token prompt took **14.57 s** to first token (median of three). At 131,025 tokens it took **60.81 s** (mean of two). Exact repeats reused the entire prompt in these tests and returned the first token in 5–9 ms. These measurements cover prompts up to 128K in a 1M slot.
 
-A separate single-client test with **131,025 uncached tokens** averaged **61.17 s** to first token under the cap and **59.04 s** at default clocks. Exact repeats took 7–9 ms. The longest prompt tested here used about one eighth of one slot.
+The final expert placement and W1 trial improved four-client decode by 2.4% across ten waves and left 128K prefill essentially unchanged. It missed our 5% repeatability threshold. This recipe keeps the original build.
 
-[Benchmark chart](benchmarks/p25-clocks/benchmark.png) · [Method, power and raw results](benchmarks/p25-clocks/README.md) · [Previous experiments](benchmarks/README.md)
-
-[Adaptive sparse attention](benchmarks/p25-adaptive/README.md) cut isolated score and selection time by 28.5% at 32K. Median time to first token on the full model was 14.90 s versus 14.53 s originally. The adaptive build remains opt-in.
-
-The [Blackwell CUDA trials](benchmarks/p25-blackwell/README.md) tested asynchronous sparse attention, staged K5 projections and grouped W1/W2 independently. The staged projections matched the original 131K prefill time. The other trials added 3–6 seconds. The three changes remain opt-in.
-
-In the [EXL3 pipeline tests](benchmarks/p25-pipeline/README.md), overlapping weight preparation with prefill increased cold latency from 64.24 to 66.05 seconds with profiling off. The pipeline remains opt-in. Skipping a final synchronization in the grouped expert kernels saved 0.3% in isolated tests, with no clear end-to-end decode gain.
-
-The [draft verification tests](benchmarks/p25-draft/README.md) reduced the isolated four-stream verifier from 1.82 to 0.52 ms. Shorter solo chains raised draft acceptance from 36.9% to 45.3%. Four-client throughput reached 77.44–80.16 tok/s across two starts, versus 80.90 originally. Both changes remain opt-in.
-
-The [K5 projection tests](benchmarks/p25-columns/README.md) found faster isolated kernels, but the four-client median changed from 78.49 to 77.68 tok/s under sampling and from 76.48 to 76.95 tok/s with greedy decoding. All 21 greedy replies matched. The original kernels remain the default.
+[Final comparison and raw results](benchmarks/p25-final/README.md) · [GPU clock and power comparison](benchmarks/p25-clocks/README.md)
 
 ## Choose a profile
 
@@ -40,7 +32,7 @@ All three profiles use 6,144-token prefill chunks and native MTP with up to two 
 | `performance` | 524,288 | 2,097,152 | Yes | 2 GiB | 117 GiB |
 | `max-context` | 1,048,576 | 4,194,304 | Yes | 1 GiB | 117 GiB |
 
-Each slot has a fixed budget for input, reasoning and output combined. Idle slots cannot lend tokens to another session. Use `standard` for the simplest setup or `max-context` for long sessions on dedicated headless Sparks. The experimental `performance` profile caches more projection weights. See [measurements](benchmarks/p25-link/README.md) and [cache sizing](docs/engine.md#projection-cache).
+Each slot has a fixed budget for input, reasoning and output combined. Idle slots cannot lend tokens to another session. Use `standard` for the simplest setup or `max-context` for long sessions on dedicated headless Sparks. The `performance` profile caches more projection weights. See [measurements](benchmarks/p25-link/README.md) and [cache sizing](docs/engine.md#projection-cache).
 
 All profiles keep the 10 GiB startup reserve and both watchdogs. The watchdog stops the model if available memory falls below 5 GiB for four seconds or below 2 GiB for two consecutive samples. Keep these guards enabled.
 

@@ -1,5 +1,7 @@
 # Speculative draft acceptance and target verification
 
+> Historical benchmark. For these trial commands and patches, use the [archived revision](https://github.com/palmsnipe/NemoChonk-Flash-422B-2x-DGX-Sparks/tree/2b83fc87c0334898f555a542dcc67112fa184800/). See the [frozen build](../p25-final/README.md) for current results.
+
 **Keep the original policy by default.** At four clients the isolated rejection verifier took 71% less time, but the fastest experimental server run reached 80.16 tok/s against 80.90 on the original. We restored the original binaries after testing. Rebuild before trying the two opt-in modes.
 
 For a single sampled stream, three proposals raised acceptance from **36.88% to 45.28%**. Both three-draft runs cut the estimated time per decode round from 79.06 to about 74.5 ms. They also accepted fewer drafts per round, down from 1.41 to 1.30. Across four seeds, each shorter-chain run proposed 954 tokens and accepted 432, compared with 1,212 proposed and 447 accepted originally. Check the individual counters in the wave data.
@@ -18,7 +20,7 @@ Median aggregate decode in tokens per second. The last three columns cover the m
 | Legacy control, same binary (`control`) | 28.16 | 51.34 | 77.60 | 32.02 | 36.88% | 1.41 | 86.85 |
 | Parallel, three solo drafts again (`repeat`) | 31.08 | 50.71 | 77.44 | 33.55 | 45.28% | 1.301 | 74.55 |
 
-The original server ran commit `ce59153` without the optional K5 kernels. With the [new patch](../../patches/p25/0022-parallel-mtp-rejection.patch), `candidate` uses policy 1, `short` and `repeat` use policy 2, and `control` uses policy 0. Policies 1 and 2 use the same two-draft path whenever two to four clients decode together. Only the solo path differs, including when a batch drains to a single active stream. Variation in the multi-client numbers cannot establish a benefit from changing solo depth.
+The original server ran commit `ce59153` without the optional K5 kernels. With the [new patch](https://github.com/palmsnipe/NemoChonk-Flash-422B-2x-DGX-Sparks/blob/2b83fc87c0334898f555a542dcc67112fa184800/patches/p25/0022-parallel-mtp-rejection.patch), `candidate` uses policy 1, `short` and `repeat` use policy 2, and `control` uses policy 0. Policies 1 and 2 use the same two-draft path whenever two to four clients decode together. Only the solo path differs, including when a batch drains to a single active stream. Variation in the multi-client numbers cannot establish a benefit from changing solo depth.
 
 ## What changed on the GPU
 
