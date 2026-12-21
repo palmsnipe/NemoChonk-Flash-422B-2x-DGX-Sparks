@@ -1,0 +1,270 @@
+diff --git a/p25/src/kernels/cuda/mistral5_turbo.cuh b/p25/src/kernels/cuda/mistral5_turbo.cuh
+index 1dd969d..1a5b58c 100644
+--- a/p25/src/kernels/cuda/mistral5_turbo.cuh
++++ b/p25/src/kernels/cuda/mistral5_turbo.cuh
+@@ -1625,13 +1625,12 @@ __device__ __forceinline__ void p25_w2_mxfp8_body(
+     const int32_t* __restrict__ d_num_tiles,
+     const float* __restrict__ top_weights,
+     float* __restrict__ out_f32,
+-    int topk) {
++    int topk, int K) {
+   constexpr int TW = 24;
+   constexpr int N = 1536;
+-  constexpr int K = 7168;
+-  constexpr int K_TILES = K >> 4;     // 448
++  const int K_TILES = K >> 4;
+   constexpr int N_TILES = N >> 4;     // 96
+-  constexpr int K128_TILES = K >> 7;  // 56
++  const int K128_TILES = K >> 7;
+   constexpr int64_t STRIDE_K = (int64_t)N_TILES * TW;
+ 
+   const int nb = blockIdx.x;
+@@ -1861,9 +1860,9 @@ __global__ void __launch_bounds__(256) tf_ml5_p25_rot_mxfp8(
+   }
+ }
+ 
+-// P25 MXFP8 MoE W1 (BM=128, 8 warps, <=128 regs, 35.8 KB SMEM): K=1536, N=7168 -> Clamped ReLU^2 -> Fused W2 rot_in -> MXFP8!
+-// Grid: (56, max_t, 1), Block: (256, 1, 1).
+-__global__ void __launch_bounds__(256) tf_ml5_p25_w1_mxfp8(
++// P25 MXFP8 MoE W1 (BM=128, 8 warps, <=128 regs, 35.8 KB SMEM): K=1536, N=128*gridDim.x -> Clamped ReLU^2 -> Fused W2 rot_in -> MXFP8!
++// Grid: (N/128, max_t, 1), Block: (256, 1, 1).
++__global__ void __launch_bounds__(256) tf_ml5_p25_w1_mxfp8_prune4(
+     const uint8_t* __restrict__ x_e4m3,
+     const uint32_t* __restrict__ x_sf,
+     const uint32_t* __restrict__ w1_trellis,
+@@ -1878,16 +1877,16 @@ __global__ void __launch_bounds__(256) tf_ml5_p25_w1_mxfp8(
+     float clamp_scale, float inv_clamp_scale) {
+   constexpr int TW = 24;
+   constexpr int K = 1536;
+-  constexpr int N = 7168;
++  const int N = int(gridDim.x) * 128;
+   constexpr int K_TILES = 96;
+-  constexpr int N_TILES = 448;
++  const int N_TILES = N / 16;
+   constexpr int K128_TILES = 12;
+-  constexpr int64_t STRIDE_K = (int64_t)N_TILES * TW;
+-  constexpr int64_t EXP_WORDS = (int64_t)K_TILES * STRIDE_K;
++  const int64_t STRIDE_K = (int64_t)N_TILES * TW;
++  const int64_t EXP_WORDS = (int64_t)K_TILES * STRIDE_K;
+ 
+   const int nb_col = blockIdx.x;
+   const int tile_idx = blockIdx.y;
+-  if (nb_col >= 56 || tile_idx >= d_num_tiles[0]) return;
++  if (nb_col >= N / 128 || tile_idx >= d_num_tiles[0]) return;
+   const int R = tile_cnt[tile_idx];
+   if (R <= 0) return;
+ 
+@@ -2041,7 +2040,7 @@ __global__ void __launch_bounds__(256) tf_ml5_p25_w1_mxfp8(
+         for (int q = 0; q < 4; ++q) v[q] *= ml5_exl3::HAD_SCALE;
+         const int out_r = base_row + r_base + r;
+         uint32_t* dst_e = reinterpret_cast<uint32_t*>(out_inter_e4m3 + (int64_t)out_r * N + col0);
+-        uint32_t* dst_s = out_inter_sf + (int64_t)out_r * 56 + nb_col;
++        uint32_t* dst_s = out_inter_sf + (int64_t)out_r * (N / 128) + nb_col;
+         ml5_p25::quant_perm128_mxfp8(v, lane, dst_e, dst_s);
+       }
+     }
+@@ -2062,28 +2061,28 @@ __global__ void __launch_bounds__(256) tf_ml5_p25_w1_mxfp8(
+   }
+ }
+ 
+-__global__ void __launch_bounds__(256) tf_ml5_p25_w2_mxfp8(
++__global__ void __launch_bounds__(256) tf_ml5_p25_w2_mxfp8_prune4(
+     const uint8_t* __restrict__ x_e4m3, const uint32_t* __restrict__ x_sf,
+     const uint32_t* __restrict__ w2_trellis, const half* __restrict__ w2_svh,
+     const int32_t* __restrict__ sorted_tok, const int32_t* __restrict__ sorted_slot,
+     const int32_t* __restrict__ tile_expert, const int32_t* __restrict__ tile_start,
+     const int32_t* __restrict__ tile_cnt, const int32_t* __restrict__ d_num_tiles,
+-    const float* __restrict__ top_weights, float* __restrict__ out_f32, int topk) {
++    const float* __restrict__ top_weights, float* __restrict__ out_f32, int topk, int K) {
+   ml5_p25::p25_w2_mxfp8_body<false>(
+       x_e4m3, x_sf, w2_trellis, w2_svh, sorted_tok, sorted_slot, tile_expert,
+-      tile_start, tile_cnt, d_num_tiles, top_weights, out_f32, topk);
++      tile_start, tile_cnt, d_num_tiles, top_weights, out_f32, topk, K);
+ }
+ 
+-__global__ void __launch_bounds__(256) tf_ml5_p25_w2_mxfp8_ordered(
++__global__ void __launch_bounds__(256) tf_ml5_p25_w2_mxfp8_prune4_ordered(
+     const uint8_t* __restrict__ x_e4m3, const uint32_t* __restrict__ x_sf,
+     const uint32_t* __restrict__ w2_trellis, const half* __restrict__ w2_svh,
+     const int32_t* __restrict__ sorted_tok, const int32_t* __restrict__ sorted_slot,
+     const int32_t* __restrict__ tile_expert, const int32_t* __restrict__ tile_start,
+     const int32_t* __restrict__ tile_cnt, const int32_t* __restrict__ d_num_tiles,
+-    const float* __restrict__ top_weights, float* __restrict__ out_f32, int topk) {
++    const float* __restrict__ top_weights, float* __restrict__ out_f32, int topk, int K) {
+   ml5_p25::p25_w2_mxfp8_body<true>(
+       x_e4m3, x_sf, w2_trellis, w2_svh, sorted_tok, sorted_slot, tile_expert,
+-      tile_start, tile_cnt, d_num_tiles, top_weights, out_f32, topk);
++      tile_start, tile_cnt, d_num_tiles, top_weights, out_f32, topk, K);
+ }
+ 
+ // Fast MXFP4 shortlist draft logits for lossless sampled MTP rejection sampling!
+diff --git a/p25/src/src/families/mistral5/cuda_engine.zig b/p25/src/src/families/mistral5/cuda_engine.zig
+index 971e69d..9d777a4 100644
+--- a/p25/src/src/families/mistral5/cuda_engine.zig
++++ b/p25/src/src/families/mistral5/cuda_engine.zig
+@@ -622,10 +622,11 @@ pub const Engine = struct {
+         errdefer self.deinit();
+ 
+         const E: usize = tp.localExperts(&self.cfg);
+-        const hidden_e: usize = self.cfg.moe.expert_hidden_dim;
+         const latent: usize = self.cfg.moe.expert_latent_dim;
+         for (self.layers, 0..) |*l, li| {
+             if (l.spec.ffn == .moe) {
++                const hidden_e = @import("expert_scan.zig").prunedWidth(l.spec.ckpt_index);
++                l.moe.expert_width = hidden_e;
+                 const w1_k = scan.layer_w1_exl3_k[li];
+                 if (w1_k == 2 or w1_k == 3) {
+                     l.moe.w1_is_exl3 = true;
+diff --git a/p25/src/src/families/mistral5/cuda_types.zig b/p25/src/src/families/mistral5/cuda_types.zig
+index 9691cce..6ee6502 100644
+--- a/p25/src/src/families/mistral5/cuda_types.zig
++++ b/p25/src/src/families/mistral5/cuda_types.zig
+@@ -361,9 +361,9 @@ pub const Kernels = struct {
+             .roce_allgather_argmax = try c.getFn(mod, "tf_ml5_roce_allgather_argmax"),
+             .roce_draft_conf_merge = try c.getFn(mod, "tf_ml5_roce_draft_conf_merge"),
+             .p25_rot_mxfp8 = try c.getFn(mod, "tf_ml5_p25_rot_mxfp8"),
+-            .p25_w1_mxfp8 = try c.getFn(mod, "tf_ml5_p25_w1_mxfp8"),
+-            .p25_w2_mxfp8 = try c.getFn(mod, "tf_ml5_p25_w2_mxfp8"),
+-            .p25_w2_mxfp8_ordered = try c.getFn(mod, "tf_ml5_p25_w2_mxfp8_ordered"),
++            .p25_w1_mxfp8 = try c.getFn(mod, "tf_ml5_p25_w1_mxfp8_prune4"),
++            .p25_w2_mxfp8 = try c.getFn(mod, "tf_ml5_p25_w2_mxfp8_prune4"),
++            .p25_w2_mxfp8_ordered = try c.getFn(mod, "tf_ml5_p25_w2_mxfp8_prune4_ordered"),
+             .streams_from_bf16_bf16 = try c.getFn(mod, "tf_ml5_streams_from_bf16_bf16"),
+             .wide_read_rms_norm_bf16 = try c.getFn(mod, "tf_ml5_wide_read_rms_norm_bf16"),
+             .wide_write_bf16 = try c.getFn(mod, "tf_ml5_wide_write_bf16"),
+@@ -437,6 +437,7 @@ pub const DenseFfnWeights = struct {
+ };
+ 
+ pub const MoeWeights = struct {
++    expert_width: usize = 7168,
+     local_map: CUdeviceptr = 0,
+     shortcut_read_logit: CUdeviceptr = 0,
+     shortcut_pre_norm: CUdeviceptr = 0,
+@@ -586,7 +587,7 @@ pub fn resolveLayerTarget(cfg: *const config_mod.Config, tp: tp_plan.TpConfig, l
+         const global_e = @import("expert_scan.zig").canonical(erest[0..edot]) catch return null;
+         const e = tp.localExpertIndex(cfg, global_e) orelse return null;
+         const esub = erest[edot + 1 ..];
+-        const hidden_e: usize = cfg.moe.expert_hidden_dim;
++        const hidden_e: usize = l.moe.expert_width;
+         const latent: usize = cfg.moe.expert_latent_dim;
+         if (l.moe.w1_is_exl3) {
+             const w1_trellis_bytes: usize = (latent / 16) * (hidden_e / 16) * (@as(usize, l.moe.w1_k_bits) * 16) * 2;
+@@ -2386,7 +2387,7 @@ fn recordRouted(self: anytype, m: *const MoeWeights, B: i32, dim: i32, latent_ou
+     const E: i32 = @intCast(self.cfg.moe.num_experts);
+     const loc_E: i32 = @intCast(self.tp.localExperts(&self.cfg));
+     const topk: i32 = @intCast(self.cfg.moe.num_experts_per_tok);
+-    const hidden_e: i32 = @intCast(self.cfg.moe.expert_hidden_dim);
++    const hidden_e: i32 = @intCast(m.expert_width);
+     const latent: i32 = @intCast(self.cfg.moe.expert_latent_dim);
+     try gemmF32(self, m.gate, self.shortcut_buf, self.router_logits, B, E, dim);
+     {
+@@ -2444,11 +2445,11 @@ fn recordRouted(self: anytype, m: *const MoeWeights, B: i32, dim: i32, latent_ou
+         }
+         // Both projections and the input transform must agree on the packed layout.
+         const packed_routes = self.is_prefill and self.moe_prefill_tile == 64 and B >= 32 and
+-            m.w1_k_bits == 3 and m.w2_is_exl3 and latent == 1536 and hidden_e == 7168;
++            m.w1_k_bits == 3 and m.w2_is_exl3 and latent == 1536 and (self.moe_mxfp8 or hidden_e == 7168);
+         const use_p25_mxfp8 = packed_routes and self.moe_mxfp8;
+         const routes_tot: usize = @as(usize, @intCast(B)) * @as(usize, @intCast(topk));
+         const x_sf_ptr: CUdeviceptr = self.exl3_xh + ((routes_tot * 1536 + 255) & ~@as(usize, 255));
+-        const inter_sf_ptr: CUdeviceptr = self.moe_inter + ((routes_tot * 7168 + 255) & ~@as(usize, 255));
++        const inter_sf_ptr: CUdeviceptr = self.moe_inter + ((routes_tot * m.expert_width + 255) & ~@as(usize, 255));
+         // Per-expert input rotation: latent_in[B, latent] * w1_suh[e, latent] -> fwht128 -> exl3_xh.
+         {
+             const t_mr0 = self.profBegin();
+@@ -2500,7 +2501,7 @@ fn recordRouted(self: anytype, m: *const MoeWeights, B: i32, dim: i32, latent_ou
+                 var psc: f32 = self.cfg.squared_relu_tanh_clamp_scale;
+                 var pinv: f32 = 1.0 / psc;
+                 var mx_args = [_]?*anyopaque{ &pxh, &pxsf, &pt, &psvh, &pw2s, &pte, &pts, &ptc, &pnt, &po, &posf, &psc, &pinv };
+-                try self.cuda.launchOn(self.stream, self.k.p25_w1_mxfp8, .{ 56, max_t, 1 }, .{ 256, 1, 1 }, 0, &mx_args);
++                try self.cuda.launchOn(self.stream, self.k.p25_w1_mxfp8, .{ @intCast(@divExact(hidden_e, 128)), max_t, 1 }, .{ 256, 1, 1 }, 0, &mx_args);
+             } else {
+                 var pxh = self.exl3_xh;
+                 var pt = m.w1_trellis;
+@@ -2553,7 +2554,8 @@ fn recordRouted(self: anytype, m: *const MoeWeights, B: i32, dim: i32, latent_ou
+                     var pnt = self.moe_num_tiles;
+                     var pwts = self.top_weights;
+                     var po = self.latent_out_f32;
+-                    var mx_args = [_]?*anyopaque{ &px, &pxsf, &pt, &psvh, &pst, &pss, &pte, &pts, &ptc, &pnt, &pwts, &po, &ptk };
++                    var pwidth = hidden_e;
++                    var mx_args = [_]?*anyopaque{ &px, &pxsf, &pt, &psvh, &pst, &pss, &pte, &pts, &ptc, &pnt, &pwts, &po, &ptk, &pwidth };
+                     const w2_mx_fn = if (ordered) self.k.p25_w2_mxfp8_ordered else self.k.p25_w2_mxfp8;
+                     try self.cuda.launchOn(self.stream, w2_mx_fn, .{ 12, max_t, 1 }, .{ 256, 1, 1 }, 0, &mx_args);
+                 } else {
+diff --git a/p25/src/src/families/mistral5/expert_scan.zig b/p25/src/src/families/mistral5/expert_scan.zig
+index feccbb9..1bef236 100644
+--- a/p25/src/src/families/mistral5/expert_scan.zig
++++ b/p25/src/src/families/mistral5/expert_scan.zig
+@@ -149,9 +149,10 @@ pub fn validate(a: std.mem.Allocator, io: std.Io, dir: []const u8, root: std.jso
+         flag.* = true;
+         const g = try files.getOrPut(a, e.value_ptr.string);
+         if (!g.found_existing) g.value_ptr.* = .empty;
++        const width = if (i == mtp) cfg.moe.expert_hidden_dim else prunedWidth(cfg.layers[i].ckpt_index);
+         try g.value_ptr.append(a, .{ .name = name, .expected = .{
+-            .input = if (j == 0) cfg.moe.expert_latent_dim else cfg.moe.expert_hidden_dim,
+-            .output = if (j == 0) cfg.moe.expert_hidden_dim else cfg.moe.expert_latent_dim,
++            .input = if (j == 0) cfg.moe.expert_latent_dim else width,
++            .output = if (j == 0) width else cfg.moe.expert_latent_dim,
+             .k = if (j == 0 and bits[i] != 0) bits[i] else 3,
+             .part = part,
+         } });
+@@ -206,3 +207,14 @@ pub fn validate(a: std.mem.Allocator, io: std.Io, dir: []const u8, root: std.jso
+         for (spans[1..], spans[0 .. spans.len - 1]) |cur, prev| if (cur.lo < prev.hi) return error.OverlappingExpertWeights;
+     }
+ }
++
++// Raw checkpoint indices. MTP and all other routed layers retain full width.
++pub fn prunedWidth(index: usize) usize {
++    return switch (index) {
++        5 => 5376,
++        12 => 5632,
++        16 => 2560,
++        21 => 6400,
++        else => 7168,
++    };
++}
+diff --git a/p25/src/src/families/mistral5/placement.zig b/p25/src/src/families/mistral5/placement.zig
+index 157e803..0dddfc4 100644
+--- a/p25/src/src/families/mistral5/placement.zig
++++ b/p25/src/src/families/mistral5/placement.zig
+@@ -6,7 +6,6 @@ const Ptr = @import("cuda_api.zig").CUdeviceptr;
+ const latent = 1536;
+ const hidden = 7168;
+ const trellis_bytes = latent * hidden * 3 / 8;
+-const sizes = [_]usize{ trellis_bytes, trellis_bytes, latent * 2, hidden * 2, hidden * 2, latent * 2 };
+ const bytes = 2 * trellis_bytes + 4 * (latent + hidden);
+ 
+ fn mapping(rank: usize, pairs: []const [2]u8) ![512]i32 {
+@@ -37,21 +36,27 @@ pub fn install(eng: anytype) !void {
+         if (l.spec.ffn != .moe) continue;
+         if (!l.moe.w1_is_exl3 or l.moe.w1_k_bits != 3 or !l.moe.w2_is_exl3) return error.UnsupportedExl3Bits;
+         const pairs = swaps(l.spec.ckpt_index) orelse return error.UnsupportedExpertGeometry;
+-        plan = std.hash.Wyhash.hash(plan ^ l.spec.ckpt_index, std.mem.sliceAsBytes(pairs));
++        plan = std.hash.Wyhash.hash(plan ^ l.spec.ckpt_index ^ (l.moe.expert_width << 32), std.mem.sliceAsBytes(pairs));
+         layers += 1;
+     }
+     if (layers != 36) return error.UnsupportedExpertGeometry;
+     try verify(eng, plan);
+-    const send = try eng.a.alloc(u8, bytes);
+-    defer eng.a.free(send);
+-    const recv = try eng.a.alloc(u8, bytes);
+-    defer eng.a.free(recv);
++    const send_buf = try eng.a.alloc(u8, bytes);
++    defer eng.a.free(send_buf);
++    const recv_buf = try eng.a.alloc(u8, bytes);
++    defer eng.a.free(recv_buf);
+     try eng.cuda.sync();
+     var moved: usize = 0;
+     for (eng.layers) |*l| {
+         if (l.spec.ffn != .moe) continue;
+         const pairs = swaps(l.spec.ckpt_index).?;
+         const m = &l.moe;
++        const width = m.expert_width;
++        const packed_size = latent * width * 3 / 8;
++        const sizes = [_]usize{ packed_size, packed_size, latent * 2, width * 2, width * 2, latent * 2 };
++        const used = 2 * packed_size + 4 * (latent + width);
++        const send = send_buf[0..used];
++        const recv = recv_buf[0..used];
+         const bases = [_]Ptr{ m.w1_trellis, m.w2_trellis, m.w1_suh, m.w1_svh, m.w2_suh, m.w2_svh };
+         const table = try mapping(eng.tp.rank, pairs);
+         for (pairs) |pair| {

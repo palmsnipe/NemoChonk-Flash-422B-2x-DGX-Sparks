@@ -19,3 +19,4 @@ ee84ee9cd425c922efc41fb852402f772535ddc794fc56ef23ba9e536ba874f8  ./0017-unroll-
 94a0b4ce2ff3c97502a8188d87d2e9d1a1772926a86fc93e248abab1fb226c04  ./0019-overlap-fp8-packet-transfers.patch
 7d027e6fbbcb4bdd5c1411449839cfe94d951a87f46ed5784d9227017172c860  ./0020-pipeline-exl3-and-measure-target.patch
 b186b36c93186644db8c47c4beb18b83a477bc31627710d7dfedcfe309952a6b  ./0021-skip-final-grouped-expert-barrier.patch
+5de7aee610e7a48a5b2bed378211aedcc460f4c61fc862bf7523cf282ff6bde7  ./0022-pruned-four-layer.patch

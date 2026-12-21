@@ -37,12 +37,12 @@ class RecipeTests(unittest.TestCase):
                     cwd=tmp, capture_output=True, text=True)
 
             patches = sorted(work.glob('*.patch'))
-            self.assertEqual([p.name[:4] for p in patches], [f'{n:04d}' for n in range(1, 22)])
+            self.assertEqual([p.name[:4] for p in patches], [f'{n:04d}' for n in range(1, 23)])
             selected = select()
             self.assertEqual(selected.returncode, 0, selected.stderr)
             self.assertEqual([Path(p).resolve() for p in selected.stdout.splitlines()],
                              [p.resolve() for p in patches])
-            extra = work/'0022-untracked.patch'
+            extra = work/'0023-untracked.patch'
             extra.touch()
             self.assertNotEqual(select().returncode, 0)
             extra.unlink()

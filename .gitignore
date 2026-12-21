@@ -14,3 +14,7 @@ build/
 __pycache__/
 .DS_Store
 experiments/
+
+/tools/prune/exllamav3/
+/tools/prune/k3.so
+/tools/prune/rank[01]/

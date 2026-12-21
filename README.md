@@ -2,11 +2,11 @@
 
 Serve **NemoChonk-Flash-422B-A24B-Preview** through an OpenAI-compatible API. Two NVIDIA GB10s run one TensorFold rank each with 3.0 bpw EXL3 weights, FP8 KV and native MTP. All profiles support four concurrent requests.
 
-**Frozen P25 recipe.** The build uses [21 pinned patches](patches/p25/SHA256SUMS) and the original 61 expert swaps. Choose `max-context` for four 1M-token sessions on dedicated headless Sparks. The default `standard` profile provides four 512K slots.
+**Experimental four-layer EXL3 pruning.** This branch adds patch 0022 and requires a separate overlay. Read the [conversion and validation instructions](tools/prune/README.md) first. Use the [frozen recipe](https://github.com/palmsnipe/NemoChonk-Flash-422B-2x-DGX-Sparks/tree/5a5af0e) for the original model. Choose `max-context` for four 1M-token sessions on dedicated headless Sparks.
 
 [Profiles](#choose-a-profile) · [Installation](#install-on-the-head) · [Operations](#operate) · [Engine and upgrades](docs/engine.md) · [Benchmarks](benchmarks/README.md)
 
-## Performance on two DGX Sparks
+## Frozen baseline performance on two DGX Sparks
 
 The final benchmark used `max-context`, with four slots allocated throughout. Decode rates are **aggregate medians** on short prompts, with 192 generated tokens per client.
 
@@ -45,6 +45,8 @@ All profiles keep the 10 GiB startup reserve and both watchdogs. The watchdog st
 - Use only trusted hosts and networks. The API has no authentication. Keep the default `http://127.0.0.1:8888/v1` endpoint unless you explicitly need a private LAN address. Never forward these ports to the internet.
 
 ## Install on the head
+
+For this experimental checkout follow [the overlay preparation steps](tools/prune/README.md) before running prepare.sh. The clone below retrieves the frozen base on main.
 
 ```bash
 git clone https://github.com/palmsnipe/NemoChonk-Flash-422B-2x-DGX-Sparks.git

@@ -1,0 +1,6 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")"
+exec docker run --rm -i --gpus all --network none -u "$(id -u):$(id -g)" --memory 16g --memory-swap 16g \
+  -v "$PWD:/exp" -w /exp -v "$HOME/.cache/huggingface/hub:/hub:ro" \
+  --entrypoint python3 nvcr.io/nvidia/pytorch:26.07-py3 -u "$@"
