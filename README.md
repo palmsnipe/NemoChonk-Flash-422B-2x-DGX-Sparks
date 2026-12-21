@@ -12,6 +12,8 @@ The [four-layer comparison](benchmarks/pruned-4l/README.md) measured 79.84 aggre
 
 The [projection cache comparison](benchmarks/pruned-projection-cache/README.md) keeps all four 1M slots. At 3 GiB, cold 128K TTFT fell from 61.39 to 60.36 seconds and four-client decode was almost unchanged. The default stays at 1 GiB to preserve headroom.
 
+The [MTP shortlist experiment](benchmarks/pruned-shortlist/README.md) raised median sampled decode by 7.2% at one client and 3.8% at four. Greedy decode slowed down. Patch 0024 keeps the full draft head as the default. See [setup and rollback](docs/engine.md#optional-mtp-vocabulary-shortlist) to try the shortlist.
+
 ## Frozen baseline performance on two DGX Sparks
 
 The final benchmark used `max-context`, with four slots allocated throughout. Decode rates are **aggregate medians** on short prompts, with 192 generated tokens per client.

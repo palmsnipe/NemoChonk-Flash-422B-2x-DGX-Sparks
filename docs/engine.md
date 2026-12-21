@@ -1,14 +1,31 @@
-# Frozen P25 engine
+# P25 engine on the four-layer pruning branch
 
 [Setup and profiles](../README.md) · [Benchmark reports](../benchmarks/README.md)
 
 ## Build and upgrade policy
 
-The [patch manifest](../patches/p25/SHA256SUMS) fixes the series at 0001–0021. The build and CI check every file before applying the patches to the pinned P25 source. This preserves the source of the measured deployment, including inactive engine paths. The launcher uses the original expert schedule, serial FP8 reductions, automatic NCCL channels and fixed-depth shared drafting. It exchanges 61 expert pairs during startup. Both ranks should log `pairs=61` and `verified`.
+The [patch manifest](../patches/p25/SHA256SUMS) pins patches 0001–0024. The frozen base ends at 0021. The build and CI check every file before applying the patches to the pinned P25 source. This preserves the source of the measured deployment, including inactive engine paths. The launcher uses the original expert schedule, serial FP8 reductions, automatic NCCL channels and fixed-depth shared drafting. It exchanges 61 expert pairs during startup. Both ranks should log `pairs=61` and `verified`.
 
 If you used an experimental branch, remove enabled `BLACKWELL_TRIAL`, `K5_COLUMNS`, `SPEC_POLICY`, `EXPERT_PIPELINE`, `ADAPTIVE_SHARED`, `PACKET_PIPELINE`, `PROJECTION_PIPELINE`, `TRACE_TARGET` and `NET_CHANNELS` overrides from your shell or `local.sh`. The launcher accepts their old default values. The [experiment archive](../benchmarks/README.md#experiment-archive) links to the original code and commands.
 
 To upgrade an existing checkout, stop both ranks with `./stop.sh` before changing versions. Keep `local.sh`, update the head checkout, then run `./prepare.sh` and `./start.sh` on the head. Preparation rebuilds and synchronizes the two ranks. Pulling Git changes alone leaves existing runtime binaries in place.
+
+## Optional MTP vocabulary shortlist
+
+Patch 0024 changes the draft output projection only. It takes Tekken IDs 0–65,535, including the special IDs and byte fallbacks. BPE merge rank is a proxy for usage frequency. This is a static subset, so a workload with many later tokens may see lower acceptance. Each rank gets alternating IDs and 32,768 rows. The converter uses the native BF16 output matrix, packs two E2M1 values per byte and chooses an E8M0 scale per 32 weights by comparing the squared error of two adjacent scales.
+
+The greedy draft path maps local winners to global IDs. The sampled path gathers draft logits and scatters them into full vocabulary order, masking missing candidates before sampling. The target still scores all 262,144 tokens. Changing proposals can change seeded samples. Shared draft depth, verification, KV and the projection cache keep the same settings.
+
+Follow the [pruning instructions](../tools/prune/README.md) first. With both ranks stopped, run the following from this branch on the head. The converter needs the pinned Mistral snapshot's final shard, `consolidated-00013-of-00013.safetensors`, and the NVIDIA PyTorch 26.07 container. Set `NATIVE_OUTPUT_SHARD` to use an alternate location for the same file. The script verifies the shard hash and writes separate artifacts in `runtime/`.
+
+```bash
+PROFILE=max-context MTP_SHORTLIST=1 ./prepare.sh
+PROFILE=max-context PROJECTION_CACHE_MIB=1024 MTP_SHORTLIST=1 ./start.sh
+```
+
+If both hosts already have this engine and the base manifests, use `./prepare-shortlist.sh` in place of the full preparation. Check both logs for `32768 local rows/rank`. Run `python3 tools/check_shortlist.py --base http://HOST:8888` on an idle server to check generation beyond the shortlist. Use the actual API host in place of HOST.
+
+Set `MTP_SHORTLIST=0` at the next start for the original draft projection. The launcher defaults to 0. Both settings keep the same model ID and client limits. [Benchmark and validation details](../benchmarks/pruned-shortlist/README.md).
 
 ## Preparation
 

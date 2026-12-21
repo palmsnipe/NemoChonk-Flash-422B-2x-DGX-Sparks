@@ -8,6 +8,7 @@ Earlier trials used different builds, sampling settings or prompt lengths. Compa
 
 | Question | Results and test data |
 |---|---|
+| Does a smaller vocabulary improve MTP decode? | [Pruned TP2 shortlist](pruned-shortlist/README.md) |
 | Where does the compact scorer help? | [Adaptive sparse attention dispatch](p25-adaptive/README.md) |
 | How did asynchronous attention, staged projections and narrower expert tiles perform? | [Blackwell CUDA tests](p25-blackwell/README.md) |
 | How much does parallel verification save? | [Speculative acceptance and target verification](p25-draft/README.md) |

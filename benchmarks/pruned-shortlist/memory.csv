@@ -1,0 +1,5 @@
+head,rank,samples,min_available_gib
+full,head,205,8.5338
+full,worker,205,8.8828
+shortlist,head,207,8.5749
+shortlist,worker,207,8.8264

@@ -1,0 +1,74 @@
+[
+  {
+    "temperature": 0,
+    "drafted": 100.0,
+    "results": [
+      {
+        "word": "Kubernetes",
+        "outside": 11,
+        "ids": [
+          103461
+        ]
+      },
+      {
+        "word": "SQLite",
+        "outside": 11,
+        "ids": [
+          92632
+        ]
+      },
+      {
+        "word": "Bangalore",
+        "outside": 13,
+        "ids": [
+          126116,
+          144980,
+          173532
+        ]
+      },
+      {
+        "word": "Espresso",
+        "outside": 11,
+        "ids": [
+          208012
+        ]
+      }
+    ]
+  },
+  {
+    "temperature": 0.7,
+    "drafted": 104.0,
+    "results": [
+      {
+        "word": "Kubernetes",
+        "outside": 11,
+        "ids": [
+          103461
+        ]
+      },
+      {
+        "word": "SQLite",
+        "outside": 11,
+        "ids": [
+          92632
+        ]
+      },
+      {
+        "word": "Bangalore",
+        "outside": 13,
+        "ids": [
+          126116,
+          144980,
+          173532
+        ]
+      },
+      {
+        "word": "Espresso",
+        "outside": 11,
+        "ids": [
+          208012
+        ]
+      }
+    ]
+  }
+]
