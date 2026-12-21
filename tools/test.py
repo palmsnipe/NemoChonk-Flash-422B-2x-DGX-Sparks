@@ -34,7 +34,7 @@ class RecipeTests(unittest.TestCase):
 
         series = sorted((ROOT/'patches/p25').glob('*.patch'))
         self.assertTrue(series)
-        for trial in ('off', 'attention', 'compact', 'projection', 'experts'):
+        for trial in ('off', 'attention', 'compact', 'adaptive', 'projection', 'experts'):
             for columns in ('0', '1'):
                 result = select(trial, columns)
                 if columns == '1' and trial != 'off':
@@ -306,6 +306,14 @@ class RecipeTests(unittest.TestCase):
                 bench.validate(status | {field: 1}, idle=True)
         with self.assertRaisesRegex(RuntimeError, 'capacity'):
             bench.validate(status, 524288, idle=True)
+
+    def test_medium_probe(self):
+        prompt = check_context.ledger(49191, 32768)
+        self.assertTrue(prompt.startswith('49191 ledger\n'))
+        self.assertEqual(prompt, check_context.ledger(49191, 32768))
+        self.assertNotEqual(prompt, check_context.ledger(49192, 32768))
+        for code in check_context.CODES:
+            self.assertEqual(prompt.count(code), 1)
 
     def test_context_probe(self):
         health = dict(status="ok", model=bench.MODEL, context_length=622592, pool_tokens=2490368,

@@ -1,5 +1,6 @@
 // Compare the production score + exact selection launch pair on identical inputs.
-// Usage: verify-dsa-score reference.cubin exact.cubin fused.cubin [more.cubin ...]
+// Usage: verify-dsa-score reference.cubin candidate.cubin [more.cubin ...]
+// DSA_SWEEP=1 adds a dense prefill timing grid for the 64-row path.
 #include <cuda.h>
 #include <cuda_runtime.h>
 #include <cuda_bf16.h>
@@ -67,14 +68,25 @@ void oracle(float *scores, int pos, const int *out) {
 int main(int argc, char **argv) {
   if (argc < 3)
     return 2;
+  // Set both limits to the values compiled in cuda_types.zig. The reference
+  // always uses its original symbol. Verify both sides of each boundary.
+  const char *lo_arg = std::getenv("DSA_COMPACT_LO");
+  const char *hi_arg = std::getenv("DSA_COMPACT_HI");
+  const int lo = lo_arg ? std::atoi(lo_arg) : 0;
+  const int hi = hi_arg ? std::atoi(hi_arg) : 0;
+  if ((lo_arg || hi_arg) && !(lo > k && hi > lo && hi < 262144))
+    return 2;
   CHECK(cudaFree(nullptr));
   int builds = argc - 1;
   std::vector<CUmodule> mod(builds);
   std::vector<CUfunction> tc(builds), scalar(builds), select(builds), hist_tc(builds),
       hist_select(builds);
+  std::vector<CUfunction> compact(builds);
   for (int j = 0; j < builds; ++j) {
     CHECK(cuModuleLoad(&mod[j], argv[j + 1]));
     CHECK(cuModuleGetFunction(&tc[j], mod[j], "tf_ml5_dsa_index_score_tc_fp8"));
+    if (j && lo)
+      CHECK(cuModuleGetFunction(&compact[j], mod[j], "tf_ml5_dsa_index_score_tc_fp8_compact"));
     CHECK(cuModuleGetFunction(&scalar[j], mod[j], "tf_ml5_dsa_index_score_fp8"));
     CHECK(cuModuleGetFunction(&select[j], mod[j], "tf_ml5_dsa_topk_select"));
     const auto status =
@@ -121,17 +133,29 @@ int main(int argc, char **argv) {
   printf("mode,length,rows,build,score_errors,index_errors,score_us,select_us,pair_us\n");
   // 64 rows model full prefill tiles. Exercise the new 16-row boundary
   // and the scalar fallback. All inputs here belong to the same slot.
+  const bool sweep = std::getenv("DSA_SWEEP") != nullptr;
+  std::vector<int> lengths = {2048, 2049, 2112, 32768, 131072, 262144, 524288, 1048576};
+  if (sweep) {
+    for (int n = 4096; n <= 98304; n += 2048)
+      lengths.push_back(n);
+  }
+  if (lo)
+    lengths.insert(lengths.end(), {lo - 1, lo, lo + 1, hi - 1, hi, hi + 1});
+  if (sweep || lo) {
+    std::sort(lengths.begin(), lengths.end());
+    lengths.erase(std::unique(lengths.begin(), lengths.end()), lengths.end());
+  }
   for (int mode : {0, 1, 2}) {
     for (auto &f : wh)
       f = mode == 2 ? 0.f : mode == 1 ? float(int(rng())) * 1e-9f : float(1 + rng() % 100) * 0.01f;
     send(weights, wh);
     for (int rows : {64, 63, 33, 31, 17, 16, 13, 8, 1, 2, 4}) {
-      for (int n : {2048, 2049, 2112, 32768, 131072, 262144, 524288, 1048576}) {
+      for (int n : lengths) {
         if (rows != 64 && rows <= 13 && n != 2049 && n != 131072 && n != 1048576)
           continue;
         if (rows > 13 && rows != 64 && n != 2112 && n != 32768)
           continue;
-        if (mode && n != 2112 && n != 131072 && n != 1048576)
+        if (mode && !(lo && (n == lo || n == hi)) && n != 2112 && n != 131072 && n != 1048576)
           continue;
         for (int i = 0; i < rows; ++i)
           p[off + i] = n - rows + i;
@@ -148,7 +172,9 @@ int main(int argc, char **argv) {
           if (fuse)
             CHECK(cudaMemsetAsync(histogram, 0, rows * 4096 * sizeof(unsigned)));
           if (rows >= 8) {
-            CHECK(cuLaunchKernel(fuse ? hist_tc[j] : tc[j], std::min((n + 63) / 64, 256),
+            const bool use_compact = j && lo && rows == 64 && n >= lo && n <= hi;
+            CUfunction score = use_compact ? compact[j] : (fuse ? hist_tc[j] : tc[j]);
+            CHECK(cuLaunchKernel(score, std::min((n + 63) / 64, 256),
                                  (rows + 7) / 8, 1, 256, 1, 1, 0, nullptr, sa, nullptr));
           } else {
             CHECK(cuLaunchKernel(scalar[j], 512, rows, 1, 256, 1, 1, 0, nullptr, sa, nullptr));
@@ -189,7 +215,7 @@ int main(int argc, char **argv) {
           }
         }
         scores = scratch;
-        int reps = mode == 0 && n >= 32768 ? 21 : 3;
+        int reps = mode == 0 && rows == 64 && sweep ? 51 : (mode == 0 && n >= 32768 ? 21 : 3);
         std::vector<std::vector<float>> timings(3 * builds);
         for (int r = 0; r < reps; ++r) {
           std::shuffle(order.begin(), order.end(), rng);

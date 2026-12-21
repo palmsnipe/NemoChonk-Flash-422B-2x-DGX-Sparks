@@ -8,12 +8,12 @@ esac
 # Compare one CUDA change against the normal P25 series at a time.
 case "${BLACKWELL_TRIAL:-off}" in
     off) ;;
-    attention|compact|projection|experts)
+    attention|compact|adaptive|projection|experts)
         if [[ "${K5_COLUMNS:-0}" != 0 ]]; then
             echo 'Disable K5_COLUMNS before selecting a Blackwell trial.' >&2
             return 1
         fi
         patch_list+=("$PWD/patches/optional/blackwell-$BLACKWELL_TRIAL.patch")
         ;;
-    *) echo 'BLACKWELL_TRIAL must be off, attention, compact, projection or experts.' >&2; return 1 ;;
+    *) echo 'BLACKWELL_TRIAL must be off, attention, compact, adaptive, projection or experts.' >&2; return 1 ;;
 esac
