@@ -1,0 +1,4 @@
+build,medium_cold_s,medium_cached_s,long_cold_s,long_cached_s,c1,c2,c4,sampled_matches_of_28,greedy_matches_of_7,fixed_of_12,labels_of_20,head_min_gib,worker_min_gib
+baseline,14.531,0.005,61.195,0.009,31.1995,52.3675,77.9165,28,7,10,20,6.24,6.53
+candidate,14.901,0.005,63.531,0.01,31.128,54.965,77.318,10,7,10,20,6.24,6.47
+control,14.652,0.006,61.235,0.009,,,,,,10,20,6.26,6.5

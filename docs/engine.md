@@ -73,7 +73,8 @@ Use `BLACKWELL_TRIAL` only when building. Each value selects one patch on top of
 |---|---|
 | `off` (default) | Standard P25 patch series |
 | `attention` | Double-buffer sparse index keys, permute 16-byte sectors and use matrix loads |
-| `compact` | Same attention pipeline with shared storage for query and key tiles and warp-level position lookup. Tested in isolation only |
+| `compact` | Same attention pipeline with shared storage for query and key tiles and warp-level position lookup. Tested in isolation as a standalone variant |
+| `adaptive` | Use the compact scorer only for complete single-slot prefill tiles ending at 4,096–81,920 tokens. See the [adaptive dispatch results](../benchmarks/p25-adaptive/README.md) |
 | `projection` | Stage packed K5 weights and use aligned 16-byte writes for FP8 conversion |
 | `experts` | Transpose grouped K3 tensor operations to avoid duplicate work on partially filled route tiles |
 

@@ -20,6 +20,8 @@ A separate single-client test with **131,025 uncached tokens** averaged **61.17 
 
 [Benchmark chart](benchmarks/p25-clocks/benchmark.png) · [Method, power and raw results](benchmarks/p25-clocks/README.md) · [Previous experiments](benchmarks/README.md)
 
+[Adaptive sparse attention](benchmarks/p25-adaptive/README.md) cut isolated score and selection time by 28.5% at 32K. Median time to first token on the full model was 14.90 s versus 14.53 s originally. The adaptive build remains opt-in.
+
 The [Blackwell CUDA trials](benchmarks/p25-blackwell/README.md) tested asynchronous sparse attention, staged K5 projections and grouped W1/W2 independently. The staged projections matched the original 131K prefill time. The other trials added 3–6 seconds. The three changes remain opt-in.
 
 In the [EXL3 pipeline tests](benchmarks/p25-pipeline/README.md), overlapping weight preparation with prefill increased cold latency from 64.24 to 66.05 seconds with profiling off. The pipeline remains opt-in. Skipping a final synchronization in the grouped expert kernels saved 0.3% in isolated tests, with no clear end-to-end decode gain.
