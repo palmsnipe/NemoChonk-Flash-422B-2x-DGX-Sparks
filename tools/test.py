@@ -37,12 +37,12 @@ class RecipeTests(unittest.TestCase):
                     cwd=tmp, capture_output=True, text=True)
 
             patches = sorted(work.glob('*.patch'))
-            self.assertEqual([p.name[:4] for p in patches], [f'{n:04d}' for n in range(1, 24)])
+            self.assertEqual([p.name[:4] for p in patches], [f'{n:04d}' for n in range(1, 25)])
             selected = select()
             self.assertEqual(selected.returncode, 0, selected.stderr)
             self.assertEqual([Path(p).resolve() for p in selected.stdout.splitlines()],
                              [p.resolve() for p in patches])
-            extra = work/'0024-untracked.patch'
+            extra = work/'0025-untracked.patch'
             extra.touch()
             self.assertNotEqual(select().returncode, 0)
             extra.unlink()
@@ -235,6 +235,8 @@ class RecipeTests(unittest.TestCase):
                 (dict(PROFILE='max-context', PROJECTION_CACHE_MIB='6144'), None),
                 (dict(PROFILE='mistyped'), None),
                 (dict(MTP_SINGLE_GRAPH='1'), None),
+                (dict(MTP_SHORTLIST='2'), None),
+                (dict(PROFILE='max-context', MTP_SHORTLIST='1'), '1 1048576 1 117 1 1024'),
                 (dict(PROFILE='standard', PREFILL_STAGE='1'), None),
             ]
             for value in ('', '1.5', '-1', '0', '1025', '1024 ', '3073', '2560', '1+1'):

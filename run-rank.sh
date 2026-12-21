@@ -22,6 +22,10 @@ mtp_args=(--no-mtp)
 mtp_mount=()
 if [[ "$MTP" == 1 ]]; then
   manifest="/runtime/rank$rank-native-mtp.json"
+  if [[ $MTP_SHORTLIST == 1 ]]; then
+    manifest="/runtime/rank$rank-shortlist.json"
+    [[ -r "$PWD/runtime/shortlist-rank$rank.safetensors" ]]
+  fi
   [[ -r "$PWD/mtp-native/native-mtp.safetensors" && -r "$PWD$manifest" ]]
   mtp_args=()
   mtp_mount=(-v "$PWD/mtp-native:/mtp:ro")
@@ -58,7 +62,7 @@ if ! docker run --label "nemochonk.recipe=$PWD" -d --name "$name" --gpus all --n
     -e TF_ROCE_HCA="$hcas" -e TF_ROCE_GID_INDEX="$GID_INDEX" \
     -e TF_M5_PREFILL_STAGE="$PREFILL_STAGE" \
     -e TF_M5_KV_SHARD="$KV_SHARD" -e TF_M5_HTTP_BIND="$API_HOST" -e TF_M5_ROCE=1 -e TF_M5_INTERLEAVE=1 -e TF_M5_PREFILL_CHUNK="$PREFILL_CHUNK" \
-    -e TF_M5_PREFILL_LATENCY="$PREFILL_LATENCY" -e TF_M5_EXACT_PROMPT=1 -e TF_M5_FUSED_ROLLBACK=1 -e TF_M5_DRAFT_CONFIRM=0 -e TF_M5_SHARED_MTP_DEPTH="$SHARED_MTP_DEPTH" \
+    -e TF_M5_PRUNED_SHORTLIST="$MTP_SHORTLIST" -e TF_M5_PREFILL_LATENCY="$PREFILL_LATENCY" -e TF_M5_EXACT_PROMPT=1 -e TF_M5_FUSED_ROLLBACK=1 -e TF_M5_DRAFT_CONFIRM=0 -e TF_M5_SHARED_MTP_DEPTH="$SHARED_MTP_DEPTH" \
     -e TF_M5_SHORT_DECODE=1 -e TF_M5_EXL3_PREFILL=1 -e TF_M5_EXL3_PREFILL_MIN_B=256 \
     -e TF_M5_MOE_PREFILL=64 -e TF_M5_REBALANCE=1 -e TF_M5_B1_CACHE="$PREFILL_CACHE" \
     -e TF_M5_DSA_NQ=4 -e TF_M5_DSA_TILE=64 -e TF_M5_DSA_SPLIT=1 \

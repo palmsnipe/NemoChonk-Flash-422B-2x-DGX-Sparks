@@ -21,3 +21,4 @@ ee84ee9cd425c922efc41fb852402f772535ddc794fc56ef23ba9e536ba874f8  ./0017-unroll-
 b186b36c93186644db8c47c4beb18b83a477bc31627710d7dfedcfe309952a6b  ./0021-skip-final-grouped-expert-barrier.patch
 5de7aee610e7a48a5b2bed378211aedcc460f4c61fc862bf7523cf282ff6bde7  ./0022-pruned-four-layer.patch
 7dd7ffb87511755fd63918ba28ad991030fd49e7be3b49a01abdae189508e634  ./0023-pruned-max-context-cache.patch
+dce853918814e33e769d6fd1f45ea9695c2f8338d9f0926b40e82ff589f8f302  ./0024-mtp-shortlist.patch

@@ -37,6 +37,11 @@ HF_REPO="$HOME/.cache/huggingface/hub/models--Mia-AiLab--NemoChonk-Flash-422B-A2
 MEMGUARD_GIB=5
 MEMGUARD_HARD_GIB=2
 MTP=1
+export MTP_SHORTLIST=${MTP_SHORTLIST-0}
+case "$MTP_SHORTLIST" in
+    0|1) ;;
+    *) echo 'MTP_SHORTLIST must be 0 or 1.' >&2; return 1 ;;
+esac
 SHARED_MTP_DEPTH=2
 PREFILL_CHUNK=6144
 ENGINE=${ENGINE:-p25}

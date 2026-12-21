@@ -8,14 +8,24 @@ if [[ $# == 0 ]]; then
     a=$(sha256sum config.sh local.sh run-rank.sh stop-rank.sh memguard.sh check.sh tools/verify.py runtime/SHA256SUMS mtp-native/SHA256SUMS; docker image inspect --format '{{.Os}} {{.Architecture}} {{json .RootFS.Layers}} {{json .Config}}' "$IMAGE")
     b=$(ssh -o BatchMode=yes "$WORKER" "set -e; cd '$PWD'; sha256sum config.sh local.sh run-rank.sh stop-rank.sh memguard.sh check.sh tools/verify.py runtime/SHA256SUMS mtp-native/SHA256SUMS; docker image inspect --format '{{.Os}} {{.Architecture}} {{json .RootFS.Layers}} {{json .Config}}' '$IMAGE'")
     [[ "$a" == "$b" ]] || { echo "Host artifacts differ. Check both installations." >&2; exit 1; }
+    if [[ $MTP_SHORTLIST == 1 ]]; then
+        a=$(sha256sum runtime/SHORTLIST.sha256)
+        b=$(ssh -o BatchMode=yes "$WORKER" "cd '$PWD' && sha256sum runtime/SHORTLIST.sha256")
+        [[ "$a" == "$b" ]] || { echo 'Draft artifacts differ.' >&2; exit 1; }
+    fi
     ./check.sh 0
-    ssh -o BatchMode=yes "$WORKER" "cd '$PWD' && ./check.sh 1"
+    ssh -o BatchMode=yes "$WORKER" "cd '$PWD' && MTP_SHORTLIST='$MTP_SHORTLIST' ./check.sh 1"
     exit
 fi
 rank=$1
 [[ "$rank" =~ ^[01]$ ]]
 mkdir -p logs
 sha256sum -c runtime/SHA256SUMS
+manifest="/runtime/rank$rank-native-mtp.json"
+if [[ $MTP_SHORTLIST == 1 ]]; then
+    sha256sum -c runtime/SHORTLIST.sha256
+    manifest="/runtime/rank$rank-shortlist.json"
+fi
 (cd mtp-native && sha256sum -c SHA256SUMS)
 if [[ "$rank" == 0 ]]; then iface=$HEAD_IFACE; hcas=$HEAD_HCAS; address=$HEAD_IP
 else iface=$WORKER_IFACE; hcas=$WORKER_HCAS; address=${WORKER#*@}; fi
@@ -29,4 +39,4 @@ done
 python3 tools/verify.py "$HF_REPO/snapshots/$MODEL_REVISION"
 docker run --rm --network none --entrypoint /runtime/check-manifest \
     -v "$PWD/runtime:/runtime:ro" -v "$PWD/mtp-native:/mtp:ro" -v "$HF_REPO:/weights:ro" \
-    "$IMAGE" "/weights/snapshots/$MODEL_REVISION" "/runtime/rank$rank-native-mtp.json" "$rank" 2>&1 | grep 'MTP compatible=true'
+    "$IMAGE" "/weights/snapshots/$MODEL_REVISION" "$manifest" "$rank" 2>&1 | grep 'MTP compatible=true'
