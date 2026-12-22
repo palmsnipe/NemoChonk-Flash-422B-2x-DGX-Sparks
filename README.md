@@ -26,19 +26,19 @@ The largest simultaneous test used four 270,382-token prompts with a common pref
 
 ### Experimental eight-slot Q45 with vision
 
-At eight clients, speculative decoding raised aggregate throughput from **109.49 to 133.64 tok/s**. Median time to first token (TTFT) rose from 651 to 712 ms. Both builds used eight fixed 524,288-token slots, 4,194,304 total KV tokens and a 2 GiB projection cache per Spark.
+At eight clients, the [sampled graph and grouped draft head build](benchmarks/q45-eight/drafts.md) reached **139.07 tok/s** in the greedy sweep, up from 133.64 tok/s with wide MTP. Median time to first token fell from 712 to 611 ms. Warm sampled runs showed no consistent throughput gain. The experiment keeps eight fixed 524,288-token sessions, 4,194,304 total KV tokens and a 2 GiB projection cache per Spark.
 
-| Clients | Previous tok/s | New tok/s | Change | Previous TTFT | New TTFT |
-|---:|---:|---:|---:|---:|---:|
-| 1 | 51.98 | 51.62 | -0.7% | 255 ms | 255 ms |
-| 2 | 72.71 | 73.77 | +1.4% | 168 ms | 164 ms |
-| 4 | 92.00 | 89.91 | -2.3% | 487 ms | 347 ms |
-| 6 | 90.80 | 113.82 | +25.4% | 435 ms | 617 ms |
-| 8 | 109.49 | 133.64 | +22.1% | 651 ms | 712 ms |
+| Clients | [Previous wide MTP](benchmarks/q45-eight/wide-mtp.md) tok/s | Combined tok/s | Change | Combined TTFT |
+|---:|---:|---:|---:|---:|
+| 1 | 51.62 | 51.86 | +0.5% | 256 ms |
+| 2 | 73.77 | 76.48 | +3.7% | 275 ms |
+| 4 | 89.91 | 91.18 | +1.4% | 420 ms |
+| 6 | 113.82 | 114.45 | +0.6% | 600 ms |
+| 8 | 133.64 | 139.07 | +4.1% | 611 ms |
 
-The previous eight-slot build used ordinary batched decoding above four clients. Each row averages four 128-token batches of code and French prose with thinking off and temperature zero. TTFT is the median of the four batch medians. All 84 greedy outputs matched. The four-slot table above uses a different workload.
+Each row averages four 128-token batches of Python code and French prose with thinking off and temperature zero. TTFT is the median of four batch medians. All 84 greedy outputs matched. The four-slot table above uses a different workload.
 
-[Eight-slot configuration](benchmarks/q45-eight/README.md) · [Methods and accuracy checks](benchmarks/q45-eight/wide-mtp.md) · [Raw results](benchmarks/q45-eight/wide-mtp.json)
+[Eight-slot configuration](benchmarks/q45-eight/README.md) · [Methods and accuracy checks](benchmarks/q45-eight/drafts.md) · [Raw results](benchmarks/q45-eight/drafts.json)
 
 ## Before you start
 

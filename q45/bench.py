@@ -10,7 +10,7 @@ import threading
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('source', type=Path, help='Alexbob0 v1.0 checkout')
 parser.add_argument('url', help='Server root, without /v1')
-parser.add_argument('suite', choices=['compare', 'vision-text', 'sample', 'stress', 'eight', 'eight-copy', 'eight-prefix', 'eight-mixed', 'eight-long'])
+parser.add_argument('suite', choices=['compare', 'vision-text', 'sample', 'stress', 'eight', 'eight-copy', 'eight-prefix', 'eight-mixed', 'eight-long', 'eight-drafts'])
 parser.add_argument('--context', type=int, choices=(393216, 524288))
 args = parser.parse_args()
 sys.path.insert(0, str(args.source / 'q45'))
@@ -92,13 +92,33 @@ elif args.suite in ('eight-copy', 'eight-mixed', 'eight-long'):
                    for i, p in enumerate(prompts)]
         wave('warm-long', [bench.chat(p, 1) for p in prompts])
     bodies = [bench.chat(p, 144) for p in prompts]
-    if args.suite == 'eight-mixed':
+    if args.suite == 'eight-long':
+        wave('exact-copy', bodies, passages)
+        # Replay the normal-attention graph with fresh per-lane sampler inputs.
+        for i, body in enumerate(bodies):
+            body.update(temperature=0.15 + 0.02 * i, top_p=0.90 + 0.01 * i,
+                        min_p=0.005 * i, seed=317 + i)
+        wave('sampled-long-copy', bodies, passages)
+    elif args.suite == 'eight-mixed':
         for i, body in enumerate(bodies):
             if i % 2:
                 body.update(temperature=0.2, top_p=0.95, seed=2200 + i)
         wave('mixed-copy', bodies, passages)
     else:
         wave('exact-copy', bodies, passages)
+elif args.suite == 'eight-drafts':
+    # Same jobs, seeds and lengths for eager, captured and grouped builds.
+    # Warm the eight lanes before timing either path.
+    for task in ('code', 'prose'):
+        bodies = [bench.chat(bench.job(task, i % 4, i // 4), 128) for i in range(8)]
+        wave('warm-' + task, [dict(body, max_tokens=4) for body in bodies])
+        for rep in range(2):
+            for sample in (False, True) if not rep else (True, False):
+                label = 'sample' if sample else 'greedy'
+                wave(f'{label}-{task}-{rep}', [
+                    dict(body, temperature=0.6 if sample else 0, top_p=0.95 if sample else 1.0,
+                         seed=423 + i + rep * 8) for i, body in enumerate(bodies)
+                ])
 elif args.suite == 'eight':
     wave('smoke', [bench.chat('Give the result of 17 * 23 in digits only.', 16)], ['391'])
     messages = [bench.history(i, 1024 + i * 8) for i in range(8)]

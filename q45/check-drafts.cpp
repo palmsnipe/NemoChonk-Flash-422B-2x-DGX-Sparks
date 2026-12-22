@@ -95,7 +95,7 @@ int main(int argc, char **argv) {
     check(cuCtxSetCurrent(ctx));
     check(cuModuleLoad(&mod, argv[1]));
     checkSampler(mod);
-    int b = 8, k = 5632, n = 70912;
+    int b = 8, k = 5632, n = 32768;  // Local shortlist rows per TP rank (q45/shortlist.py).
     std::mt19937 rng(55449);
     std::vector<uint8_t> codes(n * k / 2), scales(n * k / 32);
     std::vector<int> ids(n);
