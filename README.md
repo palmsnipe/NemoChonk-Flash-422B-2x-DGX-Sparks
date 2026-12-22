@@ -26,6 +26,13 @@ The largest simultaneous test used four 270,382-token prompts with a common pref
 
 ### Experimental eight-slot Q45 with vision
 
+The [Alexbob0 v1.1 port](benchmarks/q45-eight/v11.md) adds reuse of identical
+image pixels across lossless encodings, optional paired text snapshots and a
+predictive edit helper. Our 896 px screenshot returned first content in
+**10.9 ms** on median re-encoding with the same question. Eight clients
+averaged **137.73 tok/s greedy** and **128.27 tok/s sampled** in the short
+concurrency sweep. Decode rates varied by workload. [Setup and snapshot limits](q45/README.md#alexbob0-v11-features-on-eight-slots)
+
 With eight clients, the [optimized sampler](benchmarks/q45-eight/sampling.md) reached **130.93 tok/s** across eight warmed code and prose batches, up from 127.52 tok/s (+2.7%). The gain was 1.8% across the seven pairs where all responses reached 192 tokens. Each Spark kept 2 GiB of projection cache. The eight slots hold 524,288 tokens each for 4,194,304 total KV positions.
 
 | Warm eight-client test | [Grouped draft heads](benchmarks/q45-eight/drafts.md) retested | New sampler | Median TTFT before → after |
