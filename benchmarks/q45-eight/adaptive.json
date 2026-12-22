@@ -1,0 +1,2969 @@
+{
+  "date": "2026-12-22",
+  "parent": "b00ccba",
+  "source": "Alexbob0 v1.1 / 2331872",
+  "server_sha256": "72466dfb828de187f35e5a0d1d35c373d151e0591ace6e4637480881070d6ca7",
+  "profile": {
+    "ranks": 2,
+    "slots": 8,
+    "context": 524288,
+    "kv_tokens": 4194304,
+    "vision": true,
+    "projection_mib": 2048,
+    "prefill_chunk": 7168,
+    "idle_banks": 2,
+    "idle_cap": 24576,
+    "dynamic_depth": true,
+    "persist": false,
+    "start_gib": 117,
+    "plan_kib": 122626290,
+    "reserve_gib": 10,
+    "watchdog_gib": [
+      5,
+      2
+    ]
+  },
+  "validation": {
+    "accuracy": {
+      "correct": 15,
+      "total": 15
+    },
+    "pixel": {
+      "correct": 25,
+      "total": 25
+    },
+    "ocr_characters": 16,
+    "ocr": {
+      "correct": 14,
+      "total": 16
+    },
+    "sort": {
+      "correct": 16,
+      "total": 16
+    },
+    "copy": [
+      {
+        "test": "eight-copy/exact-copy",
+        "correct": 8,
+        "ttft_ms": 1628.11,
+        "before_coalescing_ttft_ms": 1633.41
+      },
+      {
+        "test": "eight-mixed/mixed-copy",
+        "correct": 8,
+        "ttft_ms": 19.58,
+        "before_coalescing_ttft_ms": 311.92
+      },
+      {
+        "test": "eight-long/exact-copy",
+        "correct": 8,
+        "ttft_ms": 19.89,
+        "before_coalescing_ttft_ms": 300.51
+      },
+      {
+        "test": "eight-long/sampled-long-copy",
+        "correct": 8,
+        "ttft_ms": 20.1,
+        "before_coalescing_ttft_ms": 324.05
+      }
+    ],
+    "idle": [
+      {
+        "index": 0,
+        "correct": true,
+        "input_hash": "3c090db25061bdc9",
+        "output_hash": "080828b4a071513b",
+        "first": 7.75775,
+        "prompt": 16438,
+        "cached": 0
+      },
+      {
+        "index": 1,
+        "correct": true,
+        "input_hash": "d291850dc46e3778",
+        "output_hash": "f146d0a77a7cddda",
+        "first": 6.84575,
+        "prompt": 16470,
+        "cached": 0
+      },
+      {
+        "index": 2,
+        "correct": true,
+        "input_hash": "e268b9240c3093c9",
+        "output_hash": "aaa5fc78f01e5091",
+        "first": 6.84735,
+        "prompt": 16502,
+        "cached": 0
+      },
+      {
+        "index": 3,
+        "correct": true,
+        "input_hash": "a8c648b86cc469b8",
+        "output_hash": "f836d39f55b32212",
+        "first": 6.85224,
+        "prompt": 16534,
+        "cached": 0
+      },
+      {
+        "index": 4,
+        "correct": true,
+        "input_hash": "9cc43a5a68800054",
+        "output_hash": "53ade4aefbc97817",
+        "first": 6.85939,
+        "prompt": 16566,
+        "cached": 0
+      },
+      {
+        "index": 5,
+        "correct": true,
+        "input_hash": "000a25f11bbf9267",
+        "output_hash": "1c298b3213b3b1d5",
+        "first": 6.87159,
+        "prompt": 16598,
+        "cached": 0
+      },
+      {
+        "index": 6,
+        "correct": true,
+        "input_hash": "9ba6bd30312e11af",
+        "output_hash": "7d36786baed1e5aa",
+        "first": 6.88429,
+        "prompt": 16630,
+        "cached": 0
+      },
+      {
+        "index": 7,
+        "correct": true,
+        "input_hash": "f2feae4f7c662585",
+        "output_hash": "5c47bc1be1912e0b",
+        "first": 6.93708,
+        "prompt": 16662,
+        "cached": 0
+      },
+      {
+        "index": 8,
+        "correct": true,
+        "input_hash": "81bde08e6716d0c6",
+        "output_hash": "13346d06f7945415",
+        "first": 6.95261,
+        "prompt": 16694,
+        "cached": 0
+      },
+      {
+        "index": 0,
+        "correct": true,
+        "input_hash": "3c090db25061bdc9",
+        "output_hash": "080828b4a071513b",
+        "first": 0.01026,
+        "prompt": 16438,
+        "cached": 16438
+      }
+    ],
+    "eight_short_replay": {
+      "prompt_tokens": 8720,
+      "cached": 8720,
+      "ttft_ms": 20.845
+    },
+    "stride": [
+      {
+        "name": "initial",
+        "ttft": 16.11081,
+        "prompts": 62192,
+        "cached": 0,
+        "correct": 8
+      },
+      {
+        "name": "repeat",
+        "ttft": 0.019985,
+        "prompts": 62192,
+        "cached": 62192,
+        "correct": 8
+      },
+      {
+        "name": "append",
+        "ttft": 1.489865,
+        "prompts": 62216,
+        "cached": 61632,
+        "correct": 8
+      }
+    ],
+    "vision_api": [
+      "Health, model and invalid-input checks passed",
+      "JPEG BIRCH",
+      "WEBP BIRCH",
+      "PNG BIRCH",
+      "{'name': 'record', 'arguments': '{\"word\": \"BIRCH\"}'}"
+    ]
+  },
+  "decode": {
+    "greedy": [
+      {
+        "clients": 1,
+        "baseline": {
+          "tps": 50.38,
+          "ttft_ms": 254.82,
+          "peak": 1,
+          "stops": 0,
+          "cached": 0,
+          "tokens": 242,
+          "batches": [
+            {
+              "name": "code-0-1",
+              "tps": 58.534,
+              "ttft": 0.24365,
+              "counters": null,
+              "wide": {},
+              "input_hashes": [
+                "f2418ae5eee04500"
+              ],
+              "output_hashes": [
+                "8be3ab9f522a85c4"
+              ]
+            },
+            {
+              "name": "prose-0-1",
+              "tps": 42.867,
+              "ttft": 0.27592,
+              "counters": null,
+              "wide": {},
+              "input_hashes": [
+                "c3b082ad4cd1d943"
+              ],
+              "output_hashes": [
+                "16aa4016745011ee"
+              ]
+            },
+            {
+              "name": "code-1-1",
+              "tps": 56.344,
+              "ttft": 0.24033,
+              "counters": null,
+              "wide": {},
+              "input_hashes": [
+                "f2418ae5eee04500"
+              ],
+              "output_hashes": [
+                "8be3ab9f522a85c4"
+              ]
+            },
+            {
+              "name": "prose-1-1",
+              "tps": 43.767,
+              "ttft": 0.26599,
+              "counters": null,
+              "wide": {},
+              "input_hashes": [
+                "c3b082ad4cd1d943"
+              ],
+              "output_hashes": [
+                "16aa4016745011ee"
+              ]
+            }
+          ]
+        },
+        "tuned": {
+          "tps": 51.84,
+          "ttft_ms": 256.51,
+          "peak": 1,
+          "stops": 0,
+          "cached": 0,
+          "tokens": 242,
+          "batches": [
+            {
+              "name": "code-0-1",
+              "tps": 58.69,
+              "ttft": 0.24316,
+              "counters": {
+                "decode_rounds_total": 37,
+                "mtp_drafted_total": 124,
+                "mtp_accepted_total": 90
+              },
+              "wide": {},
+              "input_hashes": [
+                "f2418ae5eee04500"
+              ],
+              "output_hashes": [
+                "8be3ab9f522a85c4"
+              ]
+            },
+            {
+              "name": "prose-0-1",
+              "tps": 44.878,
+              "ttft": 0.26841,
+              "counters": {
+                "decode_rounds_total": 53,
+                "mtp_drafted_total": 134,
+                "mtp_accepted_total": 74
+              },
+              "wide": {},
+              "input_hashes": [
+                "c3b082ad4cd1d943"
+              ],
+              "output_hashes": [
+                "16aa4016745011ee"
+              ]
+            },
+            {
+              "name": "code-1-1",
+              "tps": 58.801,
+              "ttft": 0.24461,
+              "counters": {
+                "decode_rounds_total": 37,
+                "mtp_drafted_total": 124,
+                "mtp_accepted_total": 90
+              },
+              "wide": {},
+              "input_hashes": [
+                "f2418ae5eee04500"
+              ],
+              "output_hashes": [
+                "8be3ab9f522a85c4"
+              ]
+            },
+            {
+              "name": "prose-1-1",
+              "tps": 44.975,
+              "ttft": 0.27755,
+              "counters": {
+                "decode_rounds_total": 53,
+                "mtp_drafted_total": 134,
+                "mtp_accepted_total": 74
+              },
+              "wide": {},
+              "input_hashes": [
+                "c3b082ad4cd1d943"
+              ],
+              "output_hashes": [
+                "16aa4016745011ee"
+              ]
+            }
+          ]
+        },
+        "output_hash_matches": 4
+      },
+      {
+        "clients": 2,
+        "baseline": {
+          "tps": 74.02,
+          "ttft_ms": 221.24,
+          "peak": 2,
+          "stops": 0,
+          "cached": 242,
+          "tokens": 488,
+          "batches": [
+            {
+              "name": "code-0-2",
+              "tps": 83.638,
+              "ttft": 0.27418,
+              "counters": null,
+              "wide": {},
+              "input_hashes": [
+                "f2418ae5eee04500",
+                "4ec990c38f022197"
+              ],
+              "output_hashes": [
+                "8be3ab9f522a85c4",
+                "53566aaf23f53472"
+              ]
+            },
+            {
+              "name": "prose-0-2",
+              "tps": 72.309,
+              "ttft": 0.350385,
+              "counters": null,
+              "wide": {},
+              "input_hashes": [
+                "c3b082ad4cd1d943",
+                "c2059a81f79beb43"
+              ],
+              "output_hashes": [
+                "16aa4016745011ee",
+                "03ff9303d6e0740f"
+              ]
+            },
+            {
+              "name": "code-1-2",
+              "tps": 74.248,
+              "ttft": 0.15377500000000002,
+              "counters": null,
+              "wide": {},
+              "input_hashes": [
+                "f2418ae5eee04500",
+                "4ec990c38f022197"
+              ],
+              "output_hashes": [
+                "8be3ab9f522a85c4",
+                "53566aaf23f53472"
+              ]
+            },
+            {
+              "name": "prose-1-2",
+              "tps": 65.886,
+              "ttft": 0.168305,
+              "counters": null,
+              "wide": {},
+              "input_hashes": [
+                "c3b082ad4cd1d943",
+                "c2059a81f79beb43"
+              ],
+              "output_hashes": [
+                "16aa4016745011ee",
+                "03ff9303d6e0740f"
+              ]
+            }
+          ]
+        },
+        "tuned": {
+          "tps": 76.94,
+          "ttft_ms": 290.52,
+          "peak": 2,
+          "stops": 0,
+          "cached": 242,
+          "tokens": 488,
+          "batches": [
+            {
+              "name": "code-0-2",
+              "tps": 80.318,
+              "ttft": 0.28507499999999997,
+              "counters": {
+                "decode_rounds_total": 40,
+                "mtp_drafted_total": 315,
+                "mtp_accepted_total": 179
+              },
+              "wide": {},
+              "input_hashes": [
+                "f2418ae5eee04500",
+                "4ec990c38f022197"
+              ],
+              "output_hashes": [
+                "8be3ab9f522a85c4",
+                "53566aaf23f53472"
+              ]
+            },
+            {
+              "name": "prose-0-2",
+              "tps": 73.313,
+              "ttft": 0.295975,
+              "counters": {
+                "decode_rounds_total": 53,
+                "mtp_drafted_total": 328,
+                "mtp_accepted_total": 152
+              },
+              "wide": {},
+              "input_hashes": [
+                "c3b082ad4cd1d943",
+                "c2059a81f79beb43"
+              ],
+              "output_hashes": [
+                "16aa4016745011ee",
+                "03ff9303d6e0740f"
+              ]
+            },
+            {
+              "name": "code-1-2",
+              "tps": 80.078,
+              "ttft": 0.279135,
+              "counters": {
+                "decode_rounds_total": 40,
+                "mtp_drafted_total": 315,
+                "mtp_accepted_total": 179
+              },
+              "wide": {},
+              "input_hashes": [
+                "f2418ae5eee04500",
+                "4ec990c38f022197"
+              ],
+              "output_hashes": [
+                "8be3ab9f522a85c4",
+                "53566aaf23f53472"
+              ]
+            },
+            {
+              "name": "prose-1-2",
+              "tps": 74.056,
+              "ttft": 0.30467,
+              "counters": {
+                "decode_rounds_total": 53,
+                "mtp_drafted_total": 328,
+                "mtp_accepted_total": 152
+              },
+              "wide": {},
+              "input_hashes": [
+                "c3b082ad4cd1d943",
+                "c2059a81f79beb43"
+              ],
+              "output_hashes": [
+                "16aa4016745011ee",
+                "03ff9303d6e0740f"
+              ]
+            }
+          ]
+        },
+        "output_hash_matches": 8
+      },
+      {
+        "clients": 4,
+        "baseline": {
+          "tps": 91.06,
+          "ttft_ms": 557.05,
+          "peak": 4,
+          "stops": 0,
+          "cached": 488,
+          "tokens": 976,
+          "batches": [
+            {
+              "name": "code-0-4",
+              "tps": 98.186,
+              "ttft": 0.33254,
+              "counters": null,
+              "wide": {},
+              "input_hashes": [
+                "f2418ae5eee04500",
+                "4ec990c38f022197",
+                "f1482d4789b3e2df",
+                "081f52f164e85c28"
+              ],
+              "output_hashes": [
+                "8be3ab9f522a85c4",
+                "53566aaf23f53472",
+                "baa675245701e8e0",
+                "c999d777450afb3d"
+              ]
+            },
+            {
+              "name": "prose-0-4",
+              "tps": 89.154,
+              "ttft": 0.691875,
+              "counters": null,
+              "wide": {},
+              "input_hashes": [
+                "c3b082ad4cd1d943",
+                "c2059a81f79beb43",
+                "8f167a2cdc60256b",
+                "a3c9f8eac1a5eda0"
+              ],
+              "output_hashes": [
+                "16aa4016745011ee",
+                "03ff9303d6e0740f",
+                "203a5c279248da31",
+                "61fbbd764f767321"
+              ]
+            },
+            {
+              "name": "code-1-4",
+              "tps": 89.483,
+              "ttft": 0.49168,
+              "counters": null,
+              "wide": {},
+              "input_hashes": [
+                "f2418ae5eee04500",
+                "4ec990c38f022197",
+                "f1482d4789b3e2df",
+                "081f52f164e85c28"
+              ],
+              "output_hashes": [
+                "8be3ab9f522a85c4",
+                "53566aaf23f53472",
+                "baa675245701e8e0",
+                "c999d777450afb3d"
+              ]
+            },
+            {
+              "name": "prose-1-4",
+              "tps": 87.424,
+              "ttft": 0.622425,
+              "counters": null,
+              "wide": {},
+              "input_hashes": [
+                "c3b082ad4cd1d943",
+                "c2059a81f79beb43",
+                "8f167a2cdc60256b",
+                "a3c9f8eac1a5eda0"
+              ],
+              "output_hashes": [
+                "16aa4016745011ee",
+                "03ff9303d6e0740f",
+                "203a5c279248da31",
+                "61fbbd764f767321"
+              ]
+            }
+          ]
+        },
+        "tuned": {
+          "tps": 94.26,
+          "ttft_ms": 275.78,
+          "peak": 4,
+          "stops": 0,
+          "cached": 488,
+          "tokens": 976,
+          "batches": [
+            {
+              "name": "code-0-4",
+              "tps": 90.385,
+              "ttft": 0.21236000000000002,
+              "counters": {
+                "decode_rounds_total": 59,
+                "mtp_drafted_total": 557,
+                "mtp_accepted_total": 337
+              },
+              "wide": {},
+              "input_hashes": [
+                "f2418ae5eee04500",
+                "4ec990c38f022197",
+                "f1482d4789b3e2df",
+                "081f52f164e85c28"
+              ],
+              "output_hashes": [
+                "8be3ab9f522a85c4",
+                "53566aaf23f53472",
+                "baa675245701e8e0",
+                "c999d777450afb3d"
+              ]
+            },
+            {
+              "name": "prose-0-4",
+              "tps": 96.771,
+              "ttft": 0.174425,
+              "counters": {
+                "decode_rounds_total": 63,
+                "mtp_drafted_total": 570,
+                "mtp_accepted_total": 275
+              },
+              "wide": {},
+              "input_hashes": [
+                "c3b082ad4cd1d943",
+                "c2059a81f79beb43",
+                "8f167a2cdc60256b",
+                "a3c9f8eac1a5eda0"
+              ],
+              "output_hashes": [
+                "16aa4016745011ee",
+                "03ff9303d6e0740f",
+                "203a5c279248da31",
+                "61fbbd764f767321"
+              ]
+            },
+            {
+              "name": "code-1-4",
+              "tps": 98.098,
+              "ttft": 0.339195,
+              "counters": {
+                "decode_rounds_total": 54,
+                "mtp_drafted_total": 547,
+                "mtp_accepted_total": 332
+              },
+              "wide": {},
+              "input_hashes": [
+                "f2418ae5eee04500",
+                "4ec990c38f022197",
+                "f1482d4789b3e2df",
+                "081f52f164e85c28"
+              ],
+              "output_hashes": [
+                "8be3ab9f522a85c4",
+                "53566aaf23f53472",
+                "baa675245701e8e0",
+                "c999d777450afb3d"
+              ]
+            },
+            {
+              "name": "prose-1-4",
+              "tps": 91.784,
+              "ttft": 0.36817500000000003,
+              "counters": {
+                "decode_rounds_total": 65,
+                "mtp_drafted_total": 612,
+                "mtp_accepted_total": 278
+              },
+              "wide": {},
+              "input_hashes": [
+                "c3b082ad4cd1d943",
+                "c2059a81f79beb43",
+                "8f167a2cdc60256b",
+                "a3c9f8eac1a5eda0"
+              ],
+              "output_hashes": [
+                "16aa4016745011ee",
+                "03ff9303d6e0740f",
+                "203a5c279248da31",
+                "61fbbd764f767321"
+              ]
+            }
+          ]
+        },
+        "output_hash_matches": 16
+      },
+      {
+        "clients": 6,
+        "baseline": {
+          "tps": 112.43,
+          "ttft_ms": 536.34,
+          "peak": 6,
+          "stops": 0,
+          "cached": 976,
+          "tokens": 1464,
+          "batches": [
+            {
+              "name": "code-0-6",
+              "tps": 113.068,
+              "ttft": 0.542095,
+              "counters": null,
+              "wide": {
+                "5": {
+                  "rounds": 2,
+                  "drafts": 20,
+                  "accepted": 12
+                },
+                "6": {
+                  "rounds": 39,
+                  "drafts": 690,
+                  "accepted": 442
+                }
+              },
+              "input_hashes": [
+                "f2418ae5eee04500",
+                "4ec990c38f022197",
+                "f1482d4789b3e2df",
+                "081f52f164e85c28",
+                "f43d266975cd9b50",
+                "89015f0fc340c73a"
+              ],
+              "output_hashes": [
+                "8be3ab9f522a85c4",
+                "53566aaf23f53472",
+                "baa675245701e8e0",
+                "c999d777450afb3d",
+                "8a699a07de5f97ad",
+                "828b85c0feaca747"
+              ]
+            },
+            {
+              "name": "prose-0-6",
+              "tps": 110.527,
+              "ttft": 0.574645,
+              "counters": null,
+              "wide": {
+                "5": {
+                  "rounds": 2,
+                  "drafts": 25,
+                  "accepted": 16
+                },
+                "6": {
+                  "rounds": 47,
+                  "drafts": 834,
+                  "accepted": 385
+                }
+              },
+              "input_hashes": [
+                "c3b082ad4cd1d943",
+                "c2059a81f79beb43",
+                "8f167a2cdc60256b",
+                "a3c9f8eac1a5eda0",
+                "f17c4b15c23d33c2",
+                "95c82673dc27462a"
+              ],
+              "output_hashes": [
+                "16aa4016745011ee",
+                "03ff9303d6e0740f",
+                "203a5c279248da31",
+                "61fbbd764f767321",
+                "e984e8cb5d81bd28",
+                "e984e8cb5d81bd28"
+              ]
+            },
+            {
+              "name": "code-1-6",
+              "tps": 119.831,
+              "ttft": 0.530575,
+              "counters": null,
+              "wide": {
+                "5": {
+                  "rounds": 1,
+                  "drafts": 15,
+                  "accepted": 9
+                },
+                "6": {
+                  "rounds": 39,
+                  "drafts": 690,
+                  "accepted": 444
+                }
+              },
+              "input_hashes": [
+                "f2418ae5eee04500",
+                "4ec990c38f022197",
+                "f1482d4789b3e2df",
+                "081f52f164e85c28",
+                "f43d266975cd9b50",
+                "89015f0fc340c73a"
+              ],
+              "output_hashes": [
+                "8be3ab9f522a85c4",
+                "53566aaf23f53472",
+                "baa675245701e8e0",
+                "c999d777450afb3d",
+                "8a699a07de5f97ad",
+                "828b85c0feaca747"
+              ]
+            },
+            {
+              "name": "prose-1-6",
+              "tps": 106.287,
+              "ttft": 0.52651,
+              "counters": null,
+              "wide": {
+                "5": {
+                  "rounds": 3,
+                  "drafts": 35,
+                  "accepted": 24
+                },
+                "6": {
+                  "rounds": 45,
+                  "drafts": 798,
+                  "accepted": 374
+                }
+              },
+              "input_hashes": [
+                "c3b082ad4cd1d943",
+                "c2059a81f79beb43",
+                "8f167a2cdc60256b",
+                "a3c9f8eac1a5eda0",
+                "f17c4b15c23d33c2",
+                "95c82673dc27462a"
+              ],
+              "output_hashes": [
+                "16aa4016745011ee",
+                "03ff9303d6e0740f",
+                "203a5c279248da31",
+                "61fbbd764f767321",
+                "e984e8cb5d81bd28",
+                "e984e8cb5d81bd28"
+              ]
+            }
+          ]
+        },
+        "tuned": {
+          "tps": 117.9,
+          "ttft_ms": 319.76,
+          "peak": 6,
+          "stops": 0,
+          "cached": 976,
+          "tokens": 1464,
+          "batches": [
+            {
+              "name": "code-0-6",
+              "tps": 115.938,
+              "ttft": 0.38242,
+              "counters": {
+                "decode_rounds_total": 56,
+                "mtp_drafted_total": 765,
+                "mtp_accepted_total": 485
+              },
+              "wide": {
+                "5": {
+                  "rounds": 4,
+                  "drafts": 45,
+                  "accepted": 21
+                },
+                "6": {
+                  "rounds": 39,
+                  "drafts": 690,
+                  "accepted": 448
+                }
+              },
+              "input_hashes": [
+                "f2418ae5eee04500",
+                "4ec990c38f022197",
+                "f1482d4789b3e2df",
+                "081f52f164e85c28",
+                "f43d266975cd9b50",
+                "89015f0fc340c73a"
+              ],
+              "output_hashes": [
+                "8be3ab9f522a85c4",
+                "53566aaf23f53472",
+                "baa675245701e8e0",
+                "c999d777450afb3d",
+                "8a699a07de5f97ad",
+                "828b85c0feaca747"
+              ]
+            },
+            {
+              "name": "prose-0-6",
+              "tps": 114.125,
+              "ttft": 0.06903500000000001,
+              "counters": {
+                "decode_rounds_total": 60,
+                "mtp_drafted_total": 905,
+                "mtp_accepted_total": 432
+              },
+              "wide": {
+                "5": {
+                  "rounds": 3,
+                  "drafts": 45,
+                  "accepted": 24
+                },
+                "6": {
+                  "rounds": 47,
+                  "drafts": 834,
+                  "accepted": 390
+                }
+              },
+              "input_hashes": [
+                "c3b082ad4cd1d943",
+                "c2059a81f79beb43",
+                "8f167a2cdc60256b",
+                "a3c9f8eac1a5eda0",
+                "f17c4b15c23d33c2",
+                "95c82673dc27462a"
+              ],
+              "output_hashes": [
+                "16aa4016745011ee",
+                "03ff9303d6e0740f",
+                "203a5c279248da31",
+                "61fbbd764f767321",
+                "e984e8cb5d81bd28",
+                "e984e8cb5d81bd28"
+              ]
+            },
+            {
+              "name": "code-1-6",
+              "tps": 123.545,
+              "ttft": 0.307625,
+              "counters": {
+                "decode_rounds_total": 55,
+                "mtp_drafted_total": 760,
+                "mtp_accepted_total": 484
+              },
+              "wide": {
+                "5": {
+                  "rounds": 2,
+                  "drafts": 20,
+                  "accepted": 13
+                },
+                "6": {
+                  "rounds": 41,
+                  "drafts": 726,
+                  "accepted": 464
+                }
+              },
+              "input_hashes": [
+                "f2418ae5eee04500",
+                "4ec990c38f022197",
+                "f1482d4789b3e2df",
+                "081f52f164e85c28",
+                "f43d266975cd9b50",
+                "89015f0fc340c73a"
+              ],
+              "output_hashes": [
+                "8be3ab9f522a85c4",
+                "53566aaf23f53472",
+                "baa675245701e8e0",
+                "c999d777450afb3d",
+                "8a699a07de5f97ad",
+                "828b85c0feaca747"
+              ]
+            },
+            {
+              "name": "prose-1-6",
+              "tps": 118.005,
+              "ttft": 0.331895,
+              "counters": {
+                "decode_rounds_total": 62,
+                "mtp_drafted_total": 899,
+                "mtp_accepted_total": 432
+              },
+              "wide": {
+                "5": {
+                  "rounds": 2,
+                  "drafts": 25,
+                  "accepted": 16
+                },
+                "6": {
+                  "rounds": 48,
+                  "drafts": 852,
+                  "accepted": 399
+                }
+              },
+              "input_hashes": [
+                "c3b082ad4cd1d943",
+                "c2059a81f79beb43",
+                "8f167a2cdc60256b",
+                "a3c9f8eac1a5eda0",
+                "f17c4b15c23d33c2",
+                "95c82673dc27462a"
+              ],
+              "output_hashes": [
+                "16aa4016745011ee",
+                "03ff9303d6e0740f",
+                "203a5c279248da31",
+                "61fbbd764f767321",
+                "e984e8cb5d81bd28",
+                "e984e8cb5d81bd28"
+              ]
+            }
+          ]
+        },
+        "output_hash_matches": 24
+      },
+      {
+        "clients": 8,
+        "baseline": {
+          "tps": 137.73,
+          "ttft_ms": 602.21,
+          "peak": 8,
+          "stops": 0,
+          "cached": 1464,
+          "tokens": 1952,
+          "batches": [
+            {
+              "name": "code-0-8",
+              "tps": 141.869,
+              "ttft": 0.75586,
+              "counters": null,
+              "wide": {
+                "5": {
+                  "rounds": 5,
+                  "drafts": 60,
+                  "accepted": 27
+                },
+                "6": {
+                  "rounds": 4,
+                  "drafts": 60,
+                  "accepted": 30
+                },
+                "7": {
+                  "rounds": 1,
+                  "drafts": 14,
+                  "accepted": 9
+                },
+                "8": {
+                  "rounds": 43,
+                  "drafts": 680,
+                  "accepted": 498
+                }
+              },
+              "input_hashes": [
+                "f2418ae5eee04500",
+                "4ec990c38f022197",
+                "f1482d4789b3e2df",
+                "081f52f164e85c28",
+                "f43d266975cd9b50",
+                "89015f0fc340c73a",
+                "6d8a3da69d3f00c9",
+                "bca112125518fdac"
+              ],
+              "output_hashes": [
+                "8be3ab9f522a85c4",
+                "53566aaf23f53472",
+                "baa675245701e8e0",
+                "c999d777450afb3d",
+                "8a699a07de5f97ad",
+                "828b85c0feaca747",
+                "9d4132739061dea2",
+                "4c5c87f68a64ead6"
+              ]
+            },
+            {
+              "name": "prose-0-8",
+              "tps": 135.914,
+              "ttft": 0.539165,
+              "counters": null,
+              "wide": {
+                "5": {
+                  "rounds": 4,
+                  "drafts": 60,
+                  "accepted": 32
+                },
+                "6": {
+                  "rounds": 2,
+                  "drafts": 30,
+                  "accepted": 17
+                },
+                "7": {
+                  "rounds": 1,
+                  "drafts": 14,
+                  "accepted": 10
+                },
+                "8": {
+                  "rounds": 51,
+                  "drafts": 808,
+                  "accepted": 442
+                }
+              },
+              "input_hashes": [
+                "c3b082ad4cd1d943",
+                "c2059a81f79beb43",
+                "8f167a2cdc60256b",
+                "a3c9f8eac1a5eda0",
+                "f17c4b15c23d33c2",
+                "95c82673dc27462a",
+                "c02d44a641474c50",
+                "07ef9264f76168c0"
+              ],
+              "output_hashes": [
+                "16aa4016745011ee",
+                "03ff9303d6e0740f",
+                "203a5c279248da31",
+                "61fbbd764f767321",
+                "e984e8cb5d81bd28",
+                "e984e8cb5d81bd28",
+                "0b68d043c5dafa92",
+                "6932a5c64492e964"
+              ]
+            },
+            {
+              "name": "code-1-8",
+              "tps": 137.757,
+              "ttft": 0.50815,
+              "counters": null,
+              "wide": {
+                "5": {
+                  "rounds": 3,
+                  "drafts": 35,
+                  "accepted": 17
+                },
+                "6": {
+                  "rounds": 1,
+                  "drafts": 18,
+                  "accepted": 11
+                },
+                "7": {
+                  "rounds": 4,
+                  "drafts": 49,
+                  "accepted": 30
+                },
+                "8": {
+                  "rounds": 43,
+                  "drafts": 680,
+                  "accepted": 499
+                }
+              },
+              "input_hashes": [
+                "f2418ae5eee04500",
+                "4ec990c38f022197",
+                "f1482d4789b3e2df",
+                "081f52f164e85c28",
+                "f43d266975cd9b50",
+                "89015f0fc340c73a",
+                "6d8a3da69d3f00c9",
+                "bca112125518fdac"
+              ],
+              "output_hashes": [
+                "8be3ab9f522a85c4",
+                "53566aaf23f53472",
+                "baa675245701e8e0",
+                "c999d777450afb3d",
+                "8a699a07de5f97ad",
+                "828b85c0feaca747",
+                "9d4132739061dea2",
+                "4c5c87f68a64ead6"
+              ]
+            },
+            {
+              "name": "prose-1-8",
+              "tps": 135.365,
+              "ttft": 0.665265,
+              "counters": null,
+              "wide": {
+                "5": {
+                  "rounds": 2,
+                  "drafts": 30,
+                  "accepted": 20
+                },
+                "6": {
+                  "rounds": 4,
+                  "drafts": 54,
+                  "accepted": 27
+                },
+                "7": {
+                  "rounds": 1,
+                  "drafts": 14,
+                  "accepted": 12
+                },
+                "8": {
+                  "rounds": 50,
+                  "drafts": 792,
+                  "accepted": 435
+                }
+              },
+              "input_hashes": [
+                "c3b082ad4cd1d943",
+                "c2059a81f79beb43",
+                "8f167a2cdc60256b",
+                "a3c9f8eac1a5eda0",
+                "f17c4b15c23d33c2",
+                "95c82673dc27462a",
+                "c02d44a641474c50",
+                "07ef9264f76168c0"
+              ],
+              "output_hashes": [
+                "16aa4016745011ee",
+                "03ff9303d6e0740f",
+                "203a5c279248da31",
+                "61fbbd764f767321",
+                "e984e8cb5d81bd28",
+                "e984e8cb5d81bd28",
+                "0b68d043c5dafa92",
+                "6932a5c64492e964"
+              ]
+            }
+          ]
+        },
+        "tuned": {
+          "tps": 149.92,
+          "ttft_ms": 323.9,
+          "peak": 8,
+          "stops": 0,
+          "cached": 1464,
+          "tokens": 1952,
+          "batches": [
+            {
+              "name": "code-0-8",
+              "tps": 154.585,
+              "ttft": 0.38128,
+              "counters": {
+                "decode_rounds_total": 61,
+                "mtp_drafted_total": 825,
+                "mtp_accepted_total": 579
+              },
+              "wide": {
+                "6": {
+                  "rounds": 1,
+                  "drafts": 18,
+                  "accepted": 6
+                },
+                "7": {
+                  "rounds": 1,
+                  "drafts": 14,
+                  "accepted": 14
+                },
+                "8": {
+                  "rounds": 49,
+                  "drafts": 776,
+                  "accepted": 550
+                }
+              },
+              "input_hashes": [
+                "f2418ae5eee04500",
+                "4ec990c38f022197",
+                "f1482d4789b3e2df",
+                "081f52f164e85c28",
+                "f43d266975cd9b50",
+                "89015f0fc340c73a",
+                "6d8a3da69d3f00c9",
+                "bca112125518fdac"
+              ],
+              "output_hashes": [
+                "8be3ab9f522a85c4",
+                "53566aaf23f53472",
+                "baa675245701e8e0",
+                "c999d777450afb3d",
+                "8a699a07de5f97ad",
+                "828b85c0feaca747",
+                "9d4132739061dea2",
+                "4c5c87f68a64ead6"
+              ]
+            },
+            {
+              "name": "prose-0-8",
+              "tps": 145.523,
+              "ttft": 0.334735,
+              "counters": {
+                "decode_rounds_total": 69,
+                "mtp_drafted_total": 925,
+                "mtp_accepted_total": 519
+              },
+              "wide": {
+                "5": {
+                  "rounds": 2,
+                  "drafts": 20,
+                  "accepted": 13
+                },
+                "7": {
+                  "rounds": 2,
+                  "drafts": 21,
+                  "accepted": 17
+                },
+                "8": {
+                  "rounds": 55,
+                  "drafts": 872,
+                  "accepted": 480
+                }
+              },
+              "input_hashes": [
+                "c3b082ad4cd1d943",
+                "c2059a81f79beb43",
+                "8f167a2cdc60256b",
+                "a3c9f8eac1a5eda0",
+                "f17c4b15c23d33c2",
+                "95c82673dc27462a",
+                "c02d44a641474c50",
+                "07ef9264f76168c0"
+              ],
+              "output_hashes": [
+                "16aa4016745011ee",
+                "03ff9303d6e0740f",
+                "203a5c279248da31",
+                "61fbbd764f767321",
+                "e984e8cb5d81bd28",
+                "e984e8cb5d81bd28",
+                "0b68d043c5dafa92",
+                "6932a5c64492e964"
+              ]
+            },
+            {
+              "name": "code-1-8",
+              "tps": 155.288,
+              "ttft": 0.31307,
+              "counters": {
+                "decode_rounds_total": 60,
+                "mtp_drafted_total": 830,
+                "mtp_accepted_total": 583
+              },
+              "wide": {
+                "5": {
+                  "rounds": 2,
+                  "drafts": 20,
+                  "accepted": 16
+                },
+                "6": {
+                  "rounds": 2,
+                  "drafts": 30,
+                  "accepted": 13
+                },
+                "7": {
+                  "rounds": 1,
+                  "drafts": 14,
+                  "accepted": 8
+                },
+                "8": {
+                  "rounds": 48,
+                  "drafts": 760,
+                  "accepted": 543
+                }
+              },
+              "input_hashes": [
+                "f2418ae5eee04500",
+                "4ec990c38f022197",
+                "f1482d4789b3e2df",
+                "081f52f164e85c28",
+                "f43d266975cd9b50",
+                "89015f0fc340c73a",
+                "6d8a3da69d3f00c9",
+                "bca112125518fdac"
+              ],
+              "output_hashes": [
+                "8be3ab9f522a85c4",
+                "53566aaf23f53472",
+                "baa675245701e8e0",
+                "c999d777450afb3d",
+                "8a699a07de5f97ad",
+                "828b85c0feaca747",
+                "9d4132739061dea2",
+                "4c5c87f68a64ead6"
+              ]
+            },
+            {
+              "name": "prose-1-8",
+              "tps": 144.272,
+              "ttft": 0.0821,
+              "counters": {
+                "decode_rounds_total": 69,
+                "mtp_drafted_total": 940,
+                "mtp_accepted_total": 519
+              },
+              "wide": {
+                "6": {
+                  "rounds": 1,
+                  "drafts": 18,
+                  "accepted": 14
+                },
+                "7": {
+                  "rounds": 3,
+                  "drafts": 35,
+                  "accepted": 21
+                },
+                "8": {
+                  "rounds": 55,
+                  "drafts": 872,
+                  "accepted": 474
+                }
+              },
+              "input_hashes": [
+                "c3b082ad4cd1d943",
+                "c2059a81f79beb43",
+                "8f167a2cdc60256b",
+                "a3c9f8eac1a5eda0",
+                "f17c4b15c23d33c2",
+                "95c82673dc27462a",
+                "c02d44a641474c50",
+                "07ef9264f76168c0"
+              ],
+              "output_hashes": [
+                "16aa4016745011ee",
+                "03ff9303d6e0740f",
+                "203a5c279248da31",
+                "61fbbd764f767321",
+                "e984e8cb5d81bd28",
+                "e984e8cb5d81bd28",
+                "0b68d043c5dafa92",
+                "6932a5c64492e964"
+              ]
+            }
+          ]
+        },
+        "output_hash_matches": 32
+      }
+    ],
+    "sampled": [
+      {
+        "clients": 1,
+        "baseline": {
+          "tps": 42.23,
+          "ttft_ms": 4.88,
+          "peak": 1,
+          "stops": 0,
+          "cached": 242,
+          "tokens": 242,
+          "batches": [
+            {
+              "name": "code-0-1",
+              "tps": 54.073,
+              "ttft": 0.00494,
+              "counters": null,
+              "wide": {},
+              "input_hashes": [
+                "4bf83fd4249f2d36"
+              ],
+              "output_hashes": [
+                "c207af1156f1d7fb"
+              ]
+            },
+            {
+              "name": "prose-0-1",
+              "tps": 34.945,
+              "ttft": 0.00481,
+              "counters": null,
+              "wide": {},
+              "input_hashes": [
+                "fa94ff0b1279c690"
+              ],
+              "output_hashes": [
+                "6cd1aac442038969"
+              ]
+            },
+            {
+              "name": "code-1-1",
+              "tps": 42.407,
+              "ttft": 0.0054,
+              "counters": null,
+              "wide": {},
+              "input_hashes": [
+                "032ed52f97946e21"
+              ],
+              "output_hashes": [
+                "a4ab504917f7d9d1"
+              ]
+            },
+            {
+              "name": "prose-1-1",
+              "tps": 37.499,
+              "ttft": 0.00482,
+              "counters": null,
+              "wide": {},
+              "input_hashes": [
+                "ff214f108b869217"
+              ],
+              "output_hashes": [
+                "6dfd4ca1cd8bcee8"
+              ]
+            }
+          ]
+        },
+        "tuned": {
+          "tps": 45.5,
+          "ttft_ms": 4.82,
+          "peak": 1,
+          "stops": 0,
+          "cached": 242,
+          "tokens": 242,
+          "batches": [
+            {
+              "name": "code-0-1",
+              "tps": 54.495,
+              "ttft": 0.00486,
+              "counters": {
+                "decode_rounds_total": 35,
+                "mtp_drafted_total": 126,
+                "mtp_accepted_total": 92
+              },
+              "wide": {},
+              "input_hashes": [
+                "4bf83fd4249f2d36"
+              ],
+              "output_hashes": [
+                "d092f790fdcc6f39"
+              ]
+            },
+            {
+              "name": "prose-0-1",
+              "tps": 39.071,
+              "ttft": 0.00479,
+              "counters": {
+                "decode_rounds_total": 57,
+                "mtp_drafted_total": 144,
+                "mtp_accepted_total": 70
+              },
+              "wide": {},
+              "input_hashes": [
+                "fa94ff0b1279c690"
+              ],
+              "output_hashes": [
+                "40d20ca77baa13ed"
+              ]
+            },
+            {
+              "name": "code-1-1",
+              "tps": 50.07,
+              "ttft": 0.00471,
+              "counters": {
+                "decode_rounds_total": 39,
+                "mtp_drafted_total": 132,
+                "mtp_accepted_total": 88
+              },
+              "wide": {},
+              "input_hashes": [
+                "032ed52f97946e21"
+              ],
+              "output_hashes": [
+                "a141641cec2c2f4d"
+              ]
+            },
+            {
+              "name": "prose-1-1",
+              "tps": 38.361,
+              "ttft": 0.00557,
+              "counters": {
+                "decode_rounds_total": 58,
+                "mtp_drafted_total": 146,
+                "mtp_accepted_total": 69
+              },
+              "wide": {},
+              "input_hashes": [
+                "ff214f108b869217"
+              ],
+              "output_hashes": [
+                "a69febe36c4224b0"
+              ]
+            }
+          ]
+        },
+        "output_hash_matches": 0
+      },
+      {
+        "clients": 2,
+        "baseline": {
+          "tps": 62.33,
+          "ttft_ms": 41.08,
+          "peak": 2,
+          "stops": 0,
+          "cached": 488,
+          "tokens": 488,
+          "batches": [
+            {
+              "name": "code-0-2",
+              "tps": 64.109,
+              "ttft": 0.040975000000000004,
+              "counters": null,
+              "wide": {},
+              "input_hashes": [
+                "4bf83fd4249f2d36",
+                "bbd882cb809e22ed"
+              ],
+              "output_hashes": [
+                "28b797fb2fa5914a",
+                "7c1de20fdf051977"
+              ]
+            },
+            {
+              "name": "prose-0-2",
+              "tps": 63.837,
+              "ttft": 0.041865,
+              "counters": null,
+              "wide": {},
+              "input_hashes": [
+                "fa94ff0b1279c690",
+                "cab73cfabfec0fb8"
+              ],
+              "output_hashes": [
+                "3bd6ba27c5e21e68",
+                "ae47d19fcc955e75"
+              ]
+            },
+            {
+              "name": "code-1-2",
+              "tps": 63.556,
+              "ttft": 0.03985,
+              "counters": null,
+              "wide": {},
+              "input_hashes": [
+                "032ed52f97946e21",
+                "f4b1794b8a2b6d5d"
+              ],
+              "output_hashes": [
+                "5b2ce6a767597ee9",
+                "1bb8b2f1ad0993b6"
+              ]
+            },
+            {
+              "name": "prose-1-2",
+              "tps": 57.799,
+              "ttft": 0.041190000000000004,
+              "counters": null,
+              "wide": {},
+              "input_hashes": [
+                "ff214f108b869217",
+                "a4d2c804c2ee5bb7"
+              ],
+              "output_hashes": [
+                "b88c3dee7a5b9623",
+                "8be9b0efda49d9a1"
+              ]
+            }
+          ]
+        },
+        "tuned": {
+          "tps": 63.39,
+          "ttft_ms": 6.9,
+          "peak": 2,
+          "stops": 0,
+          "cached": 488,
+          "tokens": 488,
+          "batches": [
+            {
+              "name": "code-0-2",
+              "tps": 63.945,
+              "ttft": 0.0069949999999999995,
+              "counters": {
+                "decode_rounds_total": 50,
+                "mtp_drafted_total": 304,
+                "mtp_accepted_total": 165
+              },
+              "wide": {},
+              "input_hashes": [
+                "4bf83fd4249f2d36",
+                "bbd882cb809e22ed"
+              ],
+              "output_hashes": [
+                "c0a8594ece0bec07",
+                "f41ac36b533939f9"
+              ]
+            },
+            {
+              "name": "prose-0-2",
+              "tps": 62.321,
+              "ttft": 0.006795,
+              "counters": {
+                "decode_rounds_total": 58,
+                "mtp_drafted_total": 338,
+                "mtp_accepted_total": 142
+              },
+              "wide": {},
+              "input_hashes": [
+                "fa94ff0b1279c690",
+                "cab73cfabfec0fb8"
+              ],
+              "output_hashes": [
+                "aecfc037349f4536",
+                "df15dd56b3ff8fdf"
+              ]
+            },
+            {
+              "name": "code-1-2",
+              "tps": 70.765,
+              "ttft": 0.006735,
+              "counters": {
+                "decode_rounds_total": 44,
+                "mtp_drafted_total": 286,
+                "mtp_accepted_total": 170
+              },
+              "wide": {},
+              "input_hashes": [
+                "032ed52f97946e21",
+                "f4b1794b8a2b6d5d"
+              ],
+              "output_hashes": [
+                "1c848a3aac2d69a2",
+                "1b6b068850cfbee8"
+              ]
+            },
+            {
+              "name": "prose-1-2",
+              "tps": 56.547,
+              "ttft": 0.007115,
+              "counters": {
+                "decode_rounds_total": 64,
+                "mtp_drafted_total": 362,
+                "mtp_accepted_total": 132
+              },
+              "wide": {},
+              "input_hashes": [
+                "ff214f108b869217",
+                "a4d2c804c2ee5bb7"
+              ],
+              "output_hashes": [
+                "f54b6cebffae2e63",
+                "753c7fb37b616578"
+              ]
+            }
+          ]
+        },
+        "output_hash_matches": 0
+      },
+      {
+        "clients": 4,
+        "baseline": {
+          "tps": 88.08,
+          "ttft_ms": 115.77,
+          "peak": 4,
+          "stops": 0,
+          "cached": 976,
+          "tokens": 976,
+          "batches": [
+            {
+              "name": "code-0-4",
+              "tps": 93.314,
+              "ttft": 0.11539,
+              "counters": null,
+              "wide": {},
+              "input_hashes": [
+                "4bf83fd4249f2d36",
+                "bbd882cb809e22ed",
+                "02ca1fbf940db37f",
+                "53d1126eb6aca7de"
+              ],
+              "output_hashes": [
+                "08f9d930ee2345a4",
+                "7c1de20fdf051977",
+                "f2dae5c444222cfd",
+                "ad78db7d5ad08c32"
+              ]
+            },
+            {
+              "name": "prose-0-4",
+              "tps": 84.508,
+              "ttft": 0.117015,
+              "counters": null,
+              "wide": {},
+              "input_hashes": [
+                "fa94ff0b1279c690",
+                "cab73cfabfec0fb8",
+                "3aa584dddda83b75",
+                "9a1cf4b23435a1a4"
+              ],
+              "output_hashes": [
+                "c8615cd5fa650f7a",
+                "0e61202a075666da",
+                "7c5aa2963556b2dd",
+                "7daf11bc17ddbcab"
+              ]
+            },
+            {
+              "name": "code-1-4",
+              "tps": 85.815,
+              "ttft": 0.11615,
+              "counters": null,
+              "wide": {},
+              "input_hashes": [
+                "032ed52f97946e21",
+                "f4b1794b8a2b6d5d",
+                "d98070ba82c1bbd8",
+                "64b35da5cafcd09a"
+              ],
+              "output_hashes": [
+                "19143881ee78df2c",
+                "0acfb3cc635f7729",
+                "ed0cb0af133a597a",
+                "a29c80f4c5285969"
+              ]
+            },
+            {
+              "name": "prose-1-4",
+              "tps": 88.685,
+              "ttft": 0.11491,
+              "counters": null,
+              "wide": {},
+              "input_hashes": [
+                "ff214f108b869217",
+                "a4d2c804c2ee5bb7",
+                "23f4d5ea8c7e99ca",
+                "73714b0c9160e827"
+              ],
+              "output_hashes": [
+                "20e30a7631f1a589",
+                "208181d41bea2eec",
+                "454cd8809c61c150",
+                "2751b3e755a4cf30"
+              ]
+            }
+          ]
+        },
+        "tuned": {
+          "tps": 90.83,
+          "ttft_ms": 12.09,
+          "peak": 4,
+          "stops": 1,
+          "cached": 976,
+          "tokens": 976,
+          "batches": [
+            {
+              "name": "code-0-4",
+              "tps": 92.999,
+              "ttft": 0.01244,
+              "counters": {
+                "decode_rounds_total": 59,
+                "mtp_drafted_total": 534,
+                "mtp_accepted_total": 300
+              },
+              "wide": {},
+              "input_hashes": [
+                "4bf83fd4249f2d36",
+                "bbd882cb809e22ed",
+                "02ca1fbf940db37f",
+                "53d1126eb6aca7de"
+              ],
+              "output_hashes": [
+                "479400e9942efdd5",
+                "e0b3e76f96003774",
+                "0c82934ee623bf39",
+                "1ca934bc7fbedd48"
+              ]
+            },
+            {
+              "name": "prose-0-4",
+              "tps": 91.355,
+              "ttft": 0.011745,
+              "counters": {
+                "decode_rounds_total": 69,
+                "mtp_drafted_total": 547,
+                "mtp_accepted_total": 260
+              },
+              "wide": {},
+              "input_hashes": [
+                "fa94ff0b1279c690",
+                "cab73cfabfec0fb8",
+                "3aa584dddda83b75",
+                "9a1cf4b23435a1a4"
+              ],
+              "output_hashes": [
+                "870a8ac0139d6e3f",
+                "aa1ee9c08264f141",
+                "8f8d0a9834ddf305",
+                "3b7f2dd07a9f72bf"
+              ]
+            },
+            {
+              "name": "code-1-4",
+              "tps": 80.956,
+              "ttft": 0.011025,
+              "counters": {
+                "decode_rounds_total": 53,
+                "mtp_drafted_total": 489,
+                "mtp_accepted_total": 261
+              },
+              "wide": {},
+              "input_hashes": [
+                "032ed52f97946e21",
+                "f4b1794b8a2b6d5d",
+                "d98070ba82c1bbd8",
+                "64b35da5cafcd09a"
+              ],
+              "output_hashes": [
+                "2ac170616757a81f",
+                "67b825215d86b14c",
+                "a25853dbcc5aa8f2",
+                "22b038f64a01a0ce"
+              ]
+            },
+            {
+              "name": "prose-1-4",
+              "tps": 98.021,
+              "ttft": 0.013734999999999999,
+              "counters": {
+                "decode_rounds_total": 61,
+                "mtp_drafted_total": 528,
+                "mtp_accepted_total": 276
+              },
+              "wide": {},
+              "input_hashes": [
+                "ff214f108b869217",
+                "a4d2c804c2ee5bb7",
+                "23f4d5ea8c7e99ca",
+                "73714b0c9160e827"
+              ],
+              "output_hashes": [
+                "84642082ea030165",
+                "2c5852fc14b849ec",
+                "09075bda3b885c61",
+                "ba718d7dc01dc6d3"
+              ]
+            }
+          ]
+        },
+        "output_hash_matches": 0
+      },
+      {
+        "clients": 6,
+        "baseline": {
+          "tps": 107.98,
+          "ttft_ms": 200.59,
+          "peak": 6,
+          "stops": 0,
+          "cached": 1464,
+          "tokens": 1464,
+          "batches": [
+            {
+              "name": "code-0-6",
+              "tps": 122.659,
+              "ttft": 0.20056000000000002,
+              "counters": null,
+              "wide": {
+                "5": {
+                  "rounds": 2,
+                  "drafts": 20,
+                  "accepted": 11
+                },
+                "6": {
+                  "rounds": 36,
+                  "drafts": 630,
+                  "accepted": 420
+                }
+              },
+              "input_hashes": [
+                "4bf83fd4249f2d36",
+                "bbd882cb809e22ed",
+                "02ca1fbf940db37f",
+                "53d1126eb6aca7de",
+                "f49e2f7c85a9aa1f",
+                "7f33edaeea9b99d2"
+              ],
+              "output_hashes": [
+                "3a8cc7f0f4a1f1cf",
+                "5121c1f167cc9352",
+                "0b72bda5af40394b",
+                "060fdca487e59d42",
+                "9e79e57441092f0e",
+                "d0707fcc8da7ecf8"
+              ]
+            },
+            {
+              "name": "prose-0-6",
+              "tps": 99.472,
+              "ttft": 0.20061,
+              "counters": null,
+              "wide": {
+                "5": {
+                  "rounds": 1,
+                  "drafts": 15,
+                  "accepted": 11
+                },
+                "6": {
+                  "rounds": 49,
+                  "drafts": 876,
+                  "accepted": 367
+                }
+              },
+              "input_hashes": [
+                "fa94ff0b1279c690",
+                "cab73cfabfec0fb8",
+                "3aa584dddda83b75",
+                "9a1cf4b23435a1a4",
+                "7a697dd4411fb286",
+                "0c0d6d5481b85735"
+              ],
+              "output_hashes": [
+                "3089ff51f8cd7e77",
+                "d66e51508738808a",
+                "b514686bbb4a0b2b",
+                "5441aa6eca0edb97",
+                "ef461fc804797b81",
+                "5b40e875d96a58bd"
+              ]
+            },
+            {
+              "name": "code-1-6",
+              "tps": 102.213,
+              "ttft": 0.207455,
+              "counters": null,
+              "wide": {
+                "5": {
+                  "rounds": 2,
+                  "drafts": 30,
+                  "accepted": 19
+                },
+                "6": {
+                  "rounds": 43,
+                  "drafts": 774,
+                  "accepted": 393
+                }
+              },
+              "input_hashes": [
+                "032ed52f97946e21",
+                "f4b1794b8a2b6d5d",
+                "d98070ba82c1bbd8",
+                "64b35da5cafcd09a",
+                "81e0c1ad103a4367",
+                "19f34baa0bb4fbfb"
+              ],
+              "output_hashes": [
+                "bb7c8921a8cc109c",
+                "dfa9b5639f3b82af",
+                "6054d1a07c2d9303",
+                "daf3bb6c05a7cf7b",
+                "d360b7607fb19d7a",
+                "88bbce01490da052"
+              ]
+            },
+            {
+              "name": "prose-1-6",
+              "tps": 107.582,
+              "ttft": 0.199295,
+              "counters": null,
+              "wide": {
+                "5": {
+                  "rounds": 1,
+                  "drafts": 15,
+                  "accepted": 8
+                },
+                "6": {
+                  "rounds": 47,
+                  "drafts": 834,
+                  "accepted": 371
+                }
+              },
+              "input_hashes": [
+                "ff214f108b869217",
+                "a4d2c804c2ee5bb7",
+                "23f4d5ea8c7e99ca",
+                "73714b0c9160e827",
+                "934a679431a6efb8",
+                "9fdf20ba15b2e152"
+              ],
+              "output_hashes": [
+                "0e1a079b645616b9",
+                "352d3ec25f774450",
+                "454cd8809c61c150",
+                "777e530d0a0af8ab",
+                "3f14b24abcdc3472",
+                "912d9cac74ea19ce"
+              ]
+            }
+          ]
+        },
+        "tuned": {
+          "tps": 113.38,
+          "ttft_ms": 15.28,
+          "peak": 6,
+          "stops": 0,
+          "cached": 1464,
+          "tokens": 1464,
+          "batches": [
+            {
+              "name": "code-0-6",
+              "tps": 122.285,
+              "ttft": 0.0155,
+              "counters": {
+                "decode_rounds_total": 57,
+                "mtp_drafted_total": 793,
+                "mtp_accepted_total": 477
+              },
+              "wide": {
+                "5": {
+                  "rounds": 3,
+                  "drafts": 40,
+                  "accepted": 27
+                },
+                "6": {
+                  "rounds": 40,
+                  "drafts": 714,
+                  "accepted": 427
+                }
+              },
+              "input_hashes": [
+                "4bf83fd4249f2d36",
+                "bbd882cb809e22ed",
+                "02ca1fbf940db37f",
+                "53d1126eb6aca7de",
+                "f49e2f7c85a9aa1f",
+                "7f33edaeea9b99d2"
+              ],
+              "output_hashes": [
+                "965365ca2556a68e",
+                "060cf61573c80eeb",
+                "4d71c4a77c1eaaed",
+                "fec031eac6eaaa5b",
+                "ae006ebe815caf17",
+                "c608521ba231694a"
+              ]
+            },
+            {
+              "name": "prose-0-6",
+              "tps": 108.605,
+              "ttft": 0.015855,
+              "counters": {
+                "decode_rounds_total": 67,
+                "mtp_drafted_total": 988,
+                "mtp_accepted_total": 409
+              },
+              "wide": {
+                "5": {
+                  "rounds": 1,
+                  "drafts": 10,
+                  "accepted": 7
+                },
+                "6": {
+                  "rounds": 53,
+                  "drafts": 942,
+                  "accepted": 389
+                }
+              },
+              "input_hashes": [
+                "fa94ff0b1279c690",
+                "cab73cfabfec0fb8",
+                "3aa584dddda83b75",
+                "9a1cf4b23435a1a4",
+                "7a697dd4411fb286",
+                "0c0d6d5481b85735"
+              ],
+              "output_hashes": [
+                "a71263de0e2ccabf",
+                "6ff63fb25e3aba85",
+                "d9dc95e9e8e64c65",
+                "59f74c58b4510600",
+                "40cdbd4629a44f69",
+                "0ddacb8eec66b727"
+              ]
+            },
+            {
+              "name": "code-1-6",
+              "tps": 110.532,
+              "ttft": 0.01505,
+              "counters": {
+                "decode_rounds_total": 60,
+                "mtp_drafted_total": 837,
+                "mtp_accepted_total": 457
+              },
+              "wide": {
+                "5": {
+                  "rounds": 1,
+                  "drafts": 5,
+                  "accepted": 4
+                },
+                "6": {
+                  "rounds": 42,
+                  "drafts": 744,
+                  "accepted": 416
+                }
+              },
+              "input_hashes": [
+                "032ed52f97946e21",
+                "f4b1794b8a2b6d5d",
+                "d98070ba82c1bbd8",
+                "64b35da5cafcd09a",
+                "81e0c1ad103a4367",
+                "19f34baa0bb4fbfb"
+              ],
+              "output_hashes": [
+                "0d474415fd1e59dc",
+                "c7a52739eafda4c2",
+                "50a05c9e22f9f24d",
+                "7b71c0512fd88ede",
+                "c4c2661710207e51",
+                "a952e0bc9d6e4c90"
+              ]
+            },
+            {
+              "name": "prose-1-6",
+              "tps": 112.078,
+              "ttft": 0.014745,
+              "counters": {
+                "decode_rounds_total": 65,
+                "mtp_drafted_total": 927,
+                "mtp_accepted_total": 421
+              },
+              "wide": {
+                "5": {
+                  "rounds": 2,
+                  "drafts": 30,
+                  "accepted": 12
+                },
+                "6": {
+                  "rounds": 49,
+                  "drafts": 870,
+                  "accepted": 395
+                }
+              },
+              "input_hashes": [
+                "ff214f108b869217",
+                "a4d2c804c2ee5bb7",
+                "23f4d5ea8c7e99ca",
+                "73714b0c9160e827",
+                "934a679431a6efb8",
+                "9fdf20ba15b2e152"
+              ],
+              "output_hashes": [
+                "e444a9fc97450136",
+                "3e02abad16fbf04f",
+                "454cd8809c61c150",
+                "4566d0dbc5b63fcf",
+                "be3c606ac32690d7",
+                "f0729b6067ec9c04"
+              ]
+            }
+          ]
+        },
+        "output_hash_matches": 1
+      },
+      {
+        "clients": 8,
+        "baseline": {
+          "tps": 128.27,
+          "ttft_ms": 292.32,
+          "peak": 8,
+          "stops": 1,
+          "cached": 1952,
+          "tokens": 1952,
+          "batches": [
+            {
+              "name": "code-0-8",
+              "tps": 137.382,
+              "ttft": 0.28873000000000004,
+              "counters": null,
+              "wide": {
+                "5": {
+                  "rounds": 3,
+                  "drafts": 35,
+                  "accepted": 27
+                },
+                "6": {
+                  "rounds": 2,
+                  "drafts": 24,
+                  "accepted": 12
+                },
+                "7": {
+                  "rounds": 7,
+                  "drafts": 98,
+                  "accepted": 71
+                },
+                "8": {
+                  "rounds": 38,
+                  "drafts": 600,
+                  "accepted": 441
+                }
+              },
+              "input_hashes": [
+                "4bf83fd4249f2d36",
+                "bbd882cb809e22ed",
+                "02ca1fbf940db37f",
+                "53d1126eb6aca7de",
+                "f49e2f7c85a9aa1f",
+                "7f33edaeea9b99d2",
+                "227f2ceee3df6041",
+                "2c221f3e98fb8633"
+              ],
+              "output_hashes": [
+                "5ae57fce651030a7",
+                "be367c7dc5e1f163",
+                "04514e1b5805e506",
+                "a6221a4bcf3d8faf",
+                "1c7deb5b73f639c0",
+                "28db09c2bb80ecc6",
+                "52eaa2d07cc54b41",
+                "8ab7628447785b45"
+              ]
+            },
+            {
+              "name": "prose-0-8",
+              "tps": 129.247,
+              "ttft": 0.29591999999999996,
+              "counters": null,
+              "wide": {
+                "5": {
+                  "rounds": 3,
+                  "drafts": 40,
+                  "accepted": 23
+                },
+                "6": {
+                  "rounds": 2,
+                  "drafts": 30,
+                  "accepted": 20
+                },
+                "7": {
+                  "rounds": 2,
+                  "drafts": 28,
+                  "accepted": 16
+                },
+                "8": {
+                  "rounds": 52,
+                  "drafts": 832,
+                  "accepted": 426
+                }
+              },
+              "input_hashes": [
+                "fa94ff0b1279c690",
+                "cab73cfabfec0fb8",
+                "3aa584dddda83b75",
+                "9a1cf4b23435a1a4",
+                "7a697dd4411fb286",
+                "0c0d6d5481b85735",
+                "3f6680fd12c6c250",
+                "e60f102c020dfed2"
+              ],
+              "output_hashes": [
+                "026536042aed13e2",
+                "39e05e09fe13a621",
+                "dff99f1c22665017",
+                "b2e92b5d756e48a8",
+                "4698cfb7184e86f7",
+                "801f1642cc5363bf",
+                "c8b99efddba905b9",
+                "bc61c72573004358"
+              ]
+            },
+            {
+              "name": "code-1-8",
+              "tps": 116.874,
+              "ttft": 0.28828,
+              "counters": null,
+              "wide": {
+                "5": {
+                  "rounds": 3,
+                  "drafts": 45,
+                  "accepted": 20
+                },
+                "6": {
+                  "rounds": 5,
+                  "drafts": 90,
+                  "accepted": 49
+                },
+                "7": {
+                  "rounds": 24,
+                  "drafts": 329,
+                  "accepted": 188
+                },
+                "8": {
+                  "rounds": 18,
+                  "drafts": 288,
+                  "accepted": 213
+                }
+              },
+              "input_hashes": [
+                "032ed52f97946e21",
+                "f4b1794b8a2b6d5d",
+                "d98070ba82c1bbd8",
+                "64b35da5cafcd09a",
+                "81e0c1ad103a4367",
+                "19f34baa0bb4fbfb",
+                "b625b1758f96d403",
+                "486bfa0086088eeb"
+              ],
+              "output_hashes": [
+                "3554772f50638d10",
+                "66fd16c7646ccf07",
+                "218a5cb980ef2b9c",
+                "d46fb21ab8aeb521",
+                "e45921586255e3e0",
+                "dfbaab6ab96903ed",
+                "0a58f9d97edc7f6b",
+                "2811d7debeafcb09"
+              ]
+            },
+            {
+              "name": "prose-1-8",
+              "tps": 129.57,
+              "ttft": 0.36275,
+              "counters": null,
+              "wide": {
+                "5": {
+                  "rounds": 2,
+                  "drafts": 20,
+                  "accepted": 13
+                },
+                "6": {
+                  "rounds": 2,
+                  "drafts": 36,
+                  "accepted": 16
+                },
+                "7": {
+                  "rounds": 8,
+                  "drafts": 105,
+                  "accepted": 45
+                },
+                "8": {
+                  "rounds": 49,
+                  "drafts": 784,
+                  "accepted": 414
+                }
+              },
+              "input_hashes": [
+                "ff214f108b869217",
+                "a4d2c804c2ee5bb7",
+                "23f4d5ea8c7e99ca",
+                "73714b0c9160e827",
+                "934a679431a6efb8",
+                "9fdf20ba15b2e152",
+                "b2b013192e1144cb",
+                "3bc584f03a1e6a2b"
+              ],
+              "output_hashes": [
+                "29bb993631ba9351",
+                "10d5db681fe86dd0",
+                "98ce8b42da732719",
+                "c3abd8a062557e22",
+                "6f9dd064616de6e9",
+                "6e45c4e4da47ba6a",
+                "756e9079e71fe47e",
+                "744cc0e744e7623c"
+              ]
+            }
+          ]
+        },
+        "tuned": {
+          "tps": 134.61,
+          "ttft_ms": 20.0,
+          "peak": 8,
+          "stops": 2,
+          "cached": 1952,
+          "tokens": 1952,
+          "batches": [
+            {
+              "name": "code-0-8",
+              "tps": 142.543,
+              "ttft": 0.021179999999999997,
+              "counters": {
+                "decode_rounds_total": 63,
+                "mtp_drafted_total": 829,
+                "mtp_accepted_total": 578
+              },
+              "wide": {
+                "5": {
+                  "rounds": 1,
+                  "drafts": 10,
+                  "accepted": 5
+                },
+                "6": {
+                  "rounds": 1,
+                  "drafts": 12,
+                  "accepted": 9
+                },
+                "7": {
+                  "rounds": 3,
+                  "drafts": 42,
+                  "accepted": 25
+                },
+                "8": {
+                  "rounds": 47,
+                  "drafts": 744,
+                  "accepted": 525
+                }
+              },
+              "input_hashes": [
+                "4bf83fd4249f2d36",
+                "bbd882cb809e22ed",
+                "02ca1fbf940db37f",
+                "53d1126eb6aca7de",
+                "f49e2f7c85a9aa1f",
+                "7f33edaeea9b99d2",
+                "227f2ceee3df6041",
+                "2c221f3e98fb8633"
+              ],
+              "output_hashes": [
+                "36e9ac21fa0a0424",
+                "6e4b4d356982827d",
+                "fe4bc5ae8cad221b",
+                "d39f0ab5d65df4b0",
+                "1eeae7527646b574",
+                "12424e7cb64f4193",
+                "2ca166fe7e2d8be0",
+                "58adb20c947b3b5c"
+              ]
+            },
+            {
+              "name": "prose-0-8",
+              "tps": 127.796,
+              "ttft": 0.019749999999999997,
+              "counters": {
+                "decode_rounds_total": 70,
+                "mtp_drafted_total": 937,
+                "mtp_accepted_total": 471
+              },
+              "wide": {
+                "5": {
+                  "rounds": 4,
+                  "drafts": 50,
+                  "accepted": 17
+                },
+                "6": {
+                  "rounds": 4,
+                  "drafts": 60,
+                  "accepted": 19
+                },
+                "7": {
+                  "rounds": 26,
+                  "drafts": 364,
+                  "accepted": 165
+                },
+                "8": {
+                  "rounds": 28,
+                  "drafts": 448,
+                  "accepted": 259
+                }
+              },
+              "input_hashes": [
+                "fa94ff0b1279c690",
+                "cab73cfabfec0fb8",
+                "3aa584dddda83b75",
+                "9a1cf4b23435a1a4",
+                "7a697dd4411fb286",
+                "0c0d6d5481b85735",
+                "3f6680fd12c6c250",
+                "e60f102c020dfed2"
+              ],
+              "output_hashes": [
+                "0e0d09939ce35491",
+                "02ffecbc2ac548e8",
+                "443feeeb1e66125b",
+                "8aaf3875b457a940",
+                "900f38aa8d21e26c",
+                "295519ac9807f2df",
+                "89d96b09917805d9",
+                "57dbd8816085fa9d"
+              ]
+            },
+            {
+              "name": "code-1-8",
+              "tps": 128.179,
+              "ttft": 0.018265,
+              "counters": {
+                "decode_rounds_total": 65,
+                "mtp_drafted_total": 740,
+                "mtp_accepted_total": 498
+              },
+              "wide": {
+                "5": {
+                  "rounds": 3,
+                  "drafts": 30,
+                  "accepted": 8
+                },
+                "7": {
+                  "rounds": 43,
+                  "drafts": 602,
+                  "accepted": 432
+                },
+                "8": {
+                  "rounds": 5,
+                  "drafts": 80,
+                  "accepted": 42
+                }
+              },
+              "input_hashes": [
+                "032ed52f97946e21",
+                "f4b1794b8a2b6d5d",
+                "d98070ba82c1bbd8",
+                "64b35da5cafcd09a",
+                "81e0c1ad103a4367",
+                "19f34baa0bb4fbfb",
+                "b625b1758f96d403",
+                "486bfa0086088eeb"
+              ],
+              "output_hashes": [
+                "b823613264f52e53",
+                "59b5b8399ef82626",
+                "be2616436037b6fe",
+                "1377d003a2544d45",
+                "5640dcb4a54e3379",
+                "3b1e012b582b851d",
+                "89f47f261f61141d",
+                "f9e9ff14b6cfb242"
+              ]
+            },
+            {
+              "name": "prose-1-8",
+              "tps": 139.921,
+              "ttft": 0.02026,
+              "counters": {
+                "decode_rounds_total": 69,
+                "mtp_drafted_total": 940,
+                "mtp_accepted_total": 518
+              },
+              "wide": {
+                "5": {
+                  "rounds": 2,
+                  "drafts": 30,
+                  "accepted": 14
+                },
+                "7": {
+                  "rounds": 1,
+                  "drafts": 14,
+                  "accepted": 9
+                },
+                "8": {
+                  "rounds": 55,
+                  "drafts": 880,
+                  "accepted": 485
+                }
+              },
+              "input_hashes": [
+                "ff214f108b869217",
+                "a4d2c804c2ee5bb7",
+                "23f4d5ea8c7e99ca",
+                "73714b0c9160e827",
+                "934a679431a6efb8",
+                "9fdf20ba15b2e152",
+                "b2b013192e1144cb",
+                "3bc584f03a1e6a2b"
+              ],
+              "output_hashes": [
+                "99e29886a0828105",
+                "41128e36ec2a924e",
+                "1ffadca932608b25",
+                "dee4b41e0e7fbba5",
+                "67b70e3dda148afc",
+                "8289ff97634ebccb",
+                "d5178146922aaf01",
+                "380cc9cf11631ee7"
+              ]
+            }
+          ]
+        },
+        "output_hash_matches": 0
+      }
+    ]
+  },
+  "prefill": [
+    {
+      "name": "cold-16384-0-1",
+      "n": 1,
+      "baseline": {
+        "engine_pf": 2424.4806248720006,
+        "ttft": 6.76117,
+        "last_first": 6.76117,
+        "cached": 0,
+        "prompt": 16384
+      },
+      "tuned": {
+        "engine_pf": 2420.8134400063364,
+        "ttft": 6.77031,
+        "last_first": 6.77031,
+        "cached": 0,
+        "prompt": 16384
+      },
+      "inputs": [
+        "9ee466168b8d8e88"
+      ],
+      "outputs": [
+        "080828b4a071513b"
+      ]
+    },
+    {
+      "name": "repeat-16384-0-1",
+      "n": 1,
+      "baseline": {
+        "engine_pf": 0.0,
+        "ttft": 0.00536,
+        "last_first": 0.00536,
+        "cached": 16384,
+        "prompt": 16384
+      },
+      "tuned": {
+        "engine_pf": 0.0,
+        "ttft": 0.00551,
+        "last_first": 0.00551,
+        "cached": 16384,
+        "prompt": 16384
+      },
+      "inputs": [
+        "9ee466168b8d8e88"
+      ],
+      "outputs": [
+        "080828b4a071513b"
+      ]
+    },
+    {
+      "name": "cold-16384-0-2",
+      "n": 2,
+      "baseline": {
+        "engine_pf": 2394.673605139894,
+        "ttft": 10.8070855,
+        "last_first": 13.75075,
+        "cached": 0,
+        "prompt": 32768
+      },
+      "tuned": {
+        "engine_pf": 2417.7437362817677,
+        "ttft": 10.1974385,
+        "last_first": 13.620597,
+        "cached": 0,
+        "prompt": 32768
+      },
+      "inputs": [
+        "fcb17e563af94ff8",
+        "d1eed99e8ac710df"
+      ],
+      "outputs": [
+        "080828b4a071513b",
+        "f146d0a77a7cddda"
+      ]
+    },
+    {
+      "name": "repeat-16384-0-2",
+      "n": 2,
+      "baseline": {
+        "engine_pf": 0.0,
+        "ttft": 0.0411655,
+        "last_first": 0.0758,
+        "cached": 32768,
+        "prompt": 32768
+      },
+      "tuned": {
+        "engine_pf": 0.0,
+        "ttft": 0.009735,
+        "last_first": 0.01191,
+        "cached": 32768,
+        "prompt": 32768
+      },
+      "inputs": [
+        "fcb17e563af94ff8",
+        "d1eed99e8ac710df"
+      ],
+      "outputs": [
+        "080828b4a071513b",
+        "f146d0a77a7cddda"
+      ]
+    },
+    {
+      "name": "cold-16384-0-4",
+      "n": 4,
+      "baseline": {
+        "engine_pf": 2413.1862719394635,
+        "ttft": 17.9408475,
+        "last_first": 27.356382,
+        "cached": 0,
+        "prompt": 65536
+      },
+      "tuned": {
+        "engine_pf": 2413.8124465224496,
+        "ttft": 17.0688415,
+        "last_first": 27.346028,
+        "cached": 0,
+        "prompt": 65536
+      },
+      "inputs": [
+        "d8b026bd2bdc3ee9",
+        "bc502c6d7a6777db",
+        "ebadeba225f9635e",
+        "9c3b11af3fdd0496"
+      ],
+      "outputs": [
+        "080828b4a071513b",
+        "f146d0a77a7cddda",
+        "aaa5fc78f01e5091",
+        "f836d39f55b32212"
+      ]
+    },
+    {
+      "name": "repeat-16384-0-4",
+      "n": 4,
+      "baseline": {
+        "engine_pf": 0.0,
+        "ttft": 0.10868249999999999,
+        "last_first": 0.214089,
+        "cached": 65536,
+        "prompt": 65536
+      },
+      "tuned": {
+        "engine_pf": 0.0,
+        "ttft": 0.01269,
+        "last_first": 0.018491,
+        "cached": 65536,
+        "prompt": 65536
+      },
+      "inputs": [
+        "d8b026bd2bdc3ee9",
+        "bc502c6d7a6777db",
+        "ebadeba225f9635e",
+        "9c3b11af3fdd0496"
+      ],
+      "outputs": [
+        "080828b4a071513b",
+        "f146d0a77a7cddda",
+        "aaa5fc78f01e5091",
+        "f836d39f55b32212"
+      ]
+    },
+    {
+      "name": "cold-81920-2-1",
+      "n": 1,
+      "baseline": {
+        "engine_pf": 2401.1384303788577,
+        "ttft": 34.12314,
+        "last_first": 34.12314,
+        "cached": 0,
+        "prompt": 81920
+      },
+      "tuned": {
+        "engine_pf": 2417.330726873231,
+        "ttft": 33.8935,
+        "last_first": 33.8935,
+        "cached": 0,
+        "prompt": 81920
+      },
+      "inputs": [
+        "180158a496012357"
+      ],
+      "outputs": [
+        "080828b4a071513b"
+      ]
+    },
+    {
+      "name": "repeat-81920-2-1",
+      "n": 1,
+      "baseline": {
+        "engine_pf": 0.0,
+        "ttft": 0.00982,
+        "last_first": 0.00982,
+        "cached": 81920,
+        "prompt": 81920
+      },
+      "tuned": {
+        "engine_pf": 0.0,
+        "ttft": 0.01145,
+        "last_first": 0.01145,
+        "cached": 81920,
+        "prompt": 81920
+      },
+      "inputs": [
+        "180158a496012357"
+      ],
+      "outputs": [
+        "080828b4a071513b"
+      ]
+    },
+    {
+      "name": "cold-81920-2-2",
+      "n": 2,
+      "baseline": {
+        "engine_pf": 2401.6160835806954,
+        "ttft": 52.49176,
+        "last_first": 68.28523,
+        "cached": 0,
+        "prompt": 163840
+      },
+      "tuned": {
+        "engine_pf": 2411.064443011077,
+        "ttft": 51.418289,
+        "last_first": 68.0203,
+        "cached": 0,
+        "prompt": 163840
+      },
+      "inputs": [
+        "2e6e1824f505b358",
+        "3146bfae72f2fc48"
+      ],
+      "outputs": [
+        "080828b4a071513b",
+        "f146d0a77a7cddda"
+      ]
+    },
+    {
+      "name": "repeat-81920-2-2",
+      "n": 2,
+      "baseline": {
+        "engine_pf": 0.0,
+        "ttft": 0.043040999999999996,
+        "last_first": 0.075682,
+        "cached": 163840,
+        "prompt": 163840
+      },
+      "tuned": {
+        "engine_pf": 0.0,
+        "ttft": 0.012538,
+        "last_first": 0.014336,
+        "cached": 163840,
+        "prompt": 163840
+      },
+      "inputs": [
+        "2e6e1824f505b358",
+        "3146bfae72f2fc48"
+      ],
+      "outputs": [
+        "080828b4a071513b",
+        "f146d0a77a7cddda"
+      ]
+    },
+    {
+      "name": "cold-81920-2-4",
+      "n": 4,
+      "baseline": {
+        "engine_pf": 2386.385565478486,
+        "ttft": 92.0744955,
+        "last_first": 137.511255,
+        "cached": 0,
+        "prompt": 327680
+      },
+      "tuned": {
+        "engine_pf": 2416.2879160429616,
+        "ttft": 90.7815055,
+        "last_first": 135.817612,
+        "cached": 0,
+        "prompt": 327680
+      },
+      "inputs": [
+        "26f09af63dfd0e8b",
+        "0df7947d5ef3958c",
+        "d013aedb390cbb79",
+        "2b157f85ffaf6db9"
+      ],
+      "outputs": [
+        "080828b4a071513b",
+        "f146d0a77a7cddda",
+        "aaa5fc78f01e5091",
+        "f836d39f55b32212"
+      ]
+    },
+    {
+      "name": "repeat-81920-2-4",
+      "n": 4,
+      "baseline": {
+        "engine_pf": 0.0,
+        "ttft": 0.1698055,
+        "last_first": 0.331328,
+        "cached": 327680,
+        "prompt": 327680
+      },
+      "tuned": {
+        "engine_pf": 0.0,
+        "ttft": 0.0815145,
+        "last_first": 0.087181,
+        "cached": 327680,
+        "prompt": 327680
+      },
+      "inputs": [
+        "26f09af63dfd0e8b",
+        "0df7947d5ef3958c",
+        "d013aedb390cbb79",
+        "2b157f85ffaf6db9"
+      ],
+      "outputs": [
+        "080828b4a071513b",
+        "f146d0a77a7cddda",
+        "aaa5fc78f01e5091",
+        "f836d39f55b32212"
+      ]
+    }
+  ],
+  "min_available_gib": [
+    6.653,
+    7.201
+  ]
+}

@@ -75,7 +75,7 @@ cp local.sh.example local.sh
 ${EDITOR:-vi} local.sh
 ```
 
-For the benchmarked eight-session setup, follow the [vision prerequisites](vision/README.md) and set `Q45_VISION=1`, `Q45_SLOTS=8`, `Q45_CONTEXT=524288`, `Q45_CACHE_MIB=2048` and `Q45_CHUNK=6144` in `local.sh` before preparation. The default remains four 1M sessions.
+For the v0.6.0 eight-session baseline, follow the [vision prerequisites](vision/README.md) and set `Q45_VISION=1`, `Q45_SLOTS=8`, `Q45_CONTEXT=524288`, `Q45_CACHE_MIB=2048` and `Q45_CHUNK=6144` in `local.sh` before preparation. The default remains four 1M sessions. See the [eight-slot experiment](benchmarks/q45-eight/adaptive.md) for the larger chunk size, idle-cache behavior and decode measurements.
 
 Set `WORKER`, `HEAD_IP`, both interfaces, both HCA lists and the GID index to match the direct link. Keep secrets out of `local.sh` because it is copied to the worker. Authenticate with the HF CLI on the head if needed.
 
@@ -111,7 +111,7 @@ curl -fsS "$base/v1/chat/completions" \
 | Stop both ranks | `./stop.sh` |
 | Restart | `./stop.sh && ./start.sh` |
 
-Q45 reuses live prefixes and can copy checkpoints between sessions. The fixed sharded layout has no extra idle history banks or disk persistence. Restarting clears the cache. If a rank stops unexpectedly, check `logs/guard.log` on each host.
+Q45 reuses live prefixes and can copy checkpoints between sessions. By default, restarting clears the cache. The eight-slot build supports [optional RAM banks, adaptive drafts and larger chunks](q45/README.md#eight-slot-tuning). Disk persistence is a separate opt-in setting. If a rank stops unexpectedly, check `logs/guard.log` on each host.
 
 ## Upgrades and P25
 

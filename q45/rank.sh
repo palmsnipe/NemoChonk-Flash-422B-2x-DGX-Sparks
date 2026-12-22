@@ -44,7 +44,7 @@ check|run)
         API_HOST=127.0.0.1
         PORT=18888
     fi
-    ./runtime/plan "$model" "$model/manifest.json" "$rank" "$PARALLEL" "$Q45_PERSIST" 2>logs/plan
+    ./runtime/plan "$model" "$model/manifest.json" "$rank" "$PARALLEL" "$Q45_IDLE" 2>logs/plan
     need=$(awk -v c="$Q45_CHUNK" -v m="$Q45_CACHE_MIB" -v ctx="$CONTEXT" '$1==ctx && $2==c && $3==m {print $4}' logs/plan)
     free=$(awk '/^MemAvailable:/{print $2}' /proc/meminfo)
     [[ $need =~ ^[0-9]+$ && $free =~ ^[0-9]+$ ]]
@@ -81,7 +81,7 @@ check|run)
     fi
     ./memguard.sh start "$name" "$MEMGUARD_GIB" "$PWD/logs/guard.log" "$pidfile" 4 "$MEMGUARD_HARD_GIB"
     docker run -d --name "$name" --label "nemochonk.recipe=$PWD" \
-      --label "nemochonk.persist=$Q45_PERSIST" -e Q45_PERSIST "${volumes[@]}" \
+      --label "nemochonk.persist=$Q45_PERSIST" -e Q45_IDLE -e Q45_DYNAMIC -e Q45_PERSIST "${volumes[@]}" \
       --network host --gpus all --device /dev/infiniband --cap-add IPC_LOCK \
       --ulimit memlock=-1 --ulimit stack=67108864 --user "$(id -u):$(id -g)" \
       --read-only --tmpfs /tmp:rw,size=256m --shm-size 512m -e HOME=/tmp \

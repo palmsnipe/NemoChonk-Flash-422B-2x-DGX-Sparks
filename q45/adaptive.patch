@@ -1,0 +1,772 @@
+--- a/scheduler.zig
++++ b/scheduler.zig
+@@ -17,6 +17,8 @@
+     mu: std.Io.Mutex = .init,
+     cond: std.Io.Condition = .init,
+     prediction: Prediction = .{},
++    acc_hits_ema: f32 = 2.1,
++    acc_trials_ema: f32 = 3.0,
+     speed_policy: bool = false,
+     speed: @import("speed-policy.zig").Policy = .{},
+     prompt_ids: []const u32,
+@@ -431,7 +433,10 @@
+         _ = self.eng.cuda.cuCtxSetCurrent(self.eng.cuda.ctx);
+         while (true) {
+             // 1. Admit pending requests into free slots and run batched prefill.
+-            while (self.nextPrefill()) |req| {
++            // v1.1 drains ready prompts together. Only coalesce exact hits,
++            // with a one-wave bound, so a cold prompt cannot stall active decode.
++            var replayed: usize = 0;
++            while (if (replayed == 0) self.nextPrefill() else self.nextReplay()) |req| {
+                 const t0 = std.Io.Clock.awake.now(self.io);
+                 if (self.eng.kv_pool.enabled and req.prefill_offset == req.prefix_matched) {
+                     const need_min = @min(@as(usize, self.eng.max_seq), req.prompt_ids.len + 1);
+@@ -502,7 +507,11 @@
+                     self.prefill_at = t1.nanoseconds;
+                     self.deliverLocked(req, &.{first_tok}, true, t1.nanoseconds);
+                 }
+-                if (self.eng.interleave) break;
++                if (self.eng.interleave) {
++                    if (!self.eng.prefix.idle_cache or start != end) break;
++                    replayed += 1;
++                    if (replayed >= self.active.len) break;
++                }
+             }
+ 
+             // 2. Gather all active decoding slots.
+@@ -574,6 +583,7 @@
+ 
+             var shared_depth = self.eng.sharedDepth(B);
+             for (reqs[0..B]) |r| shared_depth = @min(shared_depth, r.shared_limit, r.outputBudget(@intCast(@min(self.eng.max_seq, self.eng.kvSlotCap(r.slot)))) -| 1);
++            if (shared_depth > 2) shared_depth = chooseDynamicDepth(reqs[0..B], shared_depth, false);
+             const eligible = shared_depth != 0 and sharedEligible(reqs[0..B], self.eng.max_seq, shared_depth, self.sampled_topp_spec);
+             const adapt = self.eng.adaptive_shared and eligible;
+             if (adapt) policy.select(reqs[0..B]);
+@@ -609,6 +619,7 @@
+                 self.drafted_total += B * shared_depth;
+                 if (adapt) policy.speculative(counts[0..B], shared_depth, @intCast(@max(t1.nanoseconds - t0.nanoseconds, 1)));
+                 for (0..B) |i| {
++                    observeAcceptance(reqs[i], shared_depth, counts[i] - 1);
+                     self.accepted_total += counts[i] - 1;
+                     self.deliverLocked(reqs[i], outputs[i][0..counts[i]], false, t1.nanoseconds);
+                 }
+@@ -646,6 +657,66 @@
+             self.decode_rounds_total += 1;
+             for (0..B) |i| self.deliverLocked(reqs[i], out_toks[i..][0..1], false, tp_e.nanoseconds);
+         }
++    }
++
++    fn dynamicDepthEnabled() bool {
++        if (std.c.getenv("TF_M5_DYNAMIC_DEPTH")) |raw| {
++            if (std.mem.eql(u8, std.mem.span(raw), "0")) return false;
++        }
++        return true;
++    }
++
++    fn observeAcceptance(r: *ReqState, drafted: usize, accepted: usize) void {
++        if (drafted == 0) return;
++        const trials: f32 = @floatFromInt(@min(accepted + 1, drafted));
++        const hits: f32 = @floatFromInt(accepted);
++        r.acc_hits_ema = r.acc_hits_ema * 0.85 + hits;
++        r.acc_trials_ema = r.acc_trials_ema * 0.85 + trials;
++    }
++
++    fn reqAcceptProb(r: *const ReqState) f32 {
++        if (r.acc_trials_ema <= 1e-4) return 0.70;
++        return std.math.clamp(r.acc_hits_ema / r.acc_trials_ema, 0.05, 0.96);
++    }
++
++    // Adapted from Alexbob0 v1.1 (2331872). Wider batches use the measured eight-slot policy.
++    // Q56c: Choose depth d in [2..cap] maximizing expected tokens / round_ms(B, d).
++    // Latency model calibrated directly from Q48 6,814-round measurements on 2x GB10.
++    pub fn chooseDynamicDepth(reqs: []const *ReqState, cap: usize, sampled_c1: bool) usize {
++        if (cap <= 2 or reqs.len > 4 or !dynamicDepthEnabled()) return cap;
++        const B = reqs.len;
++        const times: [5]f32 = if (sampled_c1)
++            .{ 0.0, 48.0, 54.0, 61.0, 68.5 }
++        else switch (B) {
++            2 => .{ 0.0, 60.0, 67.0, 75.0, 83.0 },
++            3 => .{ 0.0, 70.0, 77.8, 87.5, 97.5 },
++            else => .{ 0.0, 76.0, 85.4, 99.3, 114.0 },
++        };
++        // Q58: At B=2, d=2->d=3 costs only +7.1 ms (+10.8%) and correlated text makes d=3 beat d=2 even on prose.
++        const lo: usize = if (B == 2 and !sampled_c1) @min(@as(usize, 3), cap) else 2;
++        const hi: usize = @min(cap, 4);
++        var best_d: usize = lo;
++        var best_rate: f32 = -1.0;
++        var d: usize = lo;
++        while (d <= hi) : (d += 1) {
++            var exp_toks: f32 = 0.0;
++            for (reqs) |r| {
++                const p = reqAcceptProb(r);
++                var pow: f32 = 1.0;
++                var sum: f32 = 1.0;
++                for (0..d) |_| {
++                    pow *= p;
++                    sum += pow;
++                }
++                exp_toks += sum;
++            }
++            const rate = exp_toks / times[d];
++            if (rate > best_rate) {
++                best_rate = rate;
++                best_d = d;
++            }
++        }
++        return best_d;
+     }
+ 
+     pub fn sampledSpecEligible(self: *const Scheduler, temperature: f32, top_p: f32, budget: usize) bool {
+@@ -846,8 +917,12 @@
+             drafted = engine_mod.MTP_DEPTH;
+             @memcpy(out[0..count], rows[0][0..count]);
+         } else {
+-            drafted = engine_mod.MTP_DEPTH;
+-            try self.eng.forwardMtpSampled(slot, tid, pos, r.temperature, r.top_p, r.min_p, &r.rng, out[0..engine_mod.VERIFY_K], &count);
++            const s_cap = @min(engine_mod.MTP_DEPTH, r.shared_limit, budget -| 1);
++            if (s_cap == 0) return false;
++            const s_depth = chooseDynamicDepth(&.{r}, s_cap, true);
++            drafted = s_depth;
++            try self.eng.forwardMtpSampled(slot, tid, pos, r.temperature, r.top_p, r.min_p, &r.rng, s_depth, out[0..engine_mod.VERIFY_K], &count);
++            observeAcceptance(r, drafted, count - 1);
+         }
+         const end = std.Io.Clock.awake.now(self.io);
+         self.mu.lockUncancelable(self.io);
+@@ -914,6 +989,21 @@
+         }
+         self.active[r.slot] = null;
+         r.markDone("cancelled", false);
++    }
++
++    fn nextReplay(self: *Scheduler) ?*ReqState {
++        self.mu.lockUncancelable(self.io);
++        defer self.mu.unlock(self.io);
++        if (self.stop_flag) return null;
++        _ = self.admitOne();
++        for (self.active) |maybe| {
++            const r = maybe orelse continue;
++            if (r.decode_start_ns != 0 or r.prompt_ids.len == 0 or
++                r.prefix_matched != r.prompt_ids.len or r.prefill_offset != r.prefix_matched) continue;
++            if (!r.isCancelled(true)) return r;
++            self.cancelLocked(r);
++        }
++        return null;
+     }
+ 
+     fn nextPrefill(self: *Scheduler) ?*ReqState {
+@@ -1652,3 +1742,72 @@
+     try sched.submit(&req);
+     try t.expectError(error.SchedulerBusy, sched.checkpointIdle());
+ }
++
++test "Q56c dynamic depth selects d=2 for prose, d=3 for medium code, d=4 for JSON at B=4" {
++    var rs: [4]ReqState = undefined;
++    var ptrs: [4]*ReqState = undefined;
++    for (&rs, 0..) |*r, i| {
++        r.* = .{ .a = std.testing.allocator, .io = std.testing.io, .prompt_ids = &.{}, .max_tokens = 128, .temperature = 0, .top_p = 1, .rng = std.Random.DefaultPrng.init(1) };
++        ptrs[i] = r;
++    }
++    // Prose p=0.50 -> d=2 wins!
++    for (&rs) |*r| {
++        r.acc_hits_ema = 5.0;
++        r.acc_trials_ema = 10.0;
++    }
++    try std.testing.expectEqual(@as(usize, 2), Scheduler.chooseDynamicDepth(&ptrs, 4, false));
++    // Easy Python p=0.74 -> d=3 wins!
++    for (&rs) |*r| {
++        r.acc_hits_ema = 7.4;
++        r.acc_trials_ema = 10.0;
++    }
++    try std.testing.expectEqual(@as(usize, 3), Scheduler.chooseDynamicDepth(&ptrs, 4, false));
++    // JSON p=0.88 -> d=4 wins!
++    for (&rs) |*r| {
++        r.acc_hits_ema = 8.8;
++        r.acc_trials_ema = 10.0;
++    }
++    try std.testing.expectEqual(@as(usize, 4), Scheduler.chooseDynamicDepth(&ptrs, 4, false));
++    // C1 sampled prose p=0.45 -> d=2 wins over fixed d=4!
++    rs[0].acc_hits_ema = 4.5;
++    rs[0].acc_trials_ema = 10.0;
++    try std.testing.expectEqual(@as(usize, 2), Scheduler.chooseDynamicDepth(ptrs[0..1], 4, true));
++    // Q58: B=2 prose keeps d=3, B=2 JSON unlocks d=4!
++    rs[0].acc_hits_ema = 5.0;
++    rs[0].acc_trials_ema = 10.0;
++    rs[1].acc_hits_ema = 5.0;
++    rs[1].acc_trials_ema = 10.0;
++    try std.testing.expectEqual(@as(usize, 3), Scheduler.chooseDynamicDepth(ptrs[0..2], 4, false));
++    rs[0].acc_hits_ema = 8.8;
++    rs[1].acc_hits_ema = 8.8;
++    try std.testing.expectEqual(@as(usize, 4), Scheduler.chooseDynamicDepth(ptrs[0..2], 4, false));
++
++    const wide = [_]*ReqState{ &rs[0], &rs[1], &rs[2], &rs[3], &rs[0] };
++    try std.testing.expectEqual(@as(usize, 3), Scheduler.chooseDynamicDepth(&wide, 3, false));
++    try std.testing.expectEqual(@as(usize, 1), Scheduler.chooseDynamicDepth(&ptrs, 1, false));
++    try std.testing.expectEqual(@as(usize, 0), Scheduler.chooseDynamicDepth(&ptrs, 0, false));
++}
++
++test "idle replay burst admits exact hits and leaves cold inputs for normal scheduling" {
++    const a = std.testing.allocator;
++    var eng: engine_mod.Engine = undefined;
++    eng.num_slots = 2;
++    eng.interleave = true;
++    eng.kv_pool = try kv_pool_mod.KvPool.init(false, 524288, 2);
++    var slots = [_]prefix_mod.SlotPrefix{ .{ .snap_valid = true }, .{} };
++    eng.prefix = .{ .slots = &slots, .idle_cache = true, .exact_prompt = true };
++    const ids = [_]u32{ 11, 22, 33 };
++    try slots[0].snap_tokens.appendSlice(a, &ids);
++    defer slots[0].snap_tokens.deinit(a);
++    var sched = try Scheduler.init(a, std.testing.io, &eng);
++    defer sched.deinit();
++    var hit = ReqState{ .a = a, .io = std.testing.io, .prompt_ids = &ids, .max_tokens = 10, .temperature = 0, .top_p = 1, .rng = std.Random.DefaultPrng.init(42) };
++    var miss = hit;
++    miss.prompt_ids = &.{ 11, 22, 33, 44 };
++    try sched.submit(&hit);
++    try sched.submit(&miss);
++    try std.testing.expect(sched.nextReplay().? == &hit);
++    hit.decode_start_ns = 1;
++    try std.testing.expect(sched.nextReplay() == null);
++    try std.testing.expect(sched.nextPrefill().? == &miss);
++}
+--- a/cuda_engine.zig
++++ b/cuda_engine.zig
+@@ -480,7 +480,7 @@
+         const cubin = try std.Io.Dir.cwd().readFileAlloc(io, cubin_path, a, .limited(16 << 20));
+         defer a.free(cubin);
+         // Reject different sampler builds before either rank captures its graphs.
+-        const cubin_hash_lo = std.hash.Wyhash.hash(std.hash.Wyhash.hash(0, cubin), @embedFile("sampling.cubin"));
++        const cubin_hash_lo = std.hash.Wyhash.hash(std.hash.Wyhash.hash(0x51353801, cubin), @embedFile("sampling.cubin"));
+ 
+         const effective_fp8 = ar_fp8 != 0 and comm.supportsP2p();
+         const startup = try envChoice("TF_M5_VALIDATE_STARTUP", 0);
+@@ -1079,7 +1079,7 @@
+         self.prefill_skip_dsa_topk = short;
+         defer self.prefill_skip_dsa_topk = false;
+         try cuda_api.check(self.cuda.cuStreamBeginCapture_v2(self.stream, 0));
+-        if (greedy or self.num_slots == 8) try mtp_mod.recordSharedChain(self, ns, depth, greedy);
++        if (greedy or (ns > 1 and self.num_slots == 8)) try mtp_mod.recordSharedChain(self, ns, depth, greedy);
+         try self.recordBatch(@intCast(ns), @intCast(depth + 1), true, true, greedy);
+         var graph: cuda_api.CUgraph = undefined;
+         try cuda_api.check(self.cuda.cuStreamEndCapture(self.stream, &graph));
+@@ -1157,13 +1157,23 @@
+             if (self.short_decode and self.dsa_indexer_enabled)
+                 self.copy_targets[n - 1][1] = try self.captureCopy(n, k, true);
+         }
++        // C1 already ran the sampled draft. Capture only verification here.
++        if (self.num_slots == 8 and self.shared_mtp_cap == 4) {
++            for (2..MTP_DEPTH) |depth| {
++                self.shared_target_graphs[0][depth - 1][1] = try self.captureSharedTarget(1, depth, false, false);
++                if (self.short_decode and self.dsa_indexer_enabled)
++                    self.shared_short_graphs[0][depth - 1][1] = try self.captureSharedTarget(1, depth, false, true);
++            }
++        }
+         if (self.shared_mtp_cap != 0) {
+             for (2..@min(@as(usize, self.num_slots), MAX_VERIFY_SEQS) + 1) |ns| {
+                 const cap = mtp_mod.sharedDepth(ns, self.shared_mtp_cap);
+                 for (1..cap + 1) |depth| {
+-                    // Bound resident graphs to the original budget. Capture the
+-                    // steady depth for each width. Short tails can run eagerly.
+-                    if (self.num_slots == 8 and depth != cap) continue;
++                    // Q58 tunes widths 2..4 only. Keep the single steady graph
++                    // per mode at 5..8 and run rare short tails eagerly.
++                    const dynamic = self.shared_mtp_cap == 4 and ns <= 4;
++                    if (self.num_slots == 8 and depth != cap and
++                        (!dynamic or depth < (if (ns == 2) @as(usize, 3) else 2))) continue;
+                     for (0..2) |i| {
+                         self.shared_target_graphs[ns - 1][depth - 1][i] = try self.captureSharedTarget(ns, depth, i == 0, false);
+                         if (self.short_decode and self.dsa_indexer_enabled)
+@@ -2668,15 +2678,18 @@
+         top_p: f32,
+         min_p: f32,
+         rng: *std.Random.DefaultPrng,
++        depth: usize,
+         out_tokens: *[VERIFY_K]u32,
+         out_count: *usize,
+     ) !void {
++        if (depth == 0 or depth > MTP_DEPTH) return error.InvalidDraft;
++        const eff_depth = depth;
+         const base_seed = rng.random().int(u64);
+         const seeds = deriveVerifySeeds(base_seed);
+         if (self.tp.isDistributed() and self.tp.rank == 0) {
+             try self.comm.sendCtrl(.{
+                 .op = @backingInt(tp_comm.CtrlOp.mtp_sampled),
+-                .flags = 0,
++                .flags = @intCast(eff_depth),
+                 .slot = slot,
+                 .count = @intCast(cur_token),
+                 .start_pos = @intCast(pos),
+@@ -2686,7 +2699,7 @@
+                 .seed0 = base_seed,
+             }, &.{});
+         }
+-        try self.execMtpSampled(slot, cur_token, pos, temp, top_p, min_p, seeds, out_tokens, out_count);
++        try self.execMtpSampled(slot, cur_token, pos, temp, top_p, min_p, seeds, eff_depth, out_tokens, out_count);
+     }
+ 
+     fn execMtpSampled(
+@@ -2698,10 +2711,11 @@
+         top_p: f32,
+         min_p: f32,
+         seeds: [VERIFY_K]u64,
++        depth: usize,
+         out_tokens: *[VERIFY_K]u32,
+         out_count: *usize,
+     ) !void {
+-        try mtp_mod.forwardMtpSampledWithSeeds(self, slot, cur_token, pos, temp, top_p, min_p, seeds, out_tokens, out_count);
++        try mtp_mod.forwardMtpSampledWithSeeds(self, slot, cur_token, pos, temp, top_p, min_p, seeds, depth, out_tokens, out_count);
+         const sl: usize = @intCast(slot);
+         self.prefix.appendLiveToken(self.a, sl, @intCast(cur_token));
+         for (0..out_count.* - 1) |k| {
+@@ -3048,6 +3062,8 @@
+                     var out_toks: [VERIFY_K]u32 = undefined;
+                     var out_cnt: usize = 0;
+                     const seeds = deriveVerifySeeds(hdr.seed0);
++                    if (hdr.flags == 0 or hdr.flags > MTP_DEPTH) return error.InvalidDraft;
++                    const depth: usize = hdr.flags;
+                     try self.execMtpSampled(
+                         hdr.slot,
+                         @intCast(hdr.count),
+@@ -3056,6 +3072,7 @@
+                         hdr.top_p,
+                         hdr.min_p,
+                         seeds,
++                        depth,
+                         &out_toks,
+                         &out_cnt,
+                     );
+--- a/cuda_mtp.zig
++++ b/cuda_mtp.zig
+@@ -1693,9 +1693,12 @@
+     top_p: f32,
+     min_p: f32,
+     seeds: [VERIFY_K]u64,
++    depth_in: usize,
+     out_tokens: *[VERIFY_K]u32,
+     out_count: *usize,
+ ) !void {
++    const depth: usize = if (depth_in == 0 or depth_in > MTP_DEPTH) MTP_DEPTH else depth_in;
++    const vk: usize = depth + 1;
+     const sl: usize = @intCast(slot);
+     const dim_bytes: usize = self.cfg.dim * 2;
+     const vocab: usize = self.cfg.vocab_size;
+@@ -1709,25 +1712,26 @@
+     var v_slots: [VERIFY_K]i32 = @splat(slot);
+     var v_pos: [VERIFY_K]i32 = undefined;
+     v_tids[0] = cur_token;
+-    for (0..VERIFY_K) |k| v_pos[k] = pos + @as(i32, @intCast(k));
++    for (0..vk) |k| v_pos[k] = pos + @as(i32, @intCast(k));
+ 
+     try self.uploadMtpSlotIds(&sl_arr);
+     try self.cuda.htodAsync(self.mtp.d_mtp_tids, std.mem.sliceAsBytes(&ct_arr), self.stream);
+     try self.cuda.htodAsync(self.mtp.d_mtp_pos, std.mem.sliceAsBytes(&step_pos), self.stream);
+     try self.cuda.htodAsync(self.d_seq_slots, std.mem.sliceAsBytes(&sl_arr), self.stream);
+-    try self.cuda.htodAsync(self.d_token_ids, std.mem.sliceAsBytes(&v_tids), self.stream);
+-    try self.uploadSlotIds(&v_slots);
+-    try self.cuda.htodAsync(self.d_positions, std.mem.sliceAsBytes(&v_pos), self.stream);
+-
+-    self.prefill_skip_dsa_topk = self.short_decode and pos + @as(i32, VERIFY_K - 1) < self.cfg.dsa.topk;
++    try self.cuda.htodAsync(self.d_token_ids, std.mem.sliceAsBytes(v_tids[0..vk]), self.stream);
++    try self.uploadSlotIds(v_slots[0..vk]);
++    try self.cuda.htodAsync(self.d_positions, std.mem.sliceAsBytes(v_pos[0..vk]), self.stream);
++
++    const use_short = self.short_decode and pos + @as(i32, @intCast(depth)) < self.cfg.dsa.topk;
++    self.prefill_skip_dsa_topk = use_short;
+     defer self.prefill_skip_dsa_topk = false;
+-    // 1. Draft tokens on GPU with sampled logits saved in mtp.draft_logits[0..2].
++    // 1. Draft `depth` tokens on GPU with sampled logits saved in mtp.draft_logits[0..depth-1].
+     const t_arr = [_]f32{temp};
+     const tp_arr = [_]f32{top_p};
+     const mp_arr = [_]f32{min_p};
+     var sd_arrs: [MTP_DEPTH][1]u64 = undefined;
+-    for (0..MTP_DEPTH) |d| sd_arrs[d] = .{seeds[d]};
+-    for (0..MTP_DEPTH) |d| {
++    for (0..depth) |d| sd_arrs[d] = .{seeds[d]};
++    for (0..depth) |d| {
+         const h_in = if (d % 2 == 0) self.mtp.h_cur else self.mtp.h_next;
+         const h_out = if (d % 2 == 0) self.mtp.h_next else self.mtp.h_cur;
+         try recordMtpLayer(self, h_in, h_out, 1, false);
+@@ -1745,18 +1749,22 @@
+         var pad = self.mtp.d_all_drafts;
+         var pS: i32 = 1;
+         var pst: i32 = @intCast(d);
+-        var pvk: i32 = @intCast(VERIFY_K);
++        var pvk: i32 = @intCast(vk);
+         var args = [_]?*anyopaque{ &pdo, &pmt, &pmp, &pvt, &pad, &pS, &pst, &pvk };
+         try self.cuda.launchOn(self.stream, self.k.mtp_advance_step, .{ 1, 1, 1 }, .{ 32, 1, 1 }, 0, &args);
+     }
+ 
+-    // 2. Run 4-token base verify (CUDA Graph when captured, else eager) writing full logits_buf[0..3].
+-    const use_short = self.short_decode and pos + @as(i32, VERIFY_K - 1) < self.cfg.dsa.topk;
+-    const sampled = if (use_short and self.sampled_short != null) self.sampled_short else self.verify_sampled_graph;
+-    if (sampled) |sg| {
++    // 2. Run (depth+1)-token base verify (pre-captured CUDA Graph for depth=1..MTP_DEPTH).
++    const sampled_g = if (depth == MTP_DEPTH)
++        (if (use_short and self.sampled_short != null) self.sampled_short else self.verify_sampled_graph)
++    else if (use_short and self.shared_short_graphs[0][depth - 1][1] != null)
++        self.shared_short_graphs[0][depth - 1][1]
++    else
++        self.shared_target_graphs[0][depth - 1][1];
++    if (sampled_g) |sg| {
+         try cuda_api.check(self.cuda.cuGraphLaunch(sg, self.stream));
+     } else {
+-        try self.runVerifyStepEager(1, false);
++        try self.recordBatch(1, @intCast(vk), true, true, false);
+     }
+ 
+     // Exact independent rejection decisions and a single read of the token IDs.
+@@ -1765,25 +1773,25 @@
+     opts.top_ps[0] = top_p;
+     opts.min_ps[0] = min_p;
+     opts.seeds[0] = seeds[MTP_DEPTH];
+-    try launchParallelSampler(self, 0, 1, MTP_DEPTH, self.mtp.d_all_drafts, &opts);
+-    var h_toks: [VERIFY_K]i32 = undefined;
+-    try self.cuda.dtohAsync(std.mem.sliceAsBytes(&h_toks), self.mtp.d_sample_out, self.stream);
++    try launchParallelSampler(self, 0, 1, depth, self.mtp.d_all_drafts, &opts);
++    var h_toks: [VERIFY_K]i32 = @splat(0);
++    try self.cuda.dtohAsync(std.mem.sliceAsBytes(h_toks[0..vk]), self.mtp.d_sample_out, self.stream);
+     try self.cuda.syncStream(self.stream);
+-    var h_nacc = finalizeSampler(&h_toks);
++    var h_nacc = finalizeSampler(h_toks[0..vk]);
+     try self.comm.checkRoceHealth();
+     try self.comm.confirmRoce();
+ 
+     // Authoritative Rank 0 decision broadcast guarantees identical rollback and MTP catch-up on both ranks.
+     if (self.tp.isDistributed()) {
+-        try self.comm.broadcastDecision(std.mem.sliceAsBytes(&h_toks));
++        try self.comm.broadcastDecision(std.mem.sliceAsBytes(h_toks[0..vk]));
+         try self.comm.broadcastDecision(std.mem.asBytes(&h_nacc));
+     }
+ 
+-    const n_acc: usize = @intCast(@max(0, @min(h_nacc, @as(i32, @intCast(MTP_DEPTH)))));
++    const n_acc: usize = @intCast(@max(0, @min(h_nacc, @as(i32, @intCast(depth)))));
+     for (0..n_acc + 1) |k| out_tokens[k] = @intCast(h_toks[k]);
+     out_count.* = n_acc + 1;
+ 
+-    try rollbackSlot(self, sl, 0, n_acc);
++    try rollbackSlotSteps(self, sl, 0, n_acc, vk);
+     try self.cuda.dtodAsync(self.mtp.slot_base_h + sl * dim_bytes, self.mtp.verify_base_h + n_acc * dim_bytes, dim_bytes, self.stream);
+     if (n_acc > 0) {
+         var r_tids: [MTP_DEPTH]i32 = undefined;
+--- a/astra.zig
++++ b/astra.zig
+@@ -51,6 +51,7 @@
+ pub fn largeBucket(b: i32) i32 {
+     if (b <= 4096) return 4096;
+     if (b <= 6144) return 6144;
++    if (b <= 7168) return 7168;
+     if (b <= 8192) return 8192;
+     if (b <= 10240) return 10240;
+     return 12288;
+--- a/retire.zig
++++ b/retire.zig
+@@ -60,7 +60,13 @@
+     checksum: u64 = 0,
+ };
+ 
++// Charge the extra prefill scratch to the two *displaced* prefix banks.
++pub fn bankLimit(chunk: usize) usize {
++    return if (chunk == 7168) 24576 else limit;
++}
++
+ pub const Layout = struct {
++    tokens: usize = limit,
+     kv_rows: usize,
+     hd: usize,
+     idx: usize,
+@@ -69,13 +75,13 @@
+         return self.hd * 2 + self.idx + 12;
+     }
+     pub fn keyBytes(self: Layout) usize {
+-        return self.kv_rows * self.width() * limit;
++        return self.kv_rows * self.width() * self.tokens;
+     }
+     pub fn stride(self: Layout) usize {
+         return self.keyBytes() + points * self.state;
+     }
+     pub fn scratch(self: Layout) usize {
+-        return @max((points - 1) * self.state, limit * @max(self.hd, self.idx, 4));
++        return @max((points - 1) * self.state, self.tokens * @max(self.hd, self.idx, 4));
+     }
+     pub fn total(self: Layout) usize {
+         return self.stride() * banks + self.scratch();
+@@ -123,8 +129,12 @@
+ };
+ 
+ fn bestMarks(sp: *const pref.SlotPrefix) [points]usize {
++    return marksWithin(sp, limit);
++}
++
++fn marksWithin(sp: *const pref.SlotPrefix, capacity: usize) [points]usize {
+     const len = sp.snap_tokens.items.len;
+-    if (!sp.snap_valid or len < minimum or len > limit) return @splat(0);
++    if (!sp.snap_valid or len < minimum or len > capacity) return @splat(0);
+     // Gateway-local image IDs must never be treated as durable vocabulary IDs.
+     for (sp.snap_tokens.items) |token| if (token >= 0x40000000) return @splat(0);
+     var out = [_]usize{ len, 0, 0 };
+@@ -284,7 +294,7 @@
+         _ = dir;
+         const e = &cache.entries[bank_idx];
+         const n_tok = e.tokens.items.len;
+-        if (n_tok < minimum or n_tok > limit) return true;
++        if (n_tok < minimum or n_tok > cache.layout.tokens) return true;
+         const tag0 = pref.prefixTag(e.tokens.items, n_tok);
+         _ = pthread_mutex_lock(&cache.disk_mu);
+         if (cache.findDiskByTag(tag0)) |di| {
+@@ -386,7 +396,7 @@
+         if (ok) ok = writeExact(f, std.mem.sliceAsBytes(job.tokens));
+ 
+         const bank_base = cache.device + job.bank_idx * l.stride();
+-        const pool_stride = l.width() * limit;
++        const pool_stride = l.width() * l.tokens;
+         const widths = [_]usize{ l.hd, 4, l.hd, 4, l.idx, 4 };
+         for (0..l.kv_rows) |pi| {
+             if (!ok) break;
+@@ -409,7 +419,7 @@
+                     ok = writeExact(f, host[0..chunk]);
+                     off += chunk;
+                 }
+-                src += w * limit;
++                src += w * l.tokens;
+             }
+         }
+         const state_base = bank_base + l.keyBytes();
+@@ -578,6 +588,7 @@
+             eng.num_slots != 8 or eng.max_seq != 524288 or shared_ok or !eng.kv_shard or !eng.dsa_indexer_enabled or
+             eng.cfg.head_dim != 256 or eng.cfg.dsa.head_dim != 128) return error.BadIdleCacheConfig;
+         const l = Layout{
++            .tokens = bankLimit(eng.prefill_chunk),
+             .kv_rows = @import("tp_plan.zig").localPools(eng.kv_shard, eng.tp.rank, eng.mqa_pools.len) + 1,
+             .hd = eng.cfg.head_dim,
+             .idx = eng.cfg.dsa.head_dim,
+@@ -614,7 +625,7 @@
+         }
+         std.debug.print("[Idle] banks={d} tokens={d} reserved={d} bytes nvme_dir={s} nvme_async={d} nvme_loaded={d} ({d} MiB / {d} GiB)\n", .{
+             banks,
+-            limit,
++            l.tokens,
+             l.total(),
+             self.session_dir orelse "off",
+             @intFromBool(self.async_enabled and self.session_dir != null),
+@@ -648,7 +659,7 @@
+         if (!std.mem.eql(u8, &hdr.magic, &disk_magic) or hdr.version != disk_version or
+             hdr.model != model_id or hdr.rank != self.rank or hdr.kv_rows != self.layout.kv_rows or
+             hdr.width != self.layout.width() or hdr.state_bytes != self.layout.state or
+-            hdr.n_tokens < minimum or hdr.n_tokens > limit or hdr.marks[0] != hdr.n_tokens or
++            hdr.n_tokens < minimum or hdr.n_tokens > self.layout.tokens or hdr.marks[0] != hdr.n_tokens or
+             hdr.epoch >= (1 << 63)) return false;
+         for (1..points) |j| {
+             if (hdr.marks[j] != 0 and hdr.marks[j] >= hdr.marks[j - 1]) return false;
+@@ -747,7 +758,7 @@
+         defer _ = pthread_mutex_unlock(&self.disk_mu);
+         const e = &self.entries[bank_idx];
+         const n_tok = e.tokens.items.len;
+-        if (n_tok < minimum or n_tok > limit) return false;
++        if (n_tok < minimum or n_tok > self.layout.tokens) return false;
+         const tag0 = pref.prefixTag(e.tokens.items, n_tok);
+         if (self.findDiskByTag(tag0)) |di| {
+             self.disk_entries.items[di].epoch = e.epoch;
+@@ -791,7 +802,7 @@
+         if (ok) ok = writeExact(f, std.mem.sliceAsBytes(e.tokens.items));
+ 
+         const bank_base = self.device + bank_idx * l.stride();
+-        const pool_stride = l.width() * limit;
++        const pool_stride = l.width() * l.tokens;
+         const widths = [_]usize{ l.hd, 4, l.hd, 4, l.idx, 4 };
+         for (0..l.kv_rows) |pi| {
+             if (!ok) break;
+@@ -810,7 +821,7 @@
+                     ok = writeExact(f, host[0..chunk]);
+                     off += chunk;
+                 }
+-                src += w * limit;
++                src += w * l.tokens;
+             }
+         }
+ 
+@@ -909,16 +920,16 @@
+                     .op = @backingInt(comm.CtrlOp.nvme_load),
+                     .flags = @intCast(which), // LRU RAM bank if we want to save displaced slot first
+                     .slot = @intCast(slot),
+-                    .count = @intCast(bestMarks(sp)[0]),
++                    .count = @intCast(marksWithin(sp, self.layout.tokens)[0]),
+                     .start_pos = @intCast(best_dn),
+                     .seed0 = de.tag0,
+                     .seed1 = pref.prefixTag(prompt, best_dn),
+-                    .seed2 = if (bestMarks(sp)[0] != 0) bestMarks(sp)[1] else 0,
+-                    .seed3 = if (bestMarks(sp)[0] != 0) bestMarks(sp)[2] else 0,
++                    .seed2 = if (marksWithin(sp, self.layout.tokens)[0] != 0) marksWithin(sp, self.layout.tokens)[1] else 0,
++                    .seed3 = if (marksWithin(sp, self.layout.tokens)[0] != 0) marksWithin(sp, self.layout.tokens)[2] else 0,
+                 };
+             }
+         }
+-        const marks = bestMarks(sp);
++        const marks = marksWithin(sp, self.layout.tokens);
+         var put = marks[0];
+         if (put != 0 and take == 0 and matched + max_delta >= put) put = 0;
+         if (put != 0 and take == 0) {
+@@ -950,22 +961,22 @@
+         const l = self.layout;
+         var dest = stored;
+         for ([_]Addr{ mp.k_pool, mp.ks_pool, mp.v_pool, mp.vs_pool, mp.k_idx_pool, mp.ks_idx_pool }, [_]usize{ l.hd, 4, l.hd, 4, l.idx, 4 }) |src, width| {
+-            if (src == 0 or width * limit > l.scratch()) return error.BadPrefix;
++            if (src == 0 or width * l.tokens > l.scratch()) return error.BadPrefix;
+             try exchange(eng, src + offset * width, dest, scratch, put * width, take * width);
+-            dest += width * limit;
+-        }
+-        if (dest != stored + l.width() * limit) return error.BadPrefix;
++            dest += width * l.tokens;
++        }
++        if (dest != stored + l.width() * l.tokens) return error.BadPrefix;
+     }
+ 
+     pub fn apply(self: *Cache, eng: anytype, cmd: comm.CtrlHeader) !void {
+-        if (self.device == 0 or cmd.flags >= banks or cmd.slot < 0 or cmd.slot >= eng.num_slots or cmd.count > limit or
+-            cmd.start_pos > limit or (cmd.count == 0 and cmd.start_pos == 0)) return error.BadPrefix;
++        if (self.device == 0 or cmd.flags >= banks or cmd.slot < 0 or cmd.slot >= eng.num_slots or cmd.count > self.layout.tokens or
++            cmd.start_pos > self.layout.tokens or (cmd.count == 0 and cmd.start_pos == 0)) return error.BadPrefix;
+         const slot: usize = @intCast(cmd.slot);
+         const sp = &eng.prefix.slots[slot];
+         const e = &self.entries[cmd.flags];
+         const put: usize = cmd.count;
+         const take: usize = cmd.start_pos;
+-        const marks = bestMarks(sp);
++        const marks = marksWithin(sp, self.layout.tokens);
+         if (put != 0 and (marks[0] != put or marks[1] != cmd.seed2 or marks[2] != cmd.seed3 or
+             sp.snap.pos != put or pref.prefixTag(sp.snap_tokens.items, put) != cmd.seed0)) return error.BadPrefix;
+         if (take != 0 and (take > e.tokens.items.len or pref.prefixTag(e.tokens.items, take) != cmd.seed1)) return error.BadPrefix;
+@@ -975,7 +986,7 @@
+         const l = self.layout;
+         const scratch = self.device + banks * l.stride();
+         const bank = self.device + @as(usize, cmd.flags) * l.stride();
+-        const stride = l.width() * limit;
++        const stride = l.width() * l.tokens;
+         if (put > kvSlotCap(eng, slot) or take > kvSlotCap(eng, slot)) return error.BadPrefix;
+         const offset = kvSlotBase(eng, slot);
+         var local: usize = 0;
+@@ -1061,7 +1072,7 @@
+     // One control packet per eligible active slot. Both ranks verify the same
+     // displaced prompt and report successful persistence before shutdown.
+     pub fn checkpointCommand(self: *const Cache, sp: *const pref.SlotPrefix, slot: usize) ?comm.CtrlHeader {
+-        const marks = bestMarks(sp);
++        const marks = marksWithin(sp, self.layout.tokens);
+         if (self.session_dir == null or marks[0] == 0) return null;
+         var which: usize = 0;
+         for (&self.entries, 0..) |*e, i| {
+@@ -1128,7 +1139,7 @@
+         for (0..l.kv_rows) |_| {
+             for ([_]usize{ l.hd, 4, l.hd, 4, l.idx, 4 }) |w| {
+                 if (!try stageField(eng, f, host, dst, n * w, &digest)) return false;
+-                dst += limit * w;
++                dst += l.tokens * w;
+             }
+         }
+         for (de.marks) |mark| {
+@@ -1148,7 +1159,7 @@
+ 
+     pub fn applyNvmeLoad(self: *Cache, eng: anytype, cmd: comm.CtrlHeader) !usize {
+         if (self.device == 0 or cmd.flags >= banks or cmd.slot < 0 or cmd.slot >= eng.num_slots or
+-            cmd.start_pos == 0 or cmd.start_pos > limit or cmd.count > limit) return error.BadPrefix;
++            cmd.start_pos == 0 or cmd.start_pos > self.layout.tokens or cmd.count > self.layout.tokens) return error.BadPrefix;
+         self.flushAsync();
+         const slot: usize = @intCast(cmd.slot);
+         const sp = &eng.prefix.slots[slot];
+@@ -1847,3 +1858,15 @@
+     sp.snap_tokens.items[minimum - 1] = 0x40000400;
+     try std.testing.expectEqual(0, bestMarks(&sp)[0]);
+ }
++
++test "compact banks reject oversized prefixes before any GPU copy" {
++    const small = Layout{ .kv_rows = 7, .hd = 256, .idx = 128, .state = 29604864, .tokens = bankLimit(7168) };
++    var full = small;
++    full.tokens = bankLimit(6144);
++    try std.testing.expectEqual(2 * 7 * 652 * (86016 - 24576), full.total() - small.total());
++    var sp = pref.SlotPrefix{ .snap_valid = true };
++    defer sp.snap_tokens.deinit(std.testing.allocator);
++    try sp.snap_tokens.appendNTimes(std.testing.allocator, 45, small.tokens + 1);
++    try std.testing.expectEqual(0, marksWithin(&sp, small.tokens)[0]);
++    try std.testing.expectEqual(small.tokens + 1, bestMarks(&sp)[0]);
++}
+--- a/cuda_prefix.zig
++++ b/cuda_prefix.zig
+@@ -140,6 +140,7 @@
+ 
+ pub const PrefixCache = struct {
+     idle_cache: bool = false,
++    idle_limit: usize = @import("retire.zig").limit,
+     exact_prompt: bool = false,
+     slots: []SlotPrefix = &.{},
+     n_gdp: usize = 0,
+@@ -188,6 +189,7 @@
+         std.debug.print("[Prefix] extra_states_per_slot={d} extra_bytes={d} stride={d}\n", .{ count, size * count * ns, eng.prefill_chunk });
+         return .{
+             .slots = slots,
++            .idle_limit = @import("retire.zig").bankLimit(eng.prefill_chunk),
+             .n_gdp = n_gdp,
+             .s_bytes = s_bytes,
+             .q_bytes = q_bytes,
+@@ -259,12 +261,20 @@
+             if (self.idle_cache) {
+                 if (b.matched == 0) {
+                     if (best_empty) |sl| return .{ .slot = sl };
+-                    if (transient) |sl| return .{ .slot = sl };
++                    if (transient) |sl| {
++                        // Keep v1.1's preference for recycling transient prompts,
++                        // but avoid pinning every long slot through a short wave.
++                        // Compact banks protect the most recent seven admissions.
++                        if (self.idle_limit == @import("retire.zig").limit) return .{ .slot = sl };
++                        var newest: u64 = 0;
++                        for (self.slots) |slot| newest = @max(newest, slot.last_used);
++                        if (newest -| self.slots[sl].last_used >= self.slots.len - 1) return .{ .slot = sl };
++                    }
+                 }
+                 // A branch can use this checkpoint now. prepareRetired preserves
+                 // the longer conversation before the first destructive prefill.
+                 if (b.matched >= 4096 and self.slots[b.slot].snap_tokens.items.len >= @import("retire.zig").minimum and
+-                    self.slots[b.slot].snap_tokens.items.len <= @import("retire.zig").limit) return b;
++                    self.slots[b.slot].snap_tokens.items.len <= self.idle_limit) return b;
+             }
+             // Do not evict a longer history for a separate branch sharing
+             // only its initial instructions. Keep real continuations in place.
+@@ -643,3 +653,32 @@
+     data[100] = 25;
+     try t.expectEqual(1, cache.findBestIdle(&.{ true, true }, &data).?.slot);
+ }
++
++test "compact banks rotate short cold requests after a wave of long conversations" {
++    const a = std.testing.allocator;
++    var slots: [8]SlotPrefix = @splat(.{});
++    defer for (&slots) |*slot| slot.snap_tokens.deinit(a);
++    var cache = PrefixCache{ .slots = &slots, .exact_prompt = true, .idle_cache = true, .idle_limit = 24576 };
++    const idle: [8]bool = @splat(true);
++    for (&slots, 0..) |*slot, i| {
++        try slot.snap_tokens.resize(a, 16384);
++        @memset(slot.snap_tokens.items, 42);
++        slot.snap_valid = true;
++        slot.last_used = i + 1;
++    }
++    for (0..8) |i| {
++        const id: u32 = @intCast(100 + i);
++        const match = cache.findBestIdle(&idle, &.{id}).?;
++        try std.testing.expectEqual(i, match.slot);
++        var slot = &slots[match.slot];
++        slot.snap_tokens.shrinkRetainingCapacity(1);
++        slot.snap_tokens.items[0] = id;
++        slot.last_used = i + 9;
++    }
++    for (0..8) |i| {
++        const id: u32 = @intCast(100 + i);
++        const hit = cache.findBestIdle(&idle, &.{id}).?;
++        try std.testing.expectEqual(i, hit.slot);
++        try std.testing.expectEqual(1, hit.matched);
++    }
++}
+--- a/tp_plan.zig
++++ b/tp_plan.zig
+@@ -318,7 +318,7 @@
+     const points = @import("cuda_prefix.zig").plannedStates(true, snap_size, ns, ms, profile.prefix_stride, profile.idle_cache);
+     rt += ns * (dim * 2 + points * snap_size);
+     if (profile.idle_cache) {
+-        const idle = @import("retire.zig").Layout{ .kv_rows = kv_layers, .hd = hd, .idx = cfg.dsa.head_dim, .state = snap_size };
++        const idle = @import("retire.zig").Layout{ .tokens = @import("retire.zig").bankLimit(profile.prefix_stride), .kv_rows = kv_layers, .hd = hd, .idx = cfg.dsa.head_dim, .state = snap_size };
+         rt += idle.total();
+     }
+     rt += mb * (cfg.wide_residual.num_residuals * dim * 4 + dim * 16 + (dim + latent) * 2 +

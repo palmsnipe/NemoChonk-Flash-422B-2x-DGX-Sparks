@@ -29,7 +29,7 @@ Run `./stop.sh` to stop both ranks. For worker logs, run `docker logs -f nemo-sh
 
 Both configurations run the same hybrid target and native MTP draft with 32,768 shortlisted rows per rank. The three TTGAI layers replace EXL3 layers 5, 12 and 16. The remaining 33 expert layers use Mia's EXL3 weights. No author-only draft pack is needed in this local installation.
 
-The engine already implements alternating KV ownership, grouped staging and fixed slots. Shared-pool relocation and the optional idle history banks are incompatible with this layout. Live prefix reuse and sibling checkpoint copying stay enabled. Sessions cannot borrow idle capacity. The limit includes input, reasoning and output. The additional idle histories and disk persistence are unavailable here.
+The engine already implements alternating KV ownership, grouped staging and fixed slots. The four-slot profile disables shared-pool relocation and idle history banks. Live prefix reuse and sibling checkpoint copying stay enabled. Sessions cannot borrow idle capacity. The limit includes input, reasoning and output. The [eight-slot profile](#eight-slot-tuning) has separate options for idle histories and disk persistence.
 
 ## Preparation and memory checks
 
@@ -106,3 +106,17 @@ using these features. Never mix ranks from different builds.
   check both logs and retry once idle. If a stop is interrupted after the
   seal, use `./q45.sh resume` while both ranks are still running.
   An abrupt shutdown cannot guarantee a recent snapshot.
+
+## Eight-slot tuning
+
+These experimental options adapt [@Alexbob0’s v1.1 scheduler](https://github.com/Alexbob0/mistral-5-flash-nemochonk-422b-2x-spark/tree/2331872a8f05f3af0e312a3f9e3917907e7df13e/recipe) to the eight-slot engine. Rebuild and sync both ranks before use. Start from the eight-slot configuration with vision enabled and 2,048 MiB of projections. For a single launch on an idle cluster, run this on the head.
+
+```bash
+Q45_IDLE=1 Q45_DYNAMIC=1 Q45_CHUNK=7168 ./q45.sh start
+```
+
+* `Q45_IDLE=1` keeps two displaced text prefixes in GPU memory per rank. Exact hits can start together in a burst of at most eight. Cold prefill still yields to active streams. Each live slot has two extra recurrent checkpoints instead of five, so early edits can cost more. Without disk persistence the banks disappear on stop.
+* `Q45_DYNAMIC=1` uses per-request draft acceptance to choose up to four speculative tokens for single-stream sampling and batches of two through four. Two-stream decode normally uses three or four. Wider batches keep the 24-row verification bound, with three drafts at five or six streams and two at seven or eight. Short budgets can reduce these counts.
+* `Q45_CHUNK=7168` increases the prefill workspace and limits each displaced bank to 16,384–24,576 tokens. The 6,144-token setting permits 16,384–86,016 tokens per bank. These ranges only govern displacement. All eight live sessions retain 524,288 tokens each. Use 6,144 for disk persistence. The planner counts the banks, scratch space, vision allowance and reserve before startup. With compact banks, a cold burst rotates through slots in order of last use to avoid repeatedly overwriting the newest short prompt.
+
+Use matching settings in both copies of `local.sh` for subsequent starts. For the original RAM-only behavior, set `Q45_CHUNK=6144`, `Q45_IDLE=0`, `Q45_DYNAMIC=0` and `Q45_PERSIST=0`. The four-slot profile remains unchanged.

@@ -29,5 +29,7 @@ Copyright 2026 Alexbob0, palmsnipe and contributors, Apache-2.0.
 q45/paired.patch ports the paired NVMe protocol and safety tests, with
 different slot, checkpoint and buffer sizing. The vision gateway and
 probes, checkpoint command and prediction example adapt recipe/ sources.
+q45/adaptive.patch adapts Alexbob0’s Q56c/Q58 acceptance model and
+sampled verification for the eight-slot graph and memory layout.
 See attribution/Q45-v11-NOTICE and the original repository at
 https://github.com/Alexbob0/mistral-5-flash-nemochonk-422b-2x-spark/tree/v1.1

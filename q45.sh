@@ -14,7 +14,7 @@ fi
 exec 9>q45.lock
 flock -n 9
 remote() { ssh -o BatchMode=yes -n "$WORKER" "cd '$PWD' && $1"; }
-worker() { remote "ENGINE=q45 Q45_ROOT='$Q45_ROOT' Q45_CACHE_MIB=$Q45_CACHE_MIB Q45_CHUNK=$Q45_CHUNK Q45_PERSIST=$Q45_PERSIST bash q45/rank.sh 1 $1"; }
+worker() { remote "ENGINE=q45 Q45_ROOT='$Q45_ROOT' Q45_CACHE_MIB=$Q45_CACHE_MIB Q45_CHUNK=$Q45_CHUNK Q45_PERSIST=$Q45_PERSIST Q45_IDLE=$Q45_IDLE Q45_DYNAMIC=$Q45_DYNAMIC bash q45/rank.sh 1 $1"; }
 health() { curl --noproxy '*' --max-time 5 -fsS "http://$API_HOST:$PORT/health"; }
 unit=nemo-q45-vision-$(printf '%s' "$PWD" | sha256sum | cut -c1-12)
 pair_stop() {
@@ -54,7 +54,7 @@ case "${1:-status}" in
         bash q45/rank.sh 0 check
         worker check
         [[ $1 == start ]] || exit 0
-        echo "Q45 / $PARALLEL x $CONTEXT / $Q45_CACHE_MIB MiB projections / $Q45_CHUNK prefill chunk"
+        echo "Q45 / $PARALLEL x $CONTEXT / $Q45_CACHE_MIB MiB projections / $Q45_CHUNK prefill chunk / idle=$Q45_IDLE dynamic=$Q45_DYNAMIC"
         cleanup() {
             docker logs --tail 16 nemo-sharded-q45-rank0 2>&1 || :
             remote 'docker logs --tail 16 nemo-sharded-q45-rank1 2>&1' || :

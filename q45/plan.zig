@@ -19,13 +19,13 @@ pub fn main(init: std.process.Init) !void {
     if (!scan.anyExl3() or !scan.has_dsa_indexer or !scan.mtp_compatible or !scan.mtp_has_dsa_indexer) return error.IncompleteManifest;
     const slots = if (args.next()) |s| try std.fmt.parseInt(u32, s, 10) else 4;
     if (slots != 4 and slots != 8) return error.InvalidSlotCount;
-    const persist = if (args.next()) |flag| std.mem.eql(u8, flag, "1") else false;
+    const idle = if (args.next()) |flag| std.mem.eql(u8, flag, "1") else false;
     for ([_]u32{1048576, 786432, 524288, 393216}) |ctx| {
         if ((slots == 8 and ctx > 524288) or (slots == 4 and ctx < 524288)) continue;
-        for ([_]u16{6144, 8192, 12256}) |chunk| {
+        for ([_]u16{6144, 7168, 8192, 12256}) |chunk| {
             for ([_]u8{2, 3, 4, 5, 6, 8, 10, 12, 13}) |cache| {
                 const profile = plan.WeightProfile{
-                    .fp8_reduce = true, .idle_cache = persist, .kv_shard = true,
+                    .fp8_reduce = true, .idle_cache = idle, .kv_shard = true,
                     .prefill_stage = true, .shared_kv = false, .prefix_stride = chunk,
                     .astra = .{ .rows = chunk, .tile = 64, .cache = cache, .overlap = 3, .split_dsa = 1 },
                     .w1 = scan.layer_w1_exl3_k, .w2 = scan.layer_w2_exl3,

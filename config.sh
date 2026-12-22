@@ -87,8 +87,8 @@ if [[ $ENGINE == q45 ]]; then
     case "${Q45_SLOTS:-4}:${Q45_CONTEXT:-1048576}" in
         4:1048576) ;;
         8:393216|8:524288)
-            [[ ${Q45_VISION:-0} == 1 && $PROJECTION_CACHE_MIB == 2048 && $PREFILL_CHUNK == 6144 ]] || {
-                echo "Eight slots require vision, 2048 MiB projections and 6144 prefill." >&2; return 1;
+            [[ ${Q45_VISION:-0} == 1 && $PROJECTION_CACHE_MIB == 2048 && ( $PREFILL_CHUNK == 6144 || $PREFILL_CHUNK == 7168 ) ]] || {
+                echo "Eight slots require vision, 2048 MiB projections and 6144 or 7168 prefill." >&2; return 1;
             }
             PARALLEL=8
             CONTEXT=$Q45_CONTEXT

@@ -10,8 +10,10 @@ import threading
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('source', type=Path, help='Alexbob0 v1.0 checkout')
 parser.add_argument('url', help='Server root, without /v1')
-parser.add_argument('suite', choices=['compare', 'vision-text', 'sample', 'stress', 'eight', 'eight-copy', 'eight-prefix', 'eight-mixed', 'eight-long', 'eight-drafts', 'eight-sampling', 'eight-sampled-sweep'])
+parser.add_argument('suite', choices=['compare', 'vision-text', 'sample', 'stress', 'eight', 'eight-copy', 'eight-prefix', 'eight-mixed', 'eight-long', 'eight-drafts', 'eight-sampling', 'eight-sampled-sweep', 'eight-prefill'])
 parser.add_argument('--context', type=int, choices=(393216, 524288))
+parser.add_argument('--prefix-stride', type=int, choices=(6144, 7168), default=6144,
+                    help='Prefill checkpoint spacing for eight-prefix')
 args = parser.parse_args()
 sys.path.insert(0, str(args.source / 'q45'))
 from performance import bench
@@ -64,7 +66,21 @@ def wave(name, bodies, expected=None):
     tps = sum(r['output'] - 1 for r in rows) / elapsed
     first = statistics.median(r['first'] for r in rows)
     cached = int(after['prompt_tokens_cached_total'] - before['prompt_tokens_cached_total'])
-    print(json.dumps(dict(name=name, peak_decoding=peak, wide=wide, tps=round(tps, 3), ttft=first, cached=cached,
+    timings = {}
+    if args.suite in ('eight', 'eight-sampled-sweep'):
+        counters = ('decode_rounds_total', 'mtp_drafted_total', 'mtp_accepted_total')
+        timings['speculation'] = {k: int(after[k] - before[k]) for k in counters if k in before and k in after}
+    if args.suite == 'eight-prefill':
+        prompt = sum(r['prompt'] for r in rows)
+        uncached = prompt - cached
+        if name.startswith('repeat-') and uncached:
+            raise RuntimeError('Expected full prompt reuse')
+        busy = after['prefill_busy_seconds_total'] - before['prefill_busy_seconds_total']
+        firsts = [r['offset'] + r['first'] for r in rows]
+        first = statistics.median(firsts)
+        timings = dict(prompt=prompt, last_first=max(firsts),
+                       engine_pf=uncached / busy if uncached and busy > 0 else None)
+    print(json.dumps(dict(name=name, **timings, peak_decoding=peak, wide=wide, tps=round(tps, 3), ttft=first, cached=cached,
                           ok=True if expected else None, rows=rows)), flush=True)
     print(name, round(tps, 2), 'TTFT', round(first, 4), 'cached', cached,
           'out', [r['output'] for r in rows], file=sys.stderr, flush=True)
@@ -72,9 +88,23 @@ def wave(name, bodies, expected=None):
         raise RuntimeError('Cold case unexpectedly reused a prefix')
 
 
-if args.suite == 'eight-prefix':
-    # Cross the 6144-token checkpoint in every slot, then change only the tail.
-    histories = [bench.history(i, 6656 + 16 * i) for i in range(8)]
+if args.suite == 'eight-prefill':
+    # Reproduce the two cold/replay workloads from the v1.1 comparison.
+    # Distinct archives at each width prevent overlap with earlier runs.
+    for rep, target in [(0, 16384), (2, 81920)]:
+        for n in (1, 2, 4):
+            bodies = []
+            for i in range(n):
+                msg = bench.history(i, 1)
+                text = msg[0]['content']
+                archive = bench.filler(6023000 + rep * 100 + n * 10 + i, target - 38)
+                msg[0]['content'] = text[:text.index('<archive>') + 9] + archive + text[text.index('</archive>'):]
+                bodies.append(bench.chat(msg, 16))
+            for mode in ('cold', 'repeat'):
+                wave(f'{mode}-{target}-{rep}-{n}', bodies, bench.tickets[:n])
+elif args.suite == 'eight-prefix':
+    # Cross the first checkpoint in every slot, then change only the tail.
+    histories = [bench.history(i, args.prefix_stride + 512 + 16 * i) for i in range(8)]
     for phase in ('initial', 'repeat', 'append'):
         if phase == 'append':
             for h in histories:

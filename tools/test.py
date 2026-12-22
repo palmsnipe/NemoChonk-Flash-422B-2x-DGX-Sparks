@@ -28,9 +28,9 @@ class RecipeTests(unittest.TestCase):
             shutil.copy(ROOT/'local.sh.example', root/'local.sh')
             shutil.copy(ROOT/'q45/profile.sh', root)
             base = (root/'local.sh').read_text()
-            def inspect(ctx, slots=8, vision=1, cache=2048, persist=0):
+            def inspect(ctx, slots=8, vision=1, cache=2048, persist=0, opts=""):
                 (root/'local.sh').write_text(base + f'\nQ45_VISION={vision}\nQ45_CACHE_MIB={cache}\n'
-                                             f'Q45_CONTEXT={ctx}\nQ45_PERSIST={persist}\nQ45_SLOTS={slots}\n')
+                                             f'Q45_CONTEXT={ctx}\nQ45_PERSIST={persist}\nQ45_SLOTS={slots}\n{opts}\n')
                 return subprocess.run(['bash', '-euc', 'source profile.sh; source profile.sh; '
                     'echo "$PARALLEL $CONTEXT $MIN_AVAILABLE_GIB $MEMGUARD_GIB $MEMGUARD_HARD_GIB"'],
                     cwd=root, env=dict(PATH=os.environ['PATH'], HOME=os.environ['HOME']),
@@ -38,7 +38,12 @@ class RecipeTests(unittest.TestCase):
             for ctx in (393216, 524288):
                 self.assertEqual(inspect(ctx).stdout.strip(), f'8 {ctx} 117 5 2')
             self.assertEqual(inspect(524288, persist=1).returncode, 0)
-            for r in (inspect(524288, persist=2), inspect(393216, persist=1),
+            tuned = "Q45_IDLE=1\nQ45_DYNAMIC=1\nQ45_CHUNK=7168"
+            self.assertEqual(inspect(524288, opts=tuned).stdout.strip(), '8 524288 117 5 2')
+            for r in (inspect(524288, opts=tuned, persist=1), inspect(393216, opts=tuned),
+                      inspect(524288, opts='Q45_CHUNK=7168'), inspect(524288, opts='Q45_IDLE=2'),
+                      inspect(524288, opts='Q45_DYNAMIC=2'), inspect(524288, persist=1, opts='Q45_IDLE=0'),
+                      inspect(524288, persist=2), inspect(393216, persist=1),
                       inspect(1048576, 4, persist=1), inspect(1048576), inspect(524288, 6), inspect(393216, vision=0),
                       inspect(524288, cache=1024), inspect(524288, 4)):
                 self.assertNotEqual(r.returncode, 0)

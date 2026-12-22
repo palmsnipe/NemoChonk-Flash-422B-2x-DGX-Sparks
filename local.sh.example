@@ -14,6 +14,11 @@ GID_INDEX=3
 # Optional private text snapshots on local NVMe for 8 x 524288 with vision.
 # See q45/README.md for the memory tradeoff, privacy and shutdown procedure.
 # Q45_PERSIST=1
+# Opt-in tuning for Q45_VISION=1, Q45_SLOTS=8, Q45_CONTEXT=524288.
+# 7168 needs RAM-only idle banks. Use 6144 for disk persistence.
+# Q45_IDLE=1
+# Q45_DYNAMIC=1
+# Q45_CHUNK=7168
 # For the original P25 launcher, use a separate checkout and uncomment:
 # ENGINE=p25
 # PROFILE=${PROFILE:-max-context}
