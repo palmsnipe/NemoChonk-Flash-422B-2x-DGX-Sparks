@@ -1,0 +1,163 @@
+--- a/cuda_types.zig
++++ b/cuda_types.zig
+@@ -44,6 +44,9 @@
+ 
+ pub const Kernels = struct {
+     mod: cuda_api.CUmodule,
++    sampler_mod: cuda_api.CUmodule,
++    propose8: CUfunction,
++    verify8: CUfunction,
+     embed_init_batch: CUfunction,
+     wide_read_rms_norm: CUfunction,
+     wide_moe_dual_rms_norm: CUfunction,
+@@ -236,12 +239,17 @@
+ 
+     pub fn load(c: *const Cuda, cubin: []const u8) !Kernels {
+         const mod = try c.loadModule(cubin);
++        const sampler = try c.loadModule(@embedFile("sampling.cubin"));
++        errdefer _ = c.cuModuleUnload(sampler);
+         const gdp_wy_stage2 = try c.getFn(mod, "tf_ml5_gdp_wy_stage2");
+         try c.setFuncMaxDynSmem(gdp_wy_stage2, 77824);
+         const gdp_wy_stage2_mark = try c.getFn(mod, "tf_ml5_gdp_wy_stage2_mark");
+         try c.setFuncMaxDynSmem(gdp_wy_stage2_mark, 77824);
+         return .{
+             .mod = mod,
++            .sampler_mod = sampler,
++            .propose8 = try c.getFn(sampler, "q45_propose"),
++            .verify8 = try c.getFn(sampler, "q45_verify"),
+             .embed_init_batch = try c.getFn(mod, "tf_ml5_embed_init_batch"),
+             .wide_read_rms_norm = try c.getFn(mod, "tf_ml5_wide_read_rms_norm"),
+             .wide_moe_dual_rms_norm = try c.getFn(mod, "tf_ml5_wide_moe_dual_rms_norm"),
+--- a/cuda_engine.zig
++++ b/cuda_engine.zig
+@@ -479,7 +479,8 @@
+         // Read cubin on CPU BEFORE peer handshake so both ranks verify identical cubin + P5 options before GPU alloc!
+         const cubin = try std.Io.Dir.cwd().readFileAlloc(io, cubin_path, a, .limited(16 << 20));
+         defer a.free(cubin);
+-        const cubin_hash_lo = std.hash.Wyhash.hash(0, cubin);
++        // Reject different sampler builds before either rank captures its graphs.
++        const cubin_hash_lo = std.hash.Wyhash.hash(std.hash.Wyhash.hash(0, cubin), @embedFile("sampling.cubin"));
+ 
+         const effective_fp8 = ar_fp8 != 0 and comm.supportsP2p();
+         const startup = try envChoice("TF_M5_VALIDATE_STARTUP", 0);
+@@ -991,6 +992,7 @@
+         self.a.free(self.mqa_pools);
+         if (self.stream != null) _ = self.cuda.cuStreamDestroy_v2(self.stream);
+         for (self.allocs.items) |ptr| self.cuda.free(ptr);
++        _ = self.cuda.cuModuleUnload(self.k.sampler_mod);
+         self.allocs.deinit(self.a);
+         self.a.free(self.layers);
+         self.cfg.deinit(self.a);
+--- a/cuda_mtp.zig
++++ b/cuda_mtp.zig
+@@ -1060,6 +1060,48 @@
+     }
+ }
+ 
++// The two-step, eight-row specialization stores 16 aligned distribution
++// records after the packed BF16 rows, within the existing 24-row arena.
++fn packedSampling(n: usize, depth: usize, vocab: usize) bool {
++    return n == 8 and depth == 2 and vocab == 262144 and
++        n * depth * (vocab * 2 + 16) <= tp_plan.max_verify_rows * vocab * 2;
++}
++
++test "packed sampling is exclusive to full-width two-step rounds" {
++    for (1..9) |n| {
++        for (1..5) |depth| {
++            try std.testing.expect(packedSampling(n, depth, 262144) == (n == 8 and depth == 2));
++        }
++    }
++    try std.testing.expect(!packedSampling(8, 2, 32768));
++}
++
++fn proposePacked(self: anytype, step: usize) !void {
++    var logits = self.logits_buf;
++    var temps = self.d_temps;
++    var top = self.d_top_ps;
++    var min = self.d_min_ps;
++    var seeds = self.d_seeds + seedOffset(step);
++    var out = self.mtp.d_mtp_out_ids;
++    var width: i32 = 8;
++    var vocab: i32 = @intCast(self.cfg.vocab_size);
++    var arena = self.mtp.draft_logits;
++    var j: i32 = @intCast(step);
++    var args = [_]?*anyopaque{ &logits, &temps, &top, &min, &seeds, &out, &width, &vocab, &arena, &j };
++    try self.cuda.launchOn(self.stream, self.k.propose8, .{ 8, 1, 1 }, .{ 256, 1, 1 }, 0, &args);
++}
++
++fn verifyPacked(self: anytype, tiles: *[2]Samplers) !void {
++    var draft = self.mtp.draft_logits;
++    var target = self.logits_buf;
++    var ids = self.d_token_ids + @sizeOf(i32);
++    var out = self.mtp.d_sample_out;
++    var vocab: i32 = @intCast(self.cfg.vocab_size);
++    var depth: i32 = 2;
++    var args = [_]?*anyopaque{ &draft, &target, &ids, tiles, &out, &vocab, &depth };
++    try self.cuda.launchOn(self.stream, self.k.verify8, .{ 3, 8, 1 }, .{ 256, 1, 1 }, 0, &args);
++}
++
+ fn launchParallelSampler(self: anytype, first: usize, n: usize, depth: usize, ids: CUdeviceptr, opts: *Samplers) !void {
+     if (n == 0 or n > sampler_width or first + n > MAX_VERIFY_SEQS or
+         (first + n) * (depth + 1) > tp_plan.max_verify_rows) return error.VerifyBatchTooLarge;
+@@ -1225,10 +1267,14 @@
+             opts.min_ps[lane] = wire.min_ps[i];
+             opts.seeds[lane] = wire.seeds[i] ^ (@as(u64, depth) *% 0x9E3779B97F4A7C15);
+         }
+-        var first: usize = 0;
+-        while (first < n) : (first += sampler_width) {
+-            try launchParallelSampler(self, first, @min(n - first, sampler_width), depth,
+-                self.d_token_ids + @sizeOf(i32), &tiles[first / sampler_width]);
++        if (packedSampling(n, depth, self.cfg.vocab_size)) {
++            try verifyPacked(self, &tiles);
++        } else {
++            var first: usize = 0;
++            while (first < n) : (first += sampler_width) {
++                try launchParallelSampler(self, first, @min(n - first, sampler_width), depth,
++                    self.d_token_ids + @sizeOf(i32), &tiles[first / sampler_width]);
++            }
+         }
+         try self.cuda.dtohAsync(std.mem.sliceAsBytes(h_toks[0..rows]), self.mtp.d_sample_out, self.stream);
+         if (mixed) try self.cuda.dtohAsync(std.mem.sliceAsBytes(mixed_inputs[0..rows]), self.d_token_ids, self.stream);
+@@ -1241,8 +1287,18 @@
+     try self.comm.checkRoceHealth();
+     try self.comm.confirmRoce();
+     if (self.tp.isDistributed()) {
+-        try self.comm.broadcastDecision(std.mem.sliceAsBytes(h_toks[0..rows]));
+-        try self.comm.broadcastDecision(std.mem.sliceAsBytes(h_nacc[0..n]));
++        // One write/read pair. Preserve the exact token-then-count wire
++        // layout and rank-zero authority before any rollback or catch-up.
++        var packet: [tp_plan.max_verify_rows + MAX_VERIFY_SEQS]i32 = undefined;
++        if (self.tp.rank == 0) {
++            @memcpy(packet[0..rows], h_toks[0..rows]);
++            @memcpy(packet[rows..][0..n], h_nacc[0..n]);
++        }
++        try self.comm.broadcastDecision(std.mem.sliceAsBytes(packet[0 .. rows + n]));
++        if (self.tp.rank != 0) {
++            @memcpy(h_toks[0..rows], packet[0..rows]);
++            @memcpy(h_nacc[0..n], packet[rows..][0..n]);
++        }
+     }
+ 
+     var catch_tokens: [tp_plan.max_verify_rows]i32 = undefined;
+@@ -1932,12 +1988,16 @@
+             } else {
+                 try types.launchLmHeadFullLogits(self, h_out, self.logits_buf, @intCast(n));
+             }
+-            // The existing rejection kernel consumes contiguous draft rows
+-            // per sequence, while a draft step emits a row per live slot.
+-            for (0..n) |i| {
+-                try self.cuda.dtodAsync(self.mtp.draft_logits + (i * depth + j) * vocab_bytes, self.logits_buf + i * vocab_bytes, vocab_bytes, self.stream);
++            if (packedSampling(n, depth, self.cfg.vocab_size)) {
++                try proposePacked(self, j);
++            } else {
++                // The existing rejection kernel consumes contiguous draft rows
++                // per sequence, while a draft step emits a row per live slot.
++                for (0..n) |i| {
++                    try self.cuda.dtodAsync(self.mtp.draft_logits + (i * depth + j) * vocab_bytes, self.logits_buf + i * vocab_bytes, vocab_bytes, self.stream);
++                }
++                try types.sampleToppDevice(self, self.logits_buf, self.d_seeds + seedOffset(j), self.mtp.d_mtp_out_ids, @intCast(n));
+             }
+-            try types.sampleToppDevice(self, self.logits_buf, self.d_seeds + seedOffset(j), self.mtp.d_mtp_out_ids, @intCast(n));
+         }
+         var pdo = self.mtp.d_mtp_out_ids;
+         var pmt = self.mtp.d_mtp_tids;

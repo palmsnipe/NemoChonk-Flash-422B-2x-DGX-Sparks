@@ -38,7 +38,10 @@ patch --batch --fuzz=0 -d "$Z" -p1 < q45/eight.patch
 patch --batch --fuzz=0 -d "$Z" -p1 < q45/wide-mtp.patch
 patch --batch --fuzz=0 -d "$Z" -p1 < q45/sampled-graph.patch
 patch --batch --fuzz=0 -d "$Z" -p1 < q45/draft-tiles.patch
+patch --batch --fuzz=0 -d "$Z" -p1 < q45/sampling-engine.patch
 "$nvcc" -V | grep -F 'V13.0.88' || { echo 'Set NVCC to the CUDA 13.0.88 compiler' >&2; exit 1; }
+bash q45/build-sampling.sh "$dest/q45/src/kernels/cuda/mistral5_prefill.cuh" "$dest"
+cp "$dest/sampling.cubin" "$Z/"
 # Alexbob0 v1.0 q45/rebuild.sh settings, with upstream executable-section verification.
 (
     cd "$dest"
@@ -52,6 +55,9 @@ from q26_elf import fingerprint
 if fingerprint(Path('AllOpt.cubin')) != (222, '6d57eb766d0b2f0f4607e3995c9662e84a24f8a8f0479909cce84e6ab78560f9'):
     raise SystemExit('CUDA executable sections differ from Q45 v1.0')
 print('All 222 Q45 CUDA executable sections match')
+if fingerprint(Path('sampling.cubin')) != (2, '9944e35632495039d4a8c6227bbcd7e5d1f52d91f06a4f89c1a09408cc5b1419'):
+    raise SystemExit('CUDA executable sections differ from the tested Q45 sampler')
+print('Both local sampling kernels match')
 CHECK
 )
 docker run --rm --network none --user "$(id -u):$(id -g)" --memory 1536m --memory-swap 1536m \

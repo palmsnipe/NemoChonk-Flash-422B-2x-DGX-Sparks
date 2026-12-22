@@ -1,0 +1,365 @@
+--- a/sampling.cu
++++ b/sampling.cu
+@@ -14,6 +14,36 @@
+   const uint32_t h = ml5_hash32(seed, a, b);
+   return ((float)(h >> 8) + 0.5f) * (1.0f / 16777216.0f);
+ }
++// Local Q45 width-eight specialization. Only the 8x2 path calls these kernels.
++// The last eight rows of the existing 24-row arena are unused at this depth.
++// Put the statistics immediately after the sixteen sequence-major logit rows.
++struct alignas(16) Distribution { float maximum, cutoff, mass, unused; };
++__device__ __forceinline__ Distribution* stats(__nv_bfloat16 *arena, int V) {
++  return reinterpret_cast<Distribution*>(arena + 16LL * V);
++}
++
++// Preserve the original binary reduction tree, including the order of
++// floating point additions. The last warp needs no block barriers.
++__device__ __forceinline__ float sum256(float x, float *sm) {
++  int t = threadIdx.x;
++  sm[t] = x;
++  __syncthreads();
++  if (t < 128) sm[t] += sm[t+128];
++  __syncthreads();
++  if (t < 64) sm[t] += sm[t+64];
++  __syncthreads();
++  if (t < 32) {
++    float v = sm[t] + sm[t+32];
++#pragma unroll
++    for (int i=16; i>0; i>>=1) v += __shfl_down_sync(0xffffffff, v, i);
++    if (!t) sm[0] = v;
++  }
++  __syncthreads();
++  float total = sm[0];
++  __syncthreads();
++  return total;
++}
++
+ // Exact nucleus (top_p) + min_p cutoff `tau` and exact truncated partition sum `Z_trunc = sum_{v >= tau} exp((v - max_v) * inv_t)`.
+ // Matches tf_ml5_sample_topp_bf16's exact 24-step (or exact BF16 early-exit) binary search invariant:
+ // mass(v >= lo) >= target holds at every step, and `z_lo` tracks the exact mass at `lo` with zero extra passes.
+@@ -30,6 +60,12 @@
+   const int tid = threadIdx.x;
+   float loc_z = 0.0f;
+   float loc_min = max_v;
++  // A bounded cache, never a top-K approximation. Keep original thread and
++  // vector order. A single overflow or insufficient mass forces a dense search.
++  constexpr int limit = 8;
++  __shared__ float candidates[limit][256];
++  int count = 0;
++  float floor_v = fmaxf(thresh, max_v - 7.0f / inv_t);
+   if ((V & 7) == 0) {
+     const uint4* row8 = reinterpret_cast<const uint4*>(row);
+     const int v8 = V >> 3;
+@@ -39,6 +75,16 @@
+ #pragma unroll
+       for (int q = 0; q < 4; ++q) {
+         const float2 f = __bfloat1622float2(bp[q]);
++        if (top_p < 0.9999f && count <= limit) {
++          if (f.x >= floor_v) {
++            if (count < limit) candidates[count][tid] = f.x;
++            ++count;
++          }
++          if (f.y >= floor_v) {
++            if (count < limit) candidates[count][tid] = f.y;
++            ++count;
++          }
++        }
+         if (f.x >= thresh) { loc_z += expf((f.x - max_v) * inv_t); if (f.x < loc_min) loc_min = f.x; }
+         if (f.y >= thresh) { loc_z += expf((f.y - max_v) * inv_t); if (f.y < loc_min) loc_min = f.y; }
+       }
+@@ -52,14 +98,7 @@
+       }
+     }
+   }
+-  sm[tid] = loc_z;
+-  __syncthreads();
+-  for (int s = 128; s > 0; s >>= 1) {
+-    if (tid < s) sm[tid] += sm[tid + s];
+-    __syncthreads();
+-  }
+-  const float Z = sm[0];
+-  __syncthreads();
++  const float Z = sum256(loc_z, sm);
+   if (top_p >= 0.9999f) {
+     out_tau = thresh;
+     out_z = Z;
+@@ -76,6 +115,15 @@
+   float z_lo = Z;
+   __syncthreads();
+   const float target = fminf(fmaxf(top_p, 1e-6f), 1.0f) * Z;
++  bool cached = !__syncthreads_or(count > limit || (V & 7));
++  if (cached) {
++    float mass = 0.f;
++#pragma unroll
++    for (int i=0; i<limit; ++i) {
++      if (i < count) mass += expf((candidates[i][tid] - max_v) * inv_t);
++    }
++    cached = sum256(mass, sm) >= target;
++  }
+   for (int iter = 0; iter < 24; ++iter) {
+ #ifdef TF_M5_TOPP_EARLY
+     if (isfinite(lo) && isfinite(hi) && (lo >= 0x1p-126f || hi <= -0x1p-126f) &&
+@@ -84,8 +132,22 @@
+ #endif
+     const float mid = 0.5f * (lo + hi);
+     const float cut = fmaxf(mid, thresh);
++    // All cuts below the cache floor pass by monotonicity. Maintain the
++    // same search bounds as the dense kernel, even with masked logits.
++    if (cached && cut < floor_v) {
++      lo = mid;
++      continue;
++    }
+     float m_sum = 0.0f;
+-    if ((V & 7) == 0) {
++    if (cached) {
++#pragma unroll
++      for (int i=0; i<limit; ++i) {
++        if (i < count) {
++          float x = candidates[i][tid];
++          if (x >= cut) m_sum += expf((x - max_v) * inv_t);
++        }
++      }
++    } else if ((V & 7) == 0) {
+       const uint4* row8 = reinterpret_cast<const uint4*>(row);
+       const int v8 = V >> 3;
+       for (int i8 = tid; i8 < v8; i8 += 256) {
+@@ -104,35 +166,44 @@
+         if (v >= cut) m_sum += expf((v - max_v) * inv_t);
+       }
+     }
+-    sm[tid] = m_sum;
+-    __syncthreads();
+-    for (int s = 128; s > 0; s >>= 1) {
+-      if (tid < s) sm[tid] += sm[tid + s];
+-      __syncthreads();
+-    }
+-    if (sm[0] >= target) {
++    float mass = sum256(m_sum, sm);
++    if (mass >= target) {
+       lo = mid;
+-      z_lo = sm[0];
++      z_lo = mass;
+     } else {
+       hi = mid;
+     }
+-    __syncthreads();
+   }
+   out_tau = fmaxf(thresh, lo);
++  // A coarse interval can terminate just below floor_v. Recompute the
++  // final mass in the same eight-element stripes in that rare case.
++  if (cached && out_tau < floor_v) {
++    float sum = 0.f;
++    for (int j=tid*8; j<V; j+=256*8) {
++#pragma unroll
++      for (int q=0; q<8; ++q) {
++        float x = __bfloat162float(row[j+q]);
++        if (x >= out_tau) sum += expf((x - max_v) * inv_t);
++      }
++    }
++    z_lo = sum256(sum, sm);
++  }
+   out_z = z_lo;
+ }
+-__global__ void tf_ml5_sample_topp_bf16(
++extern "C" __global__ void q45_propose(
+     const __nv_bfloat16* __restrict__ logits,
+     const float* __restrict__ temps,
+     const float* __restrict__ top_ps,
+     const float* __restrict__ min_ps,
+     const uint64_t* __restrict__ seeds,
+     int32_t* __restrict__ out_ids,
+-    int B, int V) {
++    int B, int V, __nv_bfloat16* __restrict__ arena, int step) {
+   const int b = blockIdx.x;
+   if (b >= B) return;
+   const int tid = threadIdx.x;
+   const __nv_bfloat16* row = logits + (int64_t)b * V;
++  const int index = b * 2 + step;
++  __nv_bfloat16* packed = arena + (int64_t)index * V;
+   const float temp = temps[b];
+   const float top_p = top_ps[b];
+   const float min_p = min_ps[b];
+@@ -149,6 +220,7 @@
+     const int v8 = V >> 3;
+     for (int i8 = tid; i8 < v8; i8 += 256) {
+       const uint4 raw = __ldg(row8 + i8);
++      reinterpret_cast<uint4*>(packed)[i8] = raw;
+       const __nv_bfloat162* bp = reinterpret_cast<const __nv_bfloat162*>(&raw);
+       const int base_i = i8 << 3;
+ #pragma unroll
+@@ -161,6 +233,7 @@
+     }
+   } else {
+     for (int i = tid; i < V; i += 256) {
++      packed[i] = row[i];
+       const float v = __bfloat162float(row[i]);
+       if (v > max_v || (v == max_v && i < max_i)) { max_v = v; max_i = i; }
+     }
+@@ -190,97 +263,9 @@
+   const float inv_t = 1.0f / fmaxf(temp, 1e-5f);
+   const float thresh = (min_p > 0.0f) ? (m_logit + temp * logf(min_p)) : -1e30f;
+ 
+-  // Determine exact nucleus cutoff `tau`: for top_p >= 0.9999f, tau = thresh;
+-  // for top_p < 0.9999f, exact binary search over ALL V tokens (zero modulo-256 or top-64 drop!).
+-  float tau = thresh;
+-  if (top_p < 0.9999f) {
+-    float loc_z = 0.0f;
+-    float loc_min = m_logit;
+-    if ((V & 7) == 0) {
+-      const uint4* row8 = reinterpret_cast<const uint4*>(row);
+-      const int v8 = V >> 3;
+-      for (int i8 = tid; i8 < v8; i8 += 256) {
+-        const uint4 raw = __ldg(row8 + i8);
+-        const __nv_bfloat162* bp = reinterpret_cast<const __nv_bfloat162*>(&raw);
+-#pragma unroll
+-        for (int q = 0; q < 4; ++q) {
+-          const float2 f = __bfloat1622float2(bp[q]);
+-          if (f.x >= thresh) { loc_z += expf((f.x - m_logit) * inv_t); if (f.x < loc_min) loc_min = f.x; }
+-          if (f.y >= thresh) { loc_z += expf((f.y - m_logit) * inv_t); if (f.y < loc_min) loc_min = f.y; }
+-        }
+-      }
+-    } else {
+-      for (int i = tid; i < V; i += 256) {
+-        const float v = __bfloat162float(row[i]);
+-        if (v >= thresh) {
+-          loc_z += expf((v - m_logit) * inv_t);
+-          if (v < loc_min) loc_min = v;
+-        }
+-      }
+-    }
+-    s_val[tid] = loc_z;
+-    __syncthreads();
+-    for (int s = 128; s > 0; s >>= 1) {
+-      if (tid < s) s_val[tid] += s_val[tid + s];
+-      __syncthreads();
+-    }
+-    const float Z = s_val[0];
+-    __syncthreads();
+-    s_val[tid] = loc_min;
+-    __syncthreads();
+-    for (int s = 128; s > 0; s >>= 1) {
+-      if (tid < s && s_val[tid + s] < s_val[tid]) s_val[tid] = s_val[tid + s];
+-      __syncthreads();
+-    }
+-    float lo = s_val[0];
+-    float hi = m_logit;
+-    __syncthreads();
+-    const float target = fminf(fmaxf(top_p, 1e-6f), 1.0f) * Z;
+-    // Loop invariant: mass(v >= lo) >= target holds at every step -> boundary token is never dropped.
+-    for (int iter = 0; iter < 24; ++iter) {
+-#ifdef TF_M5_TOPP_EARLY
+-      // Uniform bounds. Keep the 24-step reference around signed zero and subnormals.
+-      if (isfinite(lo) && isfinite(hi) && (lo >= 0x1p-126f || hi <= -0x1p-126f) &&
+-          __bfloat162float(__float2bfloat16_ru(lo)) ==
+-          __bfloat162float(__float2bfloat16_rd(hi))) break;
+-#endif
+-      const float mid = 0.5f * (lo + hi);
+-      const float cut = fmaxf(mid, thresh);
+-      float m_sum = 0.0f;
+-      if ((V & 7) == 0) {
+-        const uint4* row8 = reinterpret_cast<const uint4*>(row);
+-        const int v8 = V >> 3;
+-        for (int i8 = tid; i8 < v8; i8 += 256) {
+-          const uint4 raw = __ldg(row8 + i8);
+-          const __nv_bfloat162* bp = reinterpret_cast<const __nv_bfloat162*>(&raw);
+-#pragma unroll
+-          for (int q = 0; q < 4; ++q) {
+-            const float2 f = __bfloat1622float2(bp[q]);
+-            if (f.x >= cut) m_sum += expf((f.x - m_logit) * inv_t);
+-            if (f.y >= cut) m_sum += expf((f.y - m_logit) * inv_t);
+-          }
+-        }
+-      } else {
+-        for (int i = tid; i < V; i += 256) {
+-          const float v = __bfloat162float(row[i]);
+-          if (v >= cut) m_sum += expf((v - m_logit) * inv_t);
+-        }
+-      }
+-      s_val[tid] = m_sum;
+-      __syncthreads();
+-      for (int s = 128; s > 0; s >>= 1) {
+-        if (tid < s) s_val[tid] += s_val[tid + s];
+-        __syncthreads();
+-      }
+-      if (s_val[0] >= target) {
+-        lo = mid;
+-      } else {
+-        hi = mid;
+-      }
+-      __syncthreads();
+-    }
+-    tau = fmaxf(thresh, lo);
+-  }
++  float tau, mass;
++  ml5_find_topp_cutoff_and_z(row, V, m_logit, inv_t, thresh, top_p, s_val, tau, mass);
++  if (tid == 0) stats(arena, V)[index] = {m_logit, tau, mass, 0.f};
+ 
+   // Exact Gumbel-max over all tokens in the exact nucleus/min_p set {i : row[i] >= tau}.
+   float best_g = -1e30f;
+@@ -317,18 +302,22 @@
+     float temps[4], top_ps[4], min_ps[4];
+ };
+ static_assert(sizeof(Ml5SampleParams) == 80, "param layout mismatch");
+-__global__ void tf_ml5_mtp_verify_sample_parallel(
++struct BatchParams { Ml5SampleParams group[2]; };
++extern "C" __global__ void q45_verify(
+     const __nv_bfloat16* __restrict__ draft_logits, // [depth, V]
+     const __nv_bfloat16* __restrict__ base_logits,  // [depth+1, V]
+     const int32_t* __restrict__ draft_ids,          // [depth]
+-    const Ml5SampleParams opts,
++    const BatchParams batch,
+     int32_t* __restrict__ out_tokens,
+     int V, int depth) {
+   const int sidx = blockIdx.y;
+   const int k = blockIdx.x;
+-  if (sidx >= 4 || k > depth || opts.temps[sidx] <= 0.0f) return;
+-  const float temp=opts.temps[sidx], top_p=opts.top_ps[sidx], min_p=opts.min_ps[sidx];
+-  const uint64_t seed=opts.seeds[sidx];
++  const Ml5SampleParams& opts = batch.group[sidx / 4];
++  const int lane = sidx % 4;
++  if (k > depth || opts.temps[lane] <= 0.0f) return;
++  const auto *saved = reinterpret_cast<const Distribution*>(draft_logits + 16LL * V);
++  const float temp=opts.temps[lane], top_p=opts.top_ps[lane], min_p=opts.min_ps[lane];
++  const uint64_t seed=opts.seeds[lane];
+   draft_logits += sidx*(int64_t)depth*V;
+   base_logits += sidx*(int64_t)(depth+1)*V;
+   draft_ids += sidx*(depth+1);
+@@ -344,14 +333,12 @@
+     const __nv_bfloat16* dl = draft_logits + (int64_t)k * V;
+     const int32_t d_id = draft_ids[k];
+ 
+-    // Max of base (with deterministic argmax fallback) and draft logits.
+-    float mb = -1e30f, md = -1e30f;
++    const auto proposal = saved[sidx * depth + k];
++    float mb = -1e30f;
+     int32_t mbi = 0x7fffffff;
+     for (int i = tid; i < V; i += 256) {
+       const float vb = __bfloat162float(__ldg(bl + i));
+-      const float vd = __bfloat162float(__ldg(dl + i));
+       if (vb > mb || (vb == mb && i < mbi)) { mb = vb; mbi = i; }
+-      md = fmaxf(md, vd);
+     }
+     sm[tid] = mb; si[tid] = mbi; __syncthreads();
+     for (int s = 128; s > 0; s >>= 1) {
+@@ -365,18 +352,11 @@
+     const float max_b = sm[0];
+     const int32_t max_b_id = si[0];
+     __syncthreads();
+-    sm[tid] = md; __syncthreads();
+-    for (int s = 128; s > 0; s >>= 1) { if (tid < s) sm[tid] = fmaxf(sm[tid], sm[tid + s]); __syncthreads(); }
+-    const float max_d = sm[0];
+-    __syncthreads();
+-
++    const float max_d = proposal.maximum;
++    const float td = proposal.cutoff, Zd = proposal.mass;
+     const float thresh_b = (min_p > 0.0f) ? (max_b + temp * logf(min_p)) : -1e30f;
+-    const float thresh_d = (min_p > 0.0f) ? (max_d + temp * logf(min_p)) : -1e30f;
+-
+-    float tb = thresh_b, Zb = 0.0f;
+-    float td = thresh_d, Zd = 0.0f;
++    float tb, Zb;
+     ml5_find_topp_cutoff_and_z(bl, V, max_b, inv_t, thresh_b, top_p, sm, tb, Zb);
+-    ml5_find_topp_cutoff_and_z(dl, V, max_d, inv_t, thresh_d, top_p, sm, td, Zd);
+ 
+     if (tid == 0) {
+       const float vb = __bfloat162float(__ldg(bl + d_id));

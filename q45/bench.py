@@ -10,7 +10,7 @@ import threading
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('source', type=Path, help='Alexbob0 v1.0 checkout')
 parser.add_argument('url', help='Server root, without /v1')
-parser.add_argument('suite', choices=['compare', 'vision-text', 'sample', 'stress', 'eight', 'eight-copy', 'eight-prefix', 'eight-mixed', 'eight-long', 'eight-drafts'])
+parser.add_argument('suite', choices=['compare', 'vision-text', 'sample', 'stress', 'eight', 'eight-copy', 'eight-prefix', 'eight-mixed', 'eight-long', 'eight-drafts', 'eight-sampling'])
 parser.add_argument('--context', type=int, choices=(393216, 524288))
 args = parser.parse_args()
 sys.path.insert(0, str(args.source / 'q45'))
@@ -106,6 +106,15 @@ elif args.suite in ('eight-copy', 'eight-mixed', 'eight-long'):
         wave('mixed-copy', bodies, passages)
     else:
         wave('exact-copy', bodies, passages)
+elif args.suite == 'eight-sampling':
+    # Repeated width-eight top-p runs, alternating tasks. Warm each distinct batch.
+    for rep in range(4):
+        for task in ('code', 'prose'):
+            bodies = [dict(bench.chat(bench.job(task, i % 4, 10 + i // 4), 192),
+                           temperature=0.6, top_p=0.95, seed=771 + i + rep * 8)
+                      for i in range(8)]
+            wave(f'warm-{task}-{rep}', [dict(body, max_tokens=4) for body in bodies])
+            wave(f'sampled-{task}-{rep}', bodies)
 elif args.suite == 'eight-drafts':
     # Same jobs, seeds and lengths for eager, captured and grouped builds.
     # Warm the eight lanes before timing either path.
