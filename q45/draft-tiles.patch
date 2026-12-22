@@ -1,0 +1,63 @@
+--- a/cuda_mtp.zig
++++ b/cuda_mtp.zig
+@@ -479,14 +479,12 @@
+     var pk = dim;
+     var pnp = LM_ARGMAX_PARTS;
+     var args1 = [_]?*anyopaque{ &pw, &psc, &ptids, &px, &pv, &pi, &pb, &pn, &pk, &pnp };
+-    if (dim == 5632 and B >= 2 and B <= 4) {
+-        const fnc = switch (B) {
+-            2 => eng.k.q21_g2,
+-            3 => eng.k.q21_g3,
+-            else => eng.k.q21_g4,
+-        };
+-        const threads: u32 = if (B == 4) 512 else 256;
+-        try eng.cuda.launchOn(eng.stream, fnc, .{ @intCast(LM_ARGMAX_PARTS), 1, 1 }, .{ threads, 1, 1 }, 0, &args1);
++    const tiles = types.draftHeadTiles(dim, B);
++    if (tiles != 0) {
++        try eng.cuda.launchOn(eng.stream, eng.k.q21_g4, .{ @intCast(LM_ARGMAX_PARTS), tiles, 1 }, .{ 512, 1, 1 }, 0, &args1);
++    } else if (dim == 5632 and (B == 2 or B == 3)) {
++        const fnc = if (B == 2) eng.k.q21_g2 else eng.k.q21_g3;
++        try eng.cuda.launchOn(eng.stream, fnc, .{ @intCast(LM_ARGMAX_PARTS), 1, 1 }, .{ 256, 1, 1 }, 0, &args1);
+     } else {
+         try eng.cuda.launchOn(eng.stream, eng.k.mxfp4_lm_head_argmax_part, .{ @intCast(LM_ARGMAX_PARTS), @intCast(B), 1 }, .{ 128, 1, 1 }, 0, &args1);
+     }
+--- a/cuda_types.zig
++++ b/cuda_types.zig
+@@ -2255,6 +2255,25 @@
+     }
+ }
+ 
++/// Q21 kernels use blockIdx.y * ROWS as their first row. At eight
++/// streams, split into two independent four-row tiles, each sharing
++/// one read of the packed weights. No extra workspace or padded slots.
++pub fn draftHeadTiles(dim: i32, batch: i32) u32 {
++    return if (dim == 5632 and (batch == 4 or batch == 8)) @intCast(@divExact(batch, 4)) else 0;
++}
++
++test "Q21 draft tiles cover exactly the selected rows" {
++    for (1..MAX_DECODE_SLOTS + 1) |b| {
++        const tiles = draftHeadTiles(5632, @intCast(b));
++        if (b == 4 or b == 8) {
++            try std.testing.expect(tiles * 4 == b);
++        } else {
++            try std.testing.expect(tiles == 0);
++        }
++        try std.testing.expect(draftHeadTiles(4096, @intCast(b)) == 0);
++    }
++}
++
+ /// Fast MXFP4 shortlist draft logits for lossless sampled MTP rejection sampling!
+ /// Non-shortlist vocab entries get -10000 (BF16 0xc61c -> exact q(y)=0), shortlist gets MXFP4 logits.
+ pub fn launchDraftLmHeadShortlistLogits(eng: anytype, x_ptr: CUdeviceptr, out_full_logits: CUdeviceptr, B: i32) !void {
+@@ -2274,8 +2293,9 @@
+         var pk = dim;
+         var pnp = num_parts;
+         var args = [_]?*anyopaque{ &pw, &psc, &px, &po, &pb, &pn, &pk, &pnp };
+-        if (dim == 5632 and B == 4) {
+-            try eng.cuda.launchOn(eng.stream, eng.k.q21_s4, .{ @intCast(num_parts), 1, 1 }, .{ 512, 1, 1 }, 0, &args);
++        const tiles = draftHeadTiles(dim, B);
++        if (tiles != 0) {
++            try eng.cuda.launchOn(eng.stream, eng.k.q21_s4, .{ @intCast(num_parts), tiles, 1 }, .{ 512, 1, 1 }, 0, &args);
+         } else {
+             try eng.cuda.launchOn(eng.stream, eng.k.mxfp4_lm_head_logits, .{ @intCast(num_parts), @intCast(B), 1 }, .{ 128, 1, 1 }, 0, &args);
+         }
