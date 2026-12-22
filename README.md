@@ -2,7 +2,7 @@
 
 Serve **NemoChonk-Flash-422B-A24B-Preview** through an OpenAI-compatible API on two headless NVIDIA GB10 systems. New installations use **Q45 with four fixed 1,048,576-token sessions**. The two GPUs split the FP8 KV cache, giving 4,194,304 tokens in total. Input, reasoning and output share each slot. An idle slot cannot lend space to another session.
 
-Thanks to [@Alexbob0](https://github.com/Alexbob0) for the [Q45 TensorFold engine and benchmark suite](https://github.com/Alexbob0/mistral-5-flash-nemochonk-422b-2x-spark/releases/tag/v1.0) and the [v1.1 improvements](https://github.com/Alexbob0/mistral-5-flash-nemochonk-422b-2x-spark/releases/tag/v1.1). His v1.1 release builds on our split Pixtral encoder and sharded serving work. We brought his pixel cache, paired text snapshots and predictive edit example back to our eight-session profile.
+Thanks to [@Alexbob0](https://github.com/Alexbob0) for the [Q45 TensorFold engine and benchmark suite](https://github.com/Alexbob0/mistral-5-flash-nemochonk-422b-2x-spark/releases/tag/v1.0) and the [v1.1 improvements](https://github.com/Alexbob0/mistral-5-flash-nemochonk-422b-2x-spark/releases/tag/v1.1). His v1.1 release builds on our split Pixtral encoder and sharded serving work. Our eight-session profile adapts his idle cache and adaptive draft depth alongside the pixel cache, paired text snapshots and predictive edit example.
 
 [Install](#install-on-the-head) · [Operate](#operate) · [Upgrades and P25](#upgrades-and-p25) · [Q45 details](q45/README.md) · [Benchmark results](benchmarks/q45-sharded/README.md)
 
@@ -26,21 +26,37 @@ The largest simultaneous test used four 270,382-token prompts with a common pref
 
 ### Experimental eight-slot Q45 with vision
 
-The [v0.6.0 measurements](benchmarks/q45-eight/v11.md) cover the eight-slot profile on two DGX Sparks. A repeated question about a losslessly re-encoded 896 px screenshot reached first content in a median of **10.9 ms** across five re-encodings. After a restart, an optional disk snapshot restored all 81,918 text tokens in one test, bringing first content from 35.47 s cold to **452 ms** once the model was ready.
+**v0.7.0** adds opt-in idle history banks, adaptive speculative decoding and larger prefill chunks. With eight clients, median time to first token (TTFT) on fully cached sampled prompts fell from **292.3 to 20.0 ms**. Aggregate decode rose **8.9% greedy** and **4.9% sampled**.
 
-Eight clients averaged **137.73 tok/s greedy** and **128.27 tok/s sampled** in the 128-token concurrency sweep. Results varied at lower concurrency. These runs compare our own builds. We have no matched speed comparison against Alexbob0’s four-session configuration.
+| Clients | Greedy tok/s, v0.6 → tuned v0.7 | Sampled tok/s, v0.6 → tuned v0.7 | Cached sampled TTFT |
+|---:|---:|---:|---:|
+| 1 | 50.38 → 51.84 | 42.23 → 45.50 | 4.9 → 4.8 ms |
+| 2 | 74.02 → 76.94 | 62.33 → 63.39 | 41.1 → 6.9 ms |
+| 4 | 91.06 → 94.26 | 88.08 → 90.83 | 115.8 → 12.1 ms |
+| 6 | 112.43 → 117.90 | 107.98 → 113.38 | 200.6 → 15.3 ms |
+| 8 | 137.73 → 149.92 | 128.27 → 134.61 | 292.3 → 20.0 ms |
+
+Four batches of short code and prose prompts per width and mode, up to 128 output tokens per client. All 84 greedy outputs matched. Sampled runs used temperature 0.6 and top-p 0.95, with three early stops in the tuned build and one in the baseline. These measurements compare two builds of our recipe on the same pair of Sparks. Small differences can vary between runs.
+
+Cold prefill stayed near 2,400 tokens/s. With four simultaneous 81,920-token prompts, median cold TTFT went from 92.07 to 90.78 s. Exact replays went from 170 to 82 ms. The largest benefit was on concurrent cache hits.
+
+[Enable the tested settings](q45/README.md#eight-slot-tuning) · [Method and results](benchmarks/q45-eight/adaptive.md) · [Measurements and hashes](benchmarks/q45-eight/adaptive.json)
 
 #### How the profiles differ
 
-| Setting | [Alexbob0 v1.1](https://github.com/Alexbob0/mistral-5-flash-nemochonk-422b-2x-spark/blob/v1.1/recipe/run.sh) | Our tested eight-slot profile |
+| Setting | [Alexbob0 v1.1](https://github.com/Alexbob0/mistral-5-flash-nemochonk-422b-2x-spark/blob/v1.1/recipe/run.sh) | Our tuned v0.7.0 eight-slot profile |
 |---|---:|---:|
 | Fixed slots × context | 4 × 524,288 | 8 × 524,288 |
 | Total FP8 KV positions | 2,097,152 | 4,194,304 |
 | Projection cache per Spark | 5 GiB | 2 GiB |
-| Prefill chunk | 12,256 | 6,144 |
-| Eligible text snapshot length | 16,384–147,456 | 16,384–86,016 |
+| Prefill chunk | 12,256 | 7,168 |
+| Eligible displaced text prefix | 16,384–147,456 | 16,384–24,576 (RAM only) |
 
 Both recipes use the same hybrid EXL3/MXFP4 model layout. Our eight-slot profile makes room for more simultaneous conversations. Our default four-slot profile allocates the same 4M KV across four 1M contexts. [Snapshot setup and privacy](q45/README.md#alexbob0-v11-features-on-eight-slots)
+
+#### v0.6.0 image reuse and disk snapshots
+
+The [v0.6.0 measurements](benchmarks/q45-eight/v11.md) used 6,144-token chunks. A repeated question about a losslessly re-encoded 896 px screenshot reached first content in a median of **10.9 ms** across five re-encodings. With disk snapshots enabled, an 81,918-token text prompt took **452 ms** after a restart and warm-up, down from 35.47 s cold. For disk snapshots, keep 6,144-token chunks and use `Q45_PERSIST=1`. This supports 16,384–86,016-token text prefixes.
 
 #### Earlier v0.5.0 benchmarks
 

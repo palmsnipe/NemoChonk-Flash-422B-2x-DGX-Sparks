@@ -1,6 +1,8 @@
 # Eight fixed sessions with vision
 
-This experiment keeps the sharded Q45 model, 2 GiB of projection cache per GPU, 6,144-token prefill chunks and the split Pixtral encoder. The normal profile still has four 1M slots. Run only one profile at a time.
+See the [v0.7.0 measurements](adaptive.md) and [tuning instructions](../../q45/README.md#eight-slot-tuning) for the optional 7,168-token chunks, idle history banks and adaptive drafts.
+
+The original experiment keeps the sharded Q45 model, 2 GiB of projection cache per GPU, 6,144-token prefill chunks and the split Pixtral encoder. The normal profile still has four 1M slots. Run only one profile at a time.
 
 ## Configuration
 
