@@ -1,0 +1,79 @@
+"""Matched v1.0 streaming benchmark plus distinct four-slot retrieval checks."""
+import argparse
+import concurrent.futures
+import json
+from pathlib import Path
+import statistics
+import sys
+import threading
+
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument('source', type=Path, help='Alexbob0 v1.0 checkout')
+parser.add_argument('url', help='Server root, without /v1')
+parser.add_argument('suite', choices=['compare', 'sample', 'stress'])
+args = parser.parse_args()
+sys.path.insert(0, str(args.source / 'q45'))
+from performance import bench
+
+bench.base = args.url
+bench.args = argparse.Namespace(timeout=600, temp=0, save=None)
+state = json.loads(bench.get('health'))
+if (state['warming'] or state['lanes'] != 4 or state['pool_tokens'] != 4194304
+        or state['context_length'] != 1048576):
+    sys.exit('Expected four ready 1M slots')
+
+
+def wave(name, bodies, expected=None):
+    before = bench.metrics()
+    if before['requests_running'] or before['requests_waiting']:
+        sys.exit('Another request is running')
+    sync = threading.Barrier(len(bodies))
+    with concurrent.futures.ThreadPoolExecutor(len(bodies)) as pool:
+        batch = list(pool.map(lambda body: bench.run(body, sync), bodies))
+    after = bench.metrics()
+    if after['requests_started_total'] - before['requests_started_total'] != len(bodies):
+        raise RuntimeError('Unexpected traffic')
+    origin = min(t for t, *_ in batch)
+    rows = []
+    for i, (start, row, answer, _) in enumerate(batch):
+        if expected and answer.strip() != expected[i]:
+            raise RuntimeError(f'{name} client {i} expected {expected[i]}, got {answer[:80]!r}')
+        row['offset'] = start - origin
+        rows.append(row)
+    elapsed = max(r['offset'] + r['wall'] for r in rows) - min(r['offset'] + r['first'] for r in rows)
+    tps = sum(r['output'] - 1 for r in rows) / elapsed
+    first = statistics.median(r['first'] for r in rows)
+    cached = int(after['prompt_tokens_cached_total'] - before['prompt_tokens_cached_total'])
+    print(json.dumps(dict(name=name, tps=round(tps, 3), ttft=first, cached=cached,
+                          ok=True if expected else None, rows=rows)), flush=True)
+    print(name, round(tps, 2), 'TTFT', round(first, 4), 'cached', cached,
+          'out', [r['output'] for r in rows], file=sys.stderr, flush=True)
+    if name.startswith('cold-') and cached:
+        raise RuntimeError('Cold case unexpectedly reused a prefix')
+
+
+if args.suite == 'compare':
+    wave('smoke', [bench.chat('Give the result of 17 * 23 in digits only.', 16)], ['391'])
+    for rep in range(3):
+        for task in ('code', 'prose', 'json', 'copy'):
+            for n in (1, 2, 4):
+                wave(f'{task}-{rep}-{n}', [bench.chat(bench.job(task, i, 0), 192) for i in range(n)])
+    for size in (32768, 131072):
+        msg = bench.history(0, size)
+        msg[0]['content'] = f'Perf45-{size}. ' + msg[0]['content']
+        for phase in ('cold', 'warm'):
+            wave(f'{phase}-{size}', [bench.chat(msg, 16)], [bench.tickets[0]])
+elif args.suite == 'sample':
+    bench.args.temp = 0.6
+    for n in (1, 2, 4):
+        bodies = [bench.chat(bench.job('code', i, 1), 192) for i in range(n)]
+        for body in bodies:
+            body['top_p'] = .95
+        wave(f'sampled-code-{n}', bodies)
+else:
+    for phase in ('distinct', 'repeat', 'suffix'):
+        messages = [bench.history(i, 16384 + i * 128) for i in range(4)]
+        if phase == 'suffix':
+            for msg in messages:
+                msg[0]['content'] += ' No explanation.'
+        wave(phase, [bench.chat(msg, 16) for msg in messages], bench.tickets)

@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+source q45/profile.sh
+rank=$1
+[[ $rank =~ ^[01]$ ]]
+name=nemo-sharded-q45-rank$rank
+pidfile="$PWD/logs/q45-guard.pid"
+model="$Q45_ROOT/manifests/native$rank"
+if [[ $rank == 0 ]]; then iface=$HEAD_IFACE; hcas=$HEAD_HCAS; else iface=$WORKER_IFACE; hcas=$WORKER_HCAS; fi
+case "$2" in
+stop)
+    if docker inspect "$name" &>/dev/null; then
+        [[ $(docker inspect -f '{{index .Config.Labels "nemochonk.recipe"}}' "$name") == "$PWD" ]]
+        docker stop --time 15 "$name"
+        docker logs "$name" >"logs/q45-rank$rank-$(date +%Y%m%d-%H%M%S).log" 2>&1
+        docker rm "$name"
+    fi
+    ./memguard.sh stop "$pidfile"
+    ;;
+check|run)
+    sha256sum -c runtime/q45.sha256
+    docker image inspect "$IMAGE" >/dev/null
+    [[ -z "$(ss -ltnH "sport = :$PORT or sport = :$PEER_PORT")" ]] || { echo "Serving ports in use"; exit 1; }
+    ! docker inspect "$name" &>/dev/null || exit 1
+    IFS=, read -ra rails <<< "$hcas"
+    [[ ${#rails[@]} == 2 && ${rails[0]} != "${rails[1]}" ]]
+    for rail in "${rails[@]}"; do
+        grep -q ACTIVE "/sys/class/infiniband/$rail/ports/1/state"
+        grep -qi 'RoCE v2' "/sys/class/infiniband/$rail/ports/1/gid_attrs/types/$GID_INDEX"
+    done
+    ./runtime/plan "$model" "$model/manifest.json" "$rank" 2>logs/plan
+    need=$(awk -v c="$Q45_CHUNK" -v m="$Q45_CACHE_MIB" '$1==1048576 && $2==c && $3==m {print $4}' logs/plan)
+    free=$(awk '/^MemAvailable:/{print $2}' /proc/meminfo)
+    [[ $need =~ ^[0-9]+$ && $free =~ ^[0-9]+$ ]]
+    echo "Rank $rank needs $need KiB including 10 GiB reserve, available $free KiB"
+    (( free >= MIN_AVAILABLE_GIB*1048576 && free >= need )) || exit 1
+    [[ $2 == run ]] || exit 0
+    budget=$((free/1048576))
+    (( budget*1048576 >= need )) || { echo 'Insufficient whole GiB for engine guard' >&2; exit 1; }
+    ./memguard.sh start "$name" "$MEMGUARD_GIB" "$PWD/logs/guard.log" "$pidfile" 4 "$MEMGUARD_HARD_GIB"
+    docker run -d --name "$name" --label "nemochonk.recipe=$PWD" \
+      --network host --gpus all --device /dev/infiniband --cap-add IPC_LOCK \
+      --ulimit memlock=-1 --ulimit stack=67108864 --user "$(id -u):$(id -g)" \
+      --read-only --tmpfs /tmp:rw,size=256m --shm-size 512m -e HOME=/tmp \
+      -v "$HF_REPO:$HF_REPO:ro" -v "$Q45_ROOT/models:$Q45_ROOT/models:ro" \
+      -v "$model:$model:ro" -v "$PWD/runtime:/runtime:ro" -v "$PWD/q45/serve.sh:/serve.sh:ro" \
+      -e NCCL_SOCKET_IFNAME="$iface" -e NCCL_IB_HCA="$hcas" -e NCCL_IB_GID_INDEX="$GID_INDEX" \
+      -e MODEL="$model" -e PEER="$HEAD_IP:$PEER_PORT" -e PORT="$PORT" -e RANK="$rank" \
+      -e TF_M5_HTTP_BIND="$API_HOST" -e REQUIRED_KIB="$need" -e BUDGET="$budget" \
+      -e Q45_CACHE_MIB="$Q45_CACHE_MIB" -e Q45_CHUNK="$Q45_CHUNK" \
+      --entrypoint bash "$IMAGE" /serve.sh
+    ;;
+*) exit 2 ;;
+esac
