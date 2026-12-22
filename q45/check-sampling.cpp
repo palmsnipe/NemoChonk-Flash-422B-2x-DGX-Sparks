@@ -1,5 +1,7 @@
 #include <cuda.h>
 #include <algorithm>
+#include <array>
+#include <cstring>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -19,14 +21,6 @@ static CUdeviceptr allocate(size_t bytes) {
     check(cuMemAlloc(&p, bytes));
     return p;
 }
-template<class T> static CUdeviceptr upload(const std::vector<T> &v) {
-    auto p = allocate(v.size() * sizeof(T));
-    check(cuMemcpyHtoD(p, v.data(), v.size() * sizeof(T)));
-    return p;
-}
-#include <cstring>
-#include <array>
-
 // Compare GPU proposal, packing, rejection/residual and bonus outputs against
 // the pinned cubin at the deployed vocabulary size. No model weights required.
 struct Params { uint64_t seeds[4]; float temps[4], top[4], low[4]; };

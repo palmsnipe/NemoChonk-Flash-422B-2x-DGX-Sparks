@@ -10,7 +10,7 @@ import threading
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('source', type=Path, help='Alexbob0 v1.0 checkout')
 parser.add_argument('url', help='Server root, without /v1')
-parser.add_argument('suite', choices=['compare', 'vision-text', 'sample', 'stress', 'eight', 'eight-copy', 'eight-prefix', 'eight-mixed', 'eight-long', 'eight-drafts', 'eight-sampling'])
+parser.add_argument('suite', choices=['compare', 'vision-text', 'sample', 'stress', 'eight', 'eight-copy', 'eight-prefix', 'eight-mixed', 'eight-long', 'eight-drafts', 'eight-sampling', 'eight-sampled-sweep'])
 parser.add_argument('--context', type=int, choices=(393216, 524288))
 args = parser.parse_args()
 sys.path.insert(0, str(args.source / 'q45'))
@@ -115,6 +115,18 @@ elif args.suite == 'eight-sampling':
                       for i in range(8)]
             wave(f'warm-{task}-{rep}', [dict(body, max_tokens=4) for body in bodies])
             wave(f'sampled-{task}-{rep}', bodies)
+elif args.suite == 'eight-sampled-sweep':
+    # Keep the first n clients identical across widths. Prime each batch
+    # independently so prefix hits from a smaller width do not bias TTFT.
+    for rep in range(2):
+        for task in ('code', 'prose'):
+            bodies = [dict(bench.chat(bench.job(task, i % 4, i // 4), 128),
+                           temperature=0.6, top_p=0.95, seed=423 + i + rep * 8)
+                      for i in range(8)]
+            for n in (1, 2, 4, 6, 8):
+                label = f'{task}-{rep}-{n}'
+                wave('warm-' + label, [dict(body, max_tokens=4) for body in bodies[:n]])
+                wave(label, bodies[:n])
 elif args.suite == 'eight-drafts':
     # Same jobs, seeds and lengths for eager, captured and grouped builds.
     # Warm the eight lanes before timing either path.
