@@ -8,6 +8,8 @@ Thanks to [@Alexbob0](https://github.com/Alexbob0) for the [v1.0 Q45 TensorFold 
 
 **Experimental vision** · [Setup, request format and limitations](vision/README.md) · [Accuracy and two-Spark benchmarks](benchmarks/q45-vision/README.md)
 
+**Experimental eight-slot profiles** · [384K and 512K setup, tradeoffs and measurements](benchmarks/q45-eight/README.md)
+
 ## Performance on two DGX Sparks
 
 | Concurrent clients | P25 4M | Local Q45 1M | Sharded Q45 4M | Gain over P25 |

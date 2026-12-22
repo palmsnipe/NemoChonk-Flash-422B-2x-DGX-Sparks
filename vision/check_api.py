@@ -35,7 +35,10 @@ def url(u):
     return dict(type="image_url", image_url={"url": u})
 
 h = get('/health')
-assert (h['lanes'], h['context_length'], h['pool_tokens']) == (4, 1048576, 4194304)
+ctx = int(sys.argv[2]) if len(sys.argv) > 2 else 1048576
+assert ctx in (393216, 524288, 1048576)
+lanes = 4 if ctx == 1048576 else 8
+assert (h['lanes'], h['context_length'], h['pool_tokens']) == (lanes, ctx, lanes * ctx)
 assert get('/vision/status')['healthy']
 assert model in [m['id'] for m in get('/v1/models')['data']]
 send(url('https://example.invalid/image.png'), expect=400)

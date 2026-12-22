@@ -17,7 +17,10 @@ pub fn main(init: std.process.Init) !void {
     try tp.validate(&cfg);
     const scan = try types.scanIndexOrManifest(a, init.io, dir, manifest, null, &cfg, tp);
     if (!scan.anyExl3() or !scan.has_dsa_indexer or !scan.mtp_compatible or !scan.mtp_has_dsa_indexer) return error.IncompleteManifest;
-    for ([_]u32{1048576, 786432, 524288}) |ctx| {
+    const slots = if (args.next()) |s| try std.fmt.parseInt(u32, s, 10) else 4;
+    if (slots != 4 and slots != 8) return error.InvalidSlotCount;
+    for ([_]u32{1048576, 786432, 524288, 393216}) |ctx| {
+        if ((slots == 8 and ctx > 524288) or (slots == 4 and ctx < 524288)) continue;
         for ([_]u16{6144, 8192, 12256}) |chunk| {
             for ([_]u8{2, 3, 4, 5, 6, 8, 10, 12, 13}) |cache| {
                 const profile = plan.WeightProfile{
@@ -29,7 +32,7 @@ pub fn main(init: std.process.Init) !void {
                     .trunk_exl3 = scan.has_exl3_trunk, .exl3_prefill_dequant = true,
                 };
                 try profile.astra.validate(1, 2, true, false);
-                const b = plan.estimateRankMemoryProfile(&cfg, tp, ctx, 4, true, true, profile.astra.capacity(), 121*gib, 10*gib, profile);
+                const b = plan.estimateRankMemoryProfile(&cfg, tp, ctx, slots, true, true, profile.astra.capacity(), 121*gib, 10*gib, profile);
                 std.debug.print("{d} {d} {d} {d} {d}\n", .{ctx,chunk,profile.astra.cacheBytes()>>20,(b.total_bytes+1023)/1024,(b.kv_bytes+1023)/1024});
             }
         }

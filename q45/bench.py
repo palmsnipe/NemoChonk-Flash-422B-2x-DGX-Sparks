@@ -1,4 +1,4 @@
-"""Matched v1.0 streaming benchmark plus distinct four-slot retrieval checks."""
+"""Matched v1.0 streaming benchmark plus distinct fixed-slot retrieval checks."""
 import argparse
 import concurrent.futures
 import json
@@ -10,7 +10,8 @@ import threading
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('source', type=Path, help='Alexbob0 v1.0 checkout')
 parser.add_argument('url', help='Server root, without /v1')
-parser.add_argument('suite', choices=['compare', 'vision-text', 'sample', 'stress'])
+parser.add_argument('suite', choices=['compare', 'vision-text', 'sample', 'stress', 'eight', 'eight-copy', 'eight-prefix'])
+parser.add_argument('--context', type=int, choices=(393216, 524288))
 args = parser.parse_args()
 sys.path.insert(0, str(args.source / 'q45'))
 from performance import bench
@@ -18,7 +19,14 @@ from performance import bench
 bench.base = args.url
 bench.args = argparse.Namespace(timeout=600, temp=0, save=None)
 state = json.loads(bench.get('health'))
-if (state['warming'] or state['lanes'] != 4 or state['pool_tokens'] != 4194304
+if args.suite.startswith('eight'):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
+    from health import validate
+    bench.tickets.extend(['152740', '873095', '731058', '528306'])
+    validate(state, args.context, slots=8, idle=True)
+    if not json.loads(bench.get('vision/status'))['healthy']:
+        sys.exit('Vision unavailable')
+elif (state['warming'] or state['lanes'] != 4 or state['pool_tokens'] != 4194304
         or state['context_length'] != 1048576):
     sys.exit('Expected four ready 1M slots')
 
@@ -29,7 +37,12 @@ def wave(name, bodies, expected=None):
         sys.exit('Another request is running')
     sync = threading.Barrier(len(bodies))
     with concurrent.futures.ThreadPoolExecutor(len(bodies)) as pool:
-        batch = list(pool.map(lambda body: bench.run(body, sync), bodies))
+        jobs = [pool.submit(bench.run, body, sync) for body in bodies]
+        peak = 0
+        if args.suite.startswith('eight'):
+            while concurrent.futures.wait(jobs, timeout=0.2).not_done:
+                peak = max(peak, json.loads(bench.get('health'))['streams']['decoding'])
+        batch = [job.result() for job in jobs]
     after = bench.metrics()
     if after['requests_started_total'] - before['requests_started_total'] != len(bodies):
         raise RuntimeError('Unexpected traffic')
@@ -44,7 +57,7 @@ def wave(name, bodies, expected=None):
     tps = sum(r['output'] - 1 for r in rows) / elapsed
     first = statistics.median(r['first'] for r in rows)
     cached = int(after['prompt_tokens_cached_total'] - before['prompt_tokens_cached_total'])
-    print(json.dumps(dict(name=name, tps=round(tps, 3), ttft=first, cached=cached,
+    print(json.dumps(dict(name=name, peak_decoding=peak, tps=round(tps, 3), ttft=first, cached=cached,
                           ok=True if expected else None, rows=rows)), flush=True)
     print(name, round(tps, 2), 'TTFT', round(first, 4), 'cached', cached,
           'out', [r['output'] for r in rows], file=sys.stderr, flush=True)
@@ -52,7 +65,38 @@ def wave(name, bodies, expected=None):
         raise RuntimeError('Cold case unexpectedly reused a prefix')
 
 
-if args.suite in ('compare', 'vision-text'):
+if args.suite == 'eight-prefix':
+    # Cross the 6144-token checkpoint in every slot, then change only the tail.
+    histories = [bench.history(i, 6656 + 16 * i) for i in range(8)]
+    for phase in ('initial', 'repeat', 'append'):
+        if phase == 'append':
+            for h in histories:
+                h[0]['content'] += ' No explanation.'
+        wave(phase, [bench.chat(h, 16) for h in histories], bench.tickets)
+elif args.suite == 'eight-copy':
+    # Ensure every lane generates an independently checkable sequence even
+    # during wide, non-speculative decode. No two inputs share a passage.
+    passages = [bench.filler(2345 + i, 96).strip() for i in range(8)]
+    prompts = [f'Copy the passage exactly. Output only the words inside <data>, no tags, '
+               f'no punctuation, no introduction.\n<data>{x}</data>' for x in passages]
+    wave('exact-copy', [bench.chat(p, 144) for p in prompts], passages)
+elif args.suite == 'eight':
+    wave('smoke', [bench.chat('Give the result of 17 * 23 in digits only.', 16)], ['391'])
+    messages = [bench.history(i, 1024 + i * 8) for i in range(8)]
+    for phase in ('distinct', 'repeat', 'suffix'):
+        if phase == 'suffix':
+            for msg in messages:
+                msg[0]['content'] += ' No explanation.'
+        wave(phase, [bench.chat(msg, 16) for msg in messages], bench.tickets)
+    for rep in range(2):
+        for task in ('code', 'prose'):
+            for n in (1, 2, 4, 6, 8):
+                wave(f'{task}-{rep}-{n}', [
+                    bench.chat(bench.job(task, i % 4, i // 4), 128) for i in range(n)
+                ])
+    bench.args.temp = 0.6
+    wave('sampled-8', [bench.chat(bench.job('code', i % 4, 2 + i // 4), 64) for i in range(8)])
+elif args.suite in ('compare', 'vision-text'):
     short = args.suite == 'vision-text'
     tasks = ('code', 'prose') if short else ('code', 'prose', 'json', 'copy')
     sizes = (8192,) if short else (32768, 131072)

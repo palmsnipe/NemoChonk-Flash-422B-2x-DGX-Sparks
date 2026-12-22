@@ -1,6 +1,6 @@
 # Sharded Q45. Inherit fabric, container, model paths and both guards from P25.
 source ./config.sh
-[[ $ENGINE == q45 && $KV_SHARD == 1 && $PREFILL_STAGE == 1 && $PARALLEL == 4 && $CONTEXT == 1048576 ]] || {
+[[ $ENGINE == q45 && $KV_SHARD == 1 && $PREFILL_STAGE == 1 ]] || {
     echo "Q45 requires PROFILE=max-context in local.sh" >&2; return 1;
 }
 # Pre-v0.3 sharded checkouts use an external prepared tree.

@@ -136,7 +136,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.forward(True)
     def forward(self,post):
         if post and not slots.acquire(timeout=120):
-            return self.reply(503,{"error":"All four slots busy"})
+            return self.reply(503,{"error":"All slots busy"})
         held = []
         con = http.client.HTTPConnection("127.0.0.1",BACKEND,timeout=1800)
         sent = False
@@ -180,6 +180,10 @@ if __name__=="__main__":
     os.umask(0o077)
     # Only this process can submit requests to the paired backend in normal use.
     # Remove the previous run's disposable embeddings, never model files.
+    lanes = int(sys.argv[4]) if len(sys.argv) > 4 else 4
+    if lanes not in (4, 8): raise ValueError("Unsupported slot count")
+    slots = threading.BoundedSemaphore(lanes)
+    http.server.ThreadingHTTPServer.request_queue_size = 2 * lanes
     server = http.server.ThreadingHTTPServer((sys.argv[1],int(sys.argv[2])),Handler, bind_and_activate=False)
     server.server_bind()
     for f in CACHE.glob("*.bf16"):

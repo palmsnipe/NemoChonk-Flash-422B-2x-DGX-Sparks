@@ -33,7 +33,7 @@ fi
 export ENGINE
 if [[ $ENGINE == q45 ]]; then
     PROFILE=${PROFILE:-max-context}
-    if [[ $PROFILE != max-context || ${CONTEXT:-1048576} != 1048576 || ${KV_SHARD:-1} != 1 ||
+    if [[ $PROFILE != max-context || ${CONTEXT:-${Q45_CONTEXT:-1048576}} != "${Q45_CONTEXT:-1048576}" || ${KV_SHARD:-1} != 1 ||
           ${PREFILL_STAGE:-1} != 1 || ${GROUP_KV:-1} != 1 || ${PREFILL_LATENCY:-1} != 1 ]]; then
         echo 'Q45 requires sharded max-context. Use ENGINE=p25 for legacy profiles.' >&2; return 1
     fi
@@ -83,6 +83,18 @@ if [[ $ENGINE == q45 ]]; then
     SHARED_MTP_DEPTH=3
     PROJECTION_CACHE_MIB=${Q45_CACHE_MIB:-2048}
     PREFILL_CHUNK=${Q45_CHUNK:-6144}
+    # Experimental fixed slots. Both ranks read this from the identical local.sh.
+    case "${Q45_SLOTS:-4}:${Q45_CONTEXT:-1048576}" in
+        4:1048576) ;;
+        8:393216|8:524288)
+            [[ ${Q45_VISION:-0} == 1 && $PROJECTION_CACHE_MIB == 2048 && $PREFILL_CHUNK == 6144 ]] || {
+                echo "Eight slots require vision, 2048 MiB projections and 6144 prefill." >&2; return 1;
+            }
+            PARALLEL=8
+            CONTEXT=$Q45_CONTEXT
+            ;;
+        *) echo "Unsupported Q45 slot count or context" >&2; return 1 ;;
+    esac
 elif [[ "${PROFILE:-}" == performance ]]; then
     PROJECTION_CACHE_MIB=${PROJECTION_CACHE_MIB-2048}
 else

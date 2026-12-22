@@ -21,6 +21,6 @@ export TF_M5_PREFILL_SLICE_ACTIVE=2048 TF_M5_SHARED_KV=0 TF_M5_KV_SHARD=1 TF_M5_
 export TF_M5_GROUP_KV=1 TF_M5_EXPERT_PIPELINE=2 TF_M5_ADAPTIVE_SHARED=0 TF_M5_PROJECTION_CACHE_MIB="$Q45_CACHE_MIB"
 export TF_M5_SHARED_MTP_DEPTH=3 TF_M5_IDLE_CACHE=0 TF_M5_TAIL_GUARD=4 TF_M5_SSE_PING_SECONDS=15 TF_M5_MTP_CONF=0.36
 unset TF_M5_SESSION_DIR
-exec /runtime/server "$MODEL" /runtime/AllOpt.cubin "$PORT" 1048576 4 \
+exec /runtime/server "$MODEL" /runtime/AllOpt.cubin "$PORT" "$CONTEXT" "$PARALLEL" \
     --tp 2 --rank "$RANK" --peer "$PEER" --tp-backend nccl \
     --manifest "$MODEL/manifest.json" --ram-budget-gib "$BUDGET"

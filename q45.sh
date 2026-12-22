@@ -46,7 +46,7 @@ case "${1:-status}" in
         bash q45/rank.sh 0 check
         worker check
         [[ $1 == start ]] || exit 0
-        echo "Q45 / 4 x 1048576 / $Q45_CACHE_MIB MiB projections / $Q45_CHUNK prefill chunk"
+        echo "Q45 / $PARALLEL x $CONTEXT / $Q45_CACHE_MIB MiB projections / $Q45_CHUNK prefill chunk"
         cleanup() {
             docker logs --tail 16 nemo-sharded-q45-rank0 2>&1 || :
             remote 'docker logs --tail 16 nemo-sharded-q45-rank1 2>&1' || :
@@ -59,14 +59,14 @@ case "${1:-status}" in
             [[ $(docker inspect -f '{{.State.Running}}' nemo-sharded-q45-rank0) == true ]]
             [[ $(remote "docker inspect -f '{{.State.Running}}' nemo-sharded-q45-rank1") == true ]]
             if [[ ${Q45_VISION:-0} == 1 ]]; then
-                if ! curl -fsS --max-time 3 http://127.0.0.1:18888/health 2>/dev/null | python3 tools/health.py --context 1048576 >/dev/null 2>&1; then
+                if ! curl -fsS --max-time 3 http://127.0.0.1:18888/health 2>/dev/null | python3 tools/health.py --context "$CONTEXT" --slots "$PARALLEL" >/dev/null 2>&1; then
                     sleep 4
                     continue
                 fi
                 if ! systemctl --user is-active -q "$unit"; then
                     systemd-run --user --unit="$unit" --collect --working-directory="$PWD" \
                       -p TimeoutStopSec=10 -p UMask=0077 -p MemoryMax=1400M \
-                      /usr/bin/python3 -u vision/gateway.py "$API_HOST" "$PORT" "$WORKER"
+                      /usr/bin/python3 -u vision/gateway.py "$API_HOST" "$PORT" "$WORKER" "$PARALLEL"
                     for attempt in {1..60}; do
                         if curl -sf --max-time 2 "http://$API_HOST:$PORT/vision/status" | grep -q '"healthy": true'; then break; fi
                         systemctl --user is-active -q "$unit" || { journalctl --user -u "$unit" -n 12 --no-pager; exit 1; }
@@ -74,7 +74,7 @@ case "${1:-status}" in
                     done
                 fi
             fi
-            if info=$(health 2>/dev/null) && python3 tools/health.py --context 1048576 <<<"$info"; then
+            if info=$(health 2>/dev/null) && python3 tools/health.py --context "$CONTEXT" --slots "$PARALLEL" <<<"$info"; then
                 trap - EXIT; exit 0
             fi
             sleep 4

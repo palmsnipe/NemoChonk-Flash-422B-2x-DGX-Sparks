@@ -51,7 +51,7 @@ PY
 
 ## Implementation and memory
 
-One resident CUDA process per host computes 15 Pixtral blocks. The head sends BF16 activations over the worker SSH connection and receives projected rows. The CUDA implementation stages one weight matrix at a time and tiles attention. Encoding runs serially to bound memory. Up to four generation requests can run together. A new image may have to wait behind other encodes.
+One resident CUDA process per host computes 15 Pixtral blocks. The head sends BF16 activations over the worker SSH connection and receives projected rows. The CUDA implementation stages one weight matrix at a time and tiles attention. Encoding runs serially to bound memory. The released configuration admits four generation requests. The [experimental profiles](../benchmarks/q45-eight/README.md) admit eight. A new image may have to wait behind other encodes.
 
 The Zig patch preserves image identity in the prefix cache using per-image IDs. It replaces the image-token embedding on rank 0 before the existing TP sum and keeps private IDs out of vocabulary lookups and speculative copy drafts. The engine retains four fixed 1,048,576-token slots and the original 10 GiB planning reserve. The launcher adds 1,792 MiB per host to the planning check. Both watchdogs stay in effect. The encoder exits if it observes 6 GiB or less available during its checks.
 

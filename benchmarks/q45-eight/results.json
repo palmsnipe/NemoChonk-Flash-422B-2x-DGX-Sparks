@@ -1,0 +1,1243 @@
+[
+  {
+    "context": 393216,
+    "slots": 8,
+    "total_kv": 3145728,
+    "minimum_available_gib": [
+      11.867,
+      12.334
+    ],
+    "checks": {
+      "smoke": {
+        "correct": 1,
+        "cached": 0,
+        "tokens": 18
+      },
+      "distinct": {
+        "correct": 8,
+        "cached": 0,
+        "tokens": 8720
+      },
+      "repeat": {
+        "correct": 8,
+        "cached": 8720,
+        "tokens": 8720
+      },
+      "suffix": {
+        "correct": 8,
+        "cached": 0,
+        "tokens": 8744
+      },
+      "ocr": [
+        {
+          "exact": 7,
+          "characters": 8,
+          "cached": 0,
+          "tokens": 1224
+        },
+        {
+          "exact": 7,
+          "characters": 8,
+          "cached": 1224,
+          "tokens": 1224
+        }
+      ],
+      "vision": 15,
+      "copy": {
+        "correct": 8,
+        "peak": 8
+      }
+    },
+    "waves": [
+      {
+        "name": "code-0-1",
+        "tps": 59.274,
+        "ttft": 0.24448,
+        "cached": 0,
+        "peak_decoding": 1,
+        "hashes": [
+          [
+            "f2418ae5eee04500",
+            "8be3ab9f522a85c4"
+          ]
+        ]
+      },
+      {
+        "name": "code-0-2",
+        "tps": 83.166,
+        "ttft": 0.35486,
+        "cached": 52,
+        "peak_decoding": 2,
+        "hashes": [
+          [
+            "f2418ae5eee04500",
+            "8be3ab9f522a85c4"
+          ],
+          [
+            "4ec990c38f022197",
+            "53566aaf23f53472"
+          ]
+        ]
+      },
+      {
+        "name": "code-0-4",
+        "tps": 90.732,
+        "ttft": 0.45535000000000003,
+        "cached": 105,
+        "peak_decoding": 4,
+        "hashes": [
+          [
+            "f2418ae5eee04500",
+            "8be3ab9f522a85c4"
+          ],
+          [
+            "4ec990c38f022197",
+            "53566aaf23f53472"
+          ],
+          [
+            "f1482d4789b3e2df",
+            "baa675245701e8e0"
+          ],
+          [
+            "081f52f164e85c28",
+            "c999d777450afb3d"
+          ]
+        ]
+      },
+      {
+        "name": "code-0-6",
+        "tps": 87.517,
+        "ttft": 0.655475,
+        "cached": 210,
+        "peak_decoding": 6,
+        "hashes": [
+          [
+            "f2418ae5eee04500",
+            "8be3ab9f522a85c4"
+          ],
+          [
+            "4ec990c38f022197",
+            "53566aaf23f53472"
+          ],
+          [
+            "f1482d4789b3e2df",
+            "baa675245701e8e0"
+          ],
+          [
+            "081f52f164e85c28",
+            "c999d777450afb3d"
+          ],
+          [
+            "f43d266975cd9b50",
+            "8a699a07de5f97ad"
+          ],
+          [
+            "89015f0fc340c73a",
+            "828b85c0feaca747"
+          ]
+        ]
+      },
+      {
+        "name": "code-0-8",
+        "tps": 106.227,
+        "ttft": 0.6279,
+        "cached": 315,
+        "peak_decoding": 8,
+        "hashes": [
+          [
+            "f2418ae5eee04500",
+            "8be3ab9f522a85c4"
+          ],
+          [
+            "4ec990c38f022197",
+            "53566aaf23f53472"
+          ],
+          [
+            "f1482d4789b3e2df",
+            "baa675245701e8e0"
+          ],
+          [
+            "081f52f164e85c28",
+            "c999d777450afb3d"
+          ],
+          [
+            "f43d266975cd9b50",
+            "8a699a07de5f97ad"
+          ],
+          [
+            "89015f0fc340c73a",
+            "828b85c0feaca747"
+          ],
+          [
+            "6d8a3da69d3f00c9",
+            "9d4132739061dea2"
+          ],
+          [
+            "bca112125518fdac",
+            "4c5c87f68a64ead6"
+          ]
+        ]
+      },
+      {
+        "name": "prose-0-1",
+        "tps": 45.355,
+        "ttft": 0.2657,
+        "cached": 0,
+        "peak_decoding": 1,
+        "hashes": [
+          [
+            "c3b082ad4cd1d943",
+            "16aa4016745011ee"
+          ]
+        ]
+      },
+      {
+        "name": "prose-0-2",
+        "tps": 67.804,
+        "ttft": 0.168015,
+        "cached": 69,
+        "peak_decoding": 2,
+        "hashes": [
+          [
+            "c3b082ad4cd1d943",
+            "16aa4016745011ee"
+          ],
+          [
+            "c2059a81f79beb43",
+            "03ff9303d6e0740f"
+          ]
+        ]
+      },
+      {
+        "name": "prose-0-4",
+        "tps": 87.747,
+        "ttft": 0.36789499999999997,
+        "cached": 139,
+        "peak_decoding": 4,
+        "hashes": [
+          [
+            "c3b082ad4cd1d943",
+            "16aa4016745011ee"
+          ],
+          [
+            "c2059a81f79beb43",
+            "03ff9303d6e0740f"
+          ],
+          [
+            "8f167a2cdc60256b",
+            "203a5c279248da31"
+          ],
+          [
+            "a3c9f8eac1a5eda0",
+            "61fbbd764f767321"
+          ]
+        ]
+      },
+      {
+        "name": "prose-0-6",
+        "tps": 92.296,
+        "ttft": 0.31877,
+        "cached": 278,
+        "peak_decoding": 6,
+        "hashes": [
+          [
+            "c3b082ad4cd1d943",
+            "16aa4016745011ee"
+          ],
+          [
+            "c2059a81f79beb43",
+            "03ff9303d6e0740f"
+          ],
+          [
+            "8f167a2cdc60256b",
+            "203a5c279248da31"
+          ],
+          [
+            "a3c9f8eac1a5eda0",
+            "61fbbd764f767321"
+          ],
+          [
+            "f17c4b15c23d33c2",
+            "e984e8cb5d81bd28"
+          ],
+          [
+            "95c82673dc27462a",
+            "e984e8cb5d81bd28"
+          ]
+        ]
+      },
+      {
+        "name": "prose-0-8",
+        "tps": 118.237,
+        "ttft": 0.7995049999999999,
+        "cached": 417,
+        "peak_decoding": 8,
+        "hashes": [
+          [
+            "c3b082ad4cd1d943",
+            "16aa4016745011ee"
+          ],
+          [
+            "c2059a81f79beb43",
+            "03ff9303d6e0740f"
+          ],
+          [
+            "8f167a2cdc60256b",
+            "203a5c279248da31"
+          ],
+          [
+            "a3c9f8eac1a5eda0",
+            "61fbbd764f767321"
+          ],
+          [
+            "f17c4b15c23d33c2",
+            "e984e8cb5d81bd28"
+          ],
+          [
+            "95c82673dc27462a",
+            "e984e8cb5d81bd28"
+          ],
+          [
+            "c02d44a641474c50",
+            "0b68d043c5dafa92"
+          ],
+          [
+            "07ef9264f76168c0",
+            "6932a5c64492e964"
+          ]
+        ]
+      },
+      {
+        "name": "code-1-1",
+        "tps": 58.853,
+        "ttft": 0.2431,
+        "cached": 0,
+        "peak_decoding": 1,
+        "hashes": [
+          [
+            "f2418ae5eee04500",
+            "8be3ab9f522a85c4"
+          ]
+        ]
+      },
+      {
+        "name": "code-1-2",
+        "tps": 77.631,
+        "ttft": 0.15248,
+        "cached": 52,
+        "peak_decoding": 2,
+        "hashes": [
+          [
+            "f2418ae5eee04500",
+            "8be3ab9f522a85c4"
+          ],
+          [
+            "4ec990c38f022197",
+            "53566aaf23f53472"
+          ]
+        ]
+      },
+      {
+        "name": "code-1-4",
+        "tps": 91.782,
+        "ttft": 0.34645,
+        "cached": 105,
+        "peak_decoding": 4,
+        "hashes": [
+          [
+            "f2418ae5eee04500",
+            "8be3ab9f522a85c4"
+          ],
+          [
+            "4ec990c38f022197",
+            "53566aaf23f53472"
+          ],
+          [
+            "f1482d4789b3e2df",
+            "baa675245701e8e0"
+          ],
+          [
+            "081f52f164e85c28",
+            "c999d777450afb3d"
+          ]
+        ]
+      },
+      {
+        "name": "code-1-6",
+        "tps": 88.122,
+        "ttft": 0.6473500000000001,
+        "cached": 210,
+        "peak_decoding": 6,
+        "hashes": [
+          [
+            "f2418ae5eee04500",
+            "8be3ab9f522a85c4"
+          ],
+          [
+            "4ec990c38f022197",
+            "53566aaf23f53472"
+          ],
+          [
+            "f1482d4789b3e2df",
+            "baa675245701e8e0"
+          ],
+          [
+            "081f52f164e85c28",
+            "c999d777450afb3d"
+          ],
+          [
+            "f43d266975cd9b50",
+            "8a699a07de5f97ad"
+          ],
+          [
+            "89015f0fc340c73a",
+            "828b85c0feaca747"
+          ]
+        ]
+      },
+      {
+        "name": "code-1-8",
+        "tps": 106.513,
+        "ttft": 0.74604,
+        "cached": 315,
+        "peak_decoding": 8,
+        "hashes": [
+          [
+            "f2418ae5eee04500",
+            "8be3ab9f522a85c4"
+          ],
+          [
+            "4ec990c38f022197",
+            "53566aaf23f53472"
+          ],
+          [
+            "f1482d4789b3e2df",
+            "baa675245701e8e0"
+          ],
+          [
+            "081f52f164e85c28",
+            "c999d777450afb3d"
+          ],
+          [
+            "f43d266975cd9b50",
+            "8a699a07de5f97ad"
+          ],
+          [
+            "89015f0fc340c73a",
+            "828b85c0feaca747"
+          ],
+          [
+            "6d8a3da69d3f00c9",
+            "9d4132739061dea2"
+          ],
+          [
+            "bca112125518fdac",
+            "4c5c87f68a64ead6"
+          ]
+        ]
+      },
+      {
+        "name": "prose-1-1",
+        "tps": 45.234,
+        "ttft": 0.27454,
+        "cached": 0,
+        "peak_decoding": 1,
+        "hashes": [
+          [
+            "c3b082ad4cd1d943",
+            "16aa4016745011ee"
+          ]
+        ]
+      },
+      {
+        "name": "prose-1-2",
+        "tps": 67.981,
+        "ttft": 0.1735,
+        "cached": 69,
+        "peak_decoding": 2,
+        "hashes": [
+          [
+            "c3b082ad4cd1d943",
+            "16aa4016745011ee"
+          ],
+          [
+            "c2059a81f79beb43",
+            "03ff9303d6e0740f"
+          ]
+        ]
+      },
+      {
+        "name": "prose-1-4",
+        "tps": 87.576,
+        "ttft": 0.496105,
+        "cached": 139,
+        "peak_decoding": 4,
+        "hashes": [
+          [
+            "c3b082ad4cd1d943",
+            "16aa4016745011ee"
+          ],
+          [
+            "c2059a81f79beb43",
+            "03ff9303d6e0740f"
+          ],
+          [
+            "8f167a2cdc60256b",
+            "203a5c279248da31"
+          ],
+          [
+            "a3c9f8eac1a5eda0",
+            "61fbbd764f767321"
+          ]
+        ]
+      },
+      {
+        "name": "prose-1-6",
+        "tps": 96.862,
+        "ttft": 0.6982,
+        "cached": 278,
+        "peak_decoding": 6,
+        "hashes": [
+          [
+            "c3b082ad4cd1d943",
+            "16aa4016745011ee"
+          ],
+          [
+            "c2059a81f79beb43",
+            "03ff9303d6e0740f"
+          ],
+          [
+            "8f167a2cdc60256b",
+            "203a5c279248da31"
+          ],
+          [
+            "a3c9f8eac1a5eda0",
+            "61fbbd764f767321"
+          ],
+          [
+            "f17c4b15c23d33c2",
+            "e984e8cb5d81bd28"
+          ],
+          [
+            "95c82673dc27462a",
+            "e984e8cb5d81bd28"
+          ]
+        ]
+      },
+      {
+        "name": "prose-1-8",
+        "tps": 111.195,
+        "ttft": 0.544035,
+        "cached": 417,
+        "peak_decoding": 8,
+        "hashes": [
+          [
+            "c3b082ad4cd1d943",
+            "16aa4016745011ee"
+          ],
+          [
+            "c2059a81f79beb43",
+            "03ff9303d6e0740f"
+          ],
+          [
+            "8f167a2cdc60256b",
+            "203a5c279248da31"
+          ],
+          [
+            "a3c9f8eac1a5eda0",
+            "61fbbd764f767321"
+          ],
+          [
+            "f17c4b15c23d33c2",
+            "e984e8cb5d81bd28"
+          ],
+          [
+            "95c82673dc27462a",
+            "e984e8cb5d81bd28"
+          ],
+          [
+            "c02d44a641474c50",
+            "0b68d043c5dafa92"
+          ],
+          [
+            "07ef9264f76168c0",
+            "6932a5c64492e964"
+          ]
+        ]
+      },
+      {
+        "name": "sampled-8",
+        "tps": 79.694,
+        "ttft": 1.3600750000000001,
+        "cached": 0,
+        "peak_decoding": 8,
+        "hashes": [
+          [
+            "277fcce755b4640c",
+            "ccbfedb8a26d0925"
+          ],
+          [
+            "fc71aed38887a5fa",
+            "daa584660364aff2"
+          ],
+          [
+            "5d06816b8b36c207",
+            "060691f15b03be06"
+          ],
+          [
+            "db41a6ca4fec7114",
+            "529bc5045696e6ae"
+          ],
+          [
+            "756c1d1348b2cc26",
+            "a13ff225696bcec1"
+          ],
+          [
+            "f1a48c8aeac53006",
+            "0ebddafa1089b7cb"
+          ],
+          [
+            "c901e03b73feebfc",
+            "57d1fec06e677912"
+          ],
+          [
+            "b4f56c4d74887d11",
+            "c24c76c584219dba"
+          ]
+        ]
+      }
+    ]
+  },
+  {
+    "context": 524288,
+    "slots": 8,
+    "total_kv": 4194304,
+    "minimum_available_gib": [
+      7.28,
+      7.791
+    ],
+    "checks": {
+      "smoke": {
+        "correct": 1,
+        "cached": 0,
+        "tokens": 18
+      },
+      "distinct": {
+        "correct": 8,
+        "cached": 0,
+        "tokens": 8720
+      },
+      "repeat": {
+        "correct": 8,
+        "cached": 8720,
+        "tokens": 8720
+      },
+      "suffix": {
+        "correct": 8,
+        "cached": 0,
+        "tokens": 8744
+      },
+      "ocr": [
+        {
+          "exact": 7,
+          "characters": 8,
+          "cached": 0,
+          "tokens": 1224
+        },
+        {
+          "exact": 7,
+          "characters": 8,
+          "cached": 1224,
+          "tokens": 1224
+        }
+      ],
+      "vision": 15,
+      "copy": {
+        "correct": 8,
+        "peak": 8
+      },
+      "prefix": [
+        {
+          "name": "initial",
+          "ttft": 14.70059,
+          "cached": 0,
+          "correct": 8,
+          "prompt": 54000
+        },
+        {
+          "name": "repeat",
+          "ttft": 0.24024,
+          "cached": 54000,
+          "correct": 8,
+          "prompt": 54000
+        },
+        {
+          "name": "append",
+          "ttft": 1.480385,
+          "cached": 53440,
+          "correct": 8,
+          "prompt": 54024
+        }
+      ]
+    },
+    "waves": [
+      {
+        "name": "code-0-1",
+        "tps": 58.947,
+        "ttft": 0.24216,
+        "cached": 0,
+        "peak_decoding": 1,
+        "hashes": [
+          [
+            "f2418ae5eee04500",
+            "8be3ab9f522a85c4"
+          ]
+        ]
+      },
+      {
+        "name": "code-0-2",
+        "tps": 76.305,
+        "ttft": 0.158755,
+        "cached": 52,
+        "peak_decoding": 2,
+        "hashes": [
+          [
+            "f2418ae5eee04500",
+            "8be3ab9f522a85c4"
+          ],
+          [
+            "4ec990c38f022197",
+            "53566aaf23f53472"
+          ]
+        ]
+      },
+      {
+        "name": "code-0-4",
+        "tps": 94.277,
+        "ttft": 0.341635,
+        "cached": 105,
+        "peak_decoding": 4,
+        "hashes": [
+          [
+            "f2418ae5eee04500",
+            "8be3ab9f522a85c4"
+          ],
+          [
+            "4ec990c38f022197",
+            "53566aaf23f53472"
+          ],
+          [
+            "f1482d4789b3e2df",
+            "baa675245701e8e0"
+          ],
+          [
+            "081f52f164e85c28",
+            "c999d777450afb3d"
+          ]
+        ]
+      },
+      {
+        "name": "code-0-6",
+        "tps": 86.681,
+        "ttft": 0.30295,
+        "cached": 210,
+        "peak_decoding": 6,
+        "hashes": [
+          [
+            "f2418ae5eee04500",
+            "8be3ab9f522a85c4"
+          ],
+          [
+            "4ec990c38f022197",
+            "53566aaf23f53472"
+          ],
+          [
+            "f1482d4789b3e2df",
+            "baa675245701e8e0"
+          ],
+          [
+            "081f52f164e85c28",
+            "c999d777450afb3d"
+          ],
+          [
+            "f43d266975cd9b50",
+            "8a699a07de5f97ad"
+          ],
+          [
+            "89015f0fc340c73a",
+            "828b85c0feaca747"
+          ]
+        ]
+      },
+      {
+        "name": "code-0-8",
+        "tps": 105.06,
+        "ttft": 0.50041,
+        "cached": 315,
+        "peak_decoding": 8,
+        "hashes": [
+          [
+            "f2418ae5eee04500",
+            "8be3ab9f522a85c4"
+          ],
+          [
+            "4ec990c38f022197",
+            "53566aaf23f53472"
+          ],
+          [
+            "f1482d4789b3e2df",
+            "baa675245701e8e0"
+          ],
+          [
+            "081f52f164e85c28",
+            "c999d777450afb3d"
+          ],
+          [
+            "f43d266975cd9b50",
+            "8a699a07de5f97ad"
+          ],
+          [
+            "89015f0fc340c73a",
+            "828b85c0feaca747"
+          ],
+          [
+            "6d8a3da69d3f00c9",
+            "9d4132739061dea2"
+          ],
+          [
+            "bca112125518fdac",
+            "4c5c87f68a64ead6"
+          ]
+        ]
+      },
+      {
+        "name": "prose-0-1",
+        "tps": 45.045,
+        "ttft": 0.26928,
+        "cached": 0,
+        "peak_decoding": 1,
+        "hashes": [
+          [
+            "c3b082ad4cd1d943",
+            "16aa4016745011ee"
+          ]
+        ]
+      },
+      {
+        "name": "prose-0-2",
+        "tps": 72.542,
+        "ttft": 0.33271,
+        "cached": 69,
+        "peak_decoding": 2,
+        "hashes": [
+          [
+            "c3b082ad4cd1d943",
+            "16aa4016745011ee"
+          ],
+          [
+            "c2059a81f79beb43",
+            "03ff9303d6e0740f"
+          ]
+        ]
+      },
+      {
+        "name": "prose-0-4",
+        "tps": 88.78,
+        "ttft": 0.63175,
+        "cached": 139,
+        "peak_decoding": 4,
+        "hashes": [
+          [
+            "c3b082ad4cd1d943",
+            "16aa4016745011ee"
+          ],
+          [
+            "c2059a81f79beb43",
+            "03ff9303d6e0740f"
+          ],
+          [
+            "8f167a2cdc60256b",
+            "203a5c279248da31"
+          ],
+          [
+            "a3c9f8eac1a5eda0",
+            "61fbbd764f767321"
+          ]
+        ]
+      },
+      {
+        "name": "prose-0-6",
+        "tps": 96.576,
+        "ttft": 0.44157,
+        "cached": 278,
+        "peak_decoding": 6,
+        "hashes": [
+          [
+            "c3b082ad4cd1d943",
+            "16aa4016745011ee"
+          ],
+          [
+            "c2059a81f79beb43",
+            "03ff9303d6e0740f"
+          ],
+          [
+            "8f167a2cdc60256b",
+            "203a5c279248da31"
+          ],
+          [
+            "a3c9f8eac1a5eda0",
+            "61fbbd764f767321"
+          ],
+          [
+            "f17c4b15c23d33c2",
+            "e984e8cb5d81bd28"
+          ],
+          [
+            "95c82673dc27462a",
+            "e984e8cb5d81bd28"
+          ]
+        ]
+      },
+      {
+        "name": "prose-0-8",
+        "tps": 112.71,
+        "ttft": 0.81454,
+        "cached": 417,
+        "peak_decoding": 8,
+        "hashes": [
+          [
+            "c3b082ad4cd1d943",
+            "16aa4016745011ee"
+          ],
+          [
+            "c2059a81f79beb43",
+            "03ff9303d6e0740f"
+          ],
+          [
+            "8f167a2cdc60256b",
+            "203a5c279248da31"
+          ],
+          [
+            "a3c9f8eac1a5eda0",
+            "61fbbd764f767321"
+          ],
+          [
+            "f17c4b15c23d33c2",
+            "e984e8cb5d81bd28"
+          ],
+          [
+            "95c82673dc27462a",
+            "e984e8cb5d81bd28"
+          ],
+          [
+            "c02d44a641474c50",
+            "0b68d043c5dafa92"
+          ],
+          [
+            "07ef9264f76168c0",
+            "6932a5c64492e964"
+          ]
+        ]
+      },
+      {
+        "name": "code-1-1",
+        "tps": 59.296,
+        "ttft": 0.24042,
+        "cached": 0,
+        "peak_decoding": 1,
+        "hashes": [
+          [
+            "f2418ae5eee04500",
+            "8be3ab9f522a85c4"
+          ]
+        ]
+      },
+      {
+        "name": "code-1-2",
+        "tps": 75.515,
+        "ttft": 0.16040000000000001,
+        "cached": 52,
+        "peak_decoding": 2,
+        "hashes": [
+          [
+            "f2418ae5eee04500",
+            "8be3ab9f522a85c4"
+          ],
+          [
+            "4ec990c38f022197",
+            "53566aaf23f53472"
+          ]
+        ]
+      },
+      {
+        "name": "code-1-4",
+        "tps": 95.08,
+        "ttft": 0.33668,
+        "cached": 105,
+        "peak_decoding": 4,
+        "hashes": [
+          [
+            "f2418ae5eee04500",
+            "8be3ab9f522a85c4"
+          ],
+          [
+            "4ec990c38f022197",
+            "53566aaf23f53472"
+          ],
+          [
+            "f1482d4789b3e2df",
+            "baa675245701e8e0"
+          ],
+          [
+            "081f52f164e85c28",
+            "c999d777450afb3d"
+          ]
+        ]
+      },
+      {
+        "name": "code-1-6",
+        "tps": 87.734,
+        "ttft": 0.4276,
+        "cached": 210,
+        "peak_decoding": 6,
+        "hashes": [
+          [
+            "f2418ae5eee04500",
+            "8be3ab9f522a85c4"
+          ],
+          [
+            "4ec990c38f022197",
+            "53566aaf23f53472"
+          ],
+          [
+            "f1482d4789b3e2df",
+            "baa675245701e8e0"
+          ],
+          [
+            "081f52f164e85c28",
+            "c999d777450afb3d"
+          ],
+          [
+            "f43d266975cd9b50",
+            "8a699a07de5f97ad"
+          ],
+          [
+            "89015f0fc340c73a",
+            "828b85c0feaca747"
+          ]
+        ]
+      },
+      {
+        "name": "code-1-8",
+        "tps": 105.641,
+        "ttft": 0.748705,
+        "cached": 315,
+        "peak_decoding": 8,
+        "hashes": [
+          [
+            "f2418ae5eee04500",
+            "8be3ab9f522a85c4"
+          ],
+          [
+            "4ec990c38f022197",
+            "53566aaf23f53472"
+          ],
+          [
+            "f1482d4789b3e2df",
+            "baa675245701e8e0"
+          ],
+          [
+            "081f52f164e85c28",
+            "c999d777450afb3d"
+          ],
+          [
+            "f43d266975cd9b50",
+            "8a699a07de5f97ad"
+          ],
+          [
+            "89015f0fc340c73a",
+            "828b85c0feaca747"
+          ],
+          [
+            "6d8a3da69d3f00c9",
+            "9d4132739061dea2"
+          ],
+          [
+            "bca112125518fdac",
+            "4c5c87f68a64ead6"
+          ]
+        ]
+      },
+      {
+        "name": "prose-1-1",
+        "tps": 44.614,
+        "ttft": 0.26694,
+        "cached": 0,
+        "peak_decoding": 1,
+        "hashes": [
+          [
+            "c3b082ad4cd1d943",
+            "16aa4016745011ee"
+          ]
+        ]
+      },
+      {
+        "name": "prose-1-2",
+        "tps": 66.486,
+        "ttft": 0.174865,
+        "cached": 69,
+        "peak_decoding": 2,
+        "hashes": [
+          [
+            "c3b082ad4cd1d943",
+            "16aa4016745011ee"
+          ],
+          [
+            "c2059a81f79beb43",
+            "03ff9303d6e0740f"
+          ]
+        ]
+      },
+      {
+        "name": "prose-1-4",
+        "tps": 89.867,
+        "ttft": 0.640555,
+        "cached": 139,
+        "peak_decoding": 4,
+        "hashes": [
+          [
+            "c3b082ad4cd1d943",
+            "16aa4016745011ee"
+          ],
+          [
+            "c2059a81f79beb43",
+            "03ff9303d6e0740f"
+          ],
+          [
+            "8f167a2cdc60256b",
+            "203a5c279248da31"
+          ],
+          [
+            "a3c9f8eac1a5eda0",
+            "61fbbd764f767321"
+          ]
+        ]
+      },
+      {
+        "name": "prose-1-6",
+        "tps": 92.206,
+        "ttft": 0.44667500000000004,
+        "cached": 278,
+        "peak_decoding": 6,
+        "hashes": [
+          [
+            "c3b082ad4cd1d943",
+            "16aa4016745011ee"
+          ],
+          [
+            "c2059a81f79beb43",
+            "03ff9303d6e0740f"
+          ],
+          [
+            "8f167a2cdc60256b",
+            "203a5c279248da31"
+          ],
+          [
+            "a3c9f8eac1a5eda0",
+            "61fbbd764f767321"
+          ],
+          [
+            "f17c4b15c23d33c2",
+            "e984e8cb5d81bd28"
+          ],
+          [
+            "95c82673dc27462a",
+            "e984e8cb5d81bd28"
+          ]
+        ]
+      },
+      {
+        "name": "prose-1-8",
+        "tps": 114.56,
+        "ttft": 0.553305,
+        "cached": 417,
+        "peak_decoding": 8,
+        "hashes": [
+          [
+            "c3b082ad4cd1d943",
+            "16aa4016745011ee"
+          ],
+          [
+            "c2059a81f79beb43",
+            "03ff9303d6e0740f"
+          ],
+          [
+            "8f167a2cdc60256b",
+            "203a5c279248da31"
+          ],
+          [
+            "a3c9f8eac1a5eda0",
+            "61fbbd764f767321"
+          ],
+          [
+            "f17c4b15c23d33c2",
+            "e984e8cb5d81bd28"
+          ],
+          [
+            "95c82673dc27462a",
+            "e984e8cb5d81bd28"
+          ],
+          [
+            "c02d44a641474c50",
+            "0b68d043c5dafa92"
+          ],
+          [
+            "07ef9264f76168c0",
+            "6932a5c64492e964"
+          ]
+        ]
+      },
+      {
+        "name": "sampled-8",
+        "tps": 78.723,
+        "ttft": 1.37499,
+        "cached": 0,
+        "peak_decoding": 8,
+        "hashes": [
+          [
+            "277fcce755b4640c",
+            "27e0785e03645889"
+          ],
+          [
+            "fc71aed38887a5fa",
+            "9602578714ba6ce0"
+          ],
+          [
+            "5d06816b8b36c207",
+            "4e99553e3aba2432"
+          ],
+          [
+            "db41a6ca4fec7114",
+            "21b6e89f7a7c7c15"
+          ],
+          [
+            "756c1d1348b2cc26",
+            "521d87e42964b4b4"
+          ],
+          [
+            "f1a48c8aeac53006",
+            "1113696b6c917931"
+          ],
+          [
+            "c901e03b73feebfc",
+            "7b6f60b3f0bc6fa2"
+          ],
+          [
+            "b4f56c4d74887d11",
+            "cf763de9cd2f8a00"
+          ]
+        ]
+      }
+    ]
+  }
+]

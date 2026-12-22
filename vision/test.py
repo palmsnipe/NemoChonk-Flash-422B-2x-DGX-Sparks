@@ -4,7 +4,7 @@ from PIL import Image,ImageDraw,ImageFont
 p=argparse.ArgumentParser()
 p.add_argument('source')
 p.add_argument('url')
-p.add_argument('suite',choices=['probe','accuracy','throughput','history','regression','panel','adjacent'])
+p.add_argument('suite',choices=['probe','accuracy','throughput','history','regression','panel','adjacent','eight','solo'])
 args=p.parse_args()
 sys.path.insert(0,args.source+'/q26/bench')
 import bench
@@ -27,7 +27,24 @@ def ocr(word):
     return im
 def solid(color):
     return Image.new('RGB',(224,224),color)
-if args.suite in ('probe','accuracy'):
+if args.suite == 'solo':
+    one('solo', [ocr('61539')], 'Read the printed text. Reply with just the text on this new image.', '61539')
+elif args.suite == 'eight':
+    words = ['BOX', '6418', 'GLASS', '9923', 'BIRCH', '87304', 'PINE', '61539']
+    for phase in ('new', 'repeat'):
+        sync = threading.Barrier(8)
+        def read_word(word):
+            body = request([ocr(word)], 'Read the printed text. Reply with just the text on this new image.')
+            _, row, text, _ = bench.run(body, sync)
+            return dict(phase=phase, expected=word, answer=text, ok=text.strip() == word,
+                        characters_ok=''.join(text.split()) == word,
+                        cached=row['cached'], prompt=row['prompt'], ttft=row['first'])
+        with concurrent.futures.ThreadPoolExecutor(8) as pool:
+            results = list(pool.map(read_word, words))
+        print(json.dumps(results), flush=True)
+        if not all(r['characters_ok'] for r in results):
+            sys.exit('Concurrent OCR mismatch')
+elif args.suite in ('probe','accuracy'):
     results=[]
     for c in ['blue','red','yellow','green']:
         results.append(one(c,[solid(c)],'What color fills the entire image? Reply with one word.',c))

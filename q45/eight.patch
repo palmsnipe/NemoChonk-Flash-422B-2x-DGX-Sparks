@@ -1,0 +1,79 @@
+--- a/cuda_engine.zig
++++ b/cuda_engine.zig
+@@ -450,9 +450,11 @@
+         const idle_cache = try envChoice("TF_M5_IDLE_CACHE", 0);
+         if (idle_cache > 1 or (idle_cache != 0 and (shard != 0 or (max_seq != 262144 and shared_kv == 0) or clamped_slots != 4 or !mtp_dsa_indexer_enabled or !opts.check_memory_budget)))
+             return error.BadIdleCacheConfig;
++        const eight = num_slots == 8 and shard == 1 and stage == 1 and shared_kv == 0 and
++            idle_cache == 0 and (max_seq == 393216 or max_seq == 524288);
+         if ((tp.size != 2 or comm.backend != .nccl or !dsa_indexer_enabled or
+             !mtp_dsa_indexer_enabled or !mtp_enabled or !opts.check_memory_budget or
+-            max_seq > cfg.max_position_embeddings or clamped_slots != 4 or cfg.countKind(.sparse_mqa) != 12))
++            max_seq > cfg.max_position_embeddings or (num_slots != 4 and !eight) or cfg.countKind(.sparse_mqa) != 12))
+             return error.UnsupportedShardProfile;
+         const rebalance = try envChoice("TF_M5_REBALANCE", 0);
+         if (rebalance > 1 or (rebalance == 1 and (tp.size != 2 or std.c.getenv("TF_M5_HESSIAN_DIR") != null))) return error.BadExperimentFlag;
+--- a/kv_pool.zig
++++ b/kv_pool.zig
+@@ -28,18 +28,15 @@
+     cap: [max_slots]u32 = @splat(0),
+ 
+     pub fn init(enabled: bool, max_seq: u32, num_slots: u32) !KvPool {
+-        if (num_slots == 0 or num_slots > max_slots) return error.InvalidSlotCount;
++        if (num_slots == 0 or num_slots > 8 or (enabled and num_slots > max_slots)) return error.InvalidSlotCount;
+         var p = KvPool{
+             .enabled = enabled,
+             .max_seq = max_seq,
+             .num_slots = num_slots,
+         };
+         if (!enabled) {
+-            p.total_tokens = max_seq * num_slots;
+-            for (0..num_slots) |i| {
+-                p.base[i] = @as(u32, @intCast(i)) * max_seq;
+-                p.cap[i] = max_seq;
+-            }
++            // Fixed slots use arithmetic addressing. Only shared mode needs the four-entry wire tables.
++            p.total_tokens = try std.math.mul(u32, max_seq, num_slots);
+             return p;
+         }
+         if (num_slots != max_slots) return error.UnsupportedSharedKvConfig;
+@@ -81,11 +78,11 @@
+     }
+ 
+     pub fn slotBase(self: *const KvPool, slot: usize) usize {
+-        return self.base[slot];
++        return if (self.enabled) self.base[slot] else slot * self.max_seq;
+     }
+ 
+     pub fn slotCap(self: *const KvPool, slot: usize) usize {
+-        return self.cap[slot];
++        return if (self.enabled) self.cap[slot] else self.max_seq;
+     }
+ 
+     pub fn poolTokens(self: *const KvPool) u64 {
+--- a/tp_plan.zig
++++ b/tp_plan.zig
+@@ -347,7 +347,9 @@
+     // Also allow for four extra short verification graphs at two/three clients.
+     if (profile.kv_shard) rt += mb * loc_mqa_h * hd * 2 + (256 << 20);
+     // Graph executables at depths 1..3, including greedy draft chains.
+-    if (ns == 4 and mtp_enabled) rt += (2560 << 20);
++    if (ns >= 4 and mtp_enabled) rt += (2560 << 20);
++    // Allow additional plain and short graphs for widths five through eight.
++    if (ns > 4) rt += (ns - 4) * (64 << 20);
+     // One layer, one slot, no persistent copy. Include the zero slot IDs.
+     if (profile.prefill_stage) rt += ms * (2 * hd + 8 + idx_kv_per_tok) + mb * 4;
+     // P25 allocates a send and a receive packet with 256-byte alignment.
+--- a/scheduler.zig
++++ b/scheduler.zig
+@@ -521,7 +521,9 @@
+                 };
+             }
+ 
+-            const copied = self.copyOrSubset(reqs[0..B]) catch |err| {
++            // The copy and speculative wire formats have four lanes. Use native
++            // batched decode above that width, including during slot turnover.
++            const copied = B <= engine_mod.MAX_VERIFY_SEQS and self.copyOrSubset(reqs[0..B]) catch |err| {
+                 if (self.fatal(err)) return;
+                 for (reqs[0..B]) |r| {
+                     self.releaseSlot(r.slot);

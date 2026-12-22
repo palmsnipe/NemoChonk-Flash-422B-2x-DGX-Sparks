@@ -21,6 +21,38 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class RecipeTests(unittest.TestCase):
+    def test_eight_profiles(self):
+        with tempfile.TemporaryDirectory(dir='/tmp') as tmp:
+            root = Path(tmp)
+            shutil.copy(ROOT/'config.sh', root)
+            shutil.copy(ROOT/'local.sh.example', root/'local.sh')
+            shutil.copy(ROOT/'q45/profile.sh', root)
+            base = (root/'local.sh').read_text()
+            def inspect(ctx, slots=8, vision=1, cache=2048):
+                (root/'local.sh').write_text(base + f'\nQ45_VISION={vision}\nQ45_CACHE_MIB={cache}\n'
+                                             f'Q45_CONTEXT={ctx}\nQ45_SLOTS={slots}\n')
+                return subprocess.run(['bash', '-euc', 'source profile.sh; source profile.sh; '
+                    'echo "$PARALLEL $CONTEXT $MIN_AVAILABLE_GIB $MEMGUARD_GIB $MEMGUARD_HARD_GIB"'],
+                    cwd=root, env=dict(PATH=os.environ['PATH'], HOME=os.environ['HOME']),
+                    capture_output=True, text=True)
+            for ctx in (393216, 524288):
+                self.assertEqual(inspect(ctx).stdout.strip(), f'8 {ctx} 117 5 2')
+            for r in (inspect(1048576), inspect(524288, 6), inspect(393216, vision=0),
+                      inspect(524288, cache=1024), inspect(524288, 4)):
+                self.assertNotEqual(r.returncode, 0)
+
+    def test_eight_health(self):
+        for ctx in (393216, 524288):
+            status = dict(status='ok', warming=False, model=bench.MODEL,
+                          lanes=8, context_length=ctx, pool_tokens=8 * ctx)
+            bench.validate(status, ctx, slots=8)
+            with self.assertRaises(RuntimeError):
+                bench.validate(status, ctx)
+            with self.assertRaises(RuntimeError):
+                bench.validate(status | dict(pool_tokens=4 * ctx), ctx, slots=8)
+            with self.assertRaises(RuntimeError):
+                bench.validate(status | dict(context_length=1048576, pool_tokens=8388608), slots=8)
+
     def test_scripts(self):
         for script in [*ROOT.glob('*.sh'), *(ROOT/'q45').glob('*.sh')]:
             subprocess.run(['bash', '-n', str(script)], check=True)

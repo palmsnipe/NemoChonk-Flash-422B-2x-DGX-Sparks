@@ -44,13 +44,23 @@ check|run)
         API_HOST=127.0.0.1
         PORT=18888
     fi
-    ./runtime/plan "$model" "$model/manifest.json" "$rank" 2>logs/plan
-    need=$(awk -v c="$Q45_CHUNK" -v m="$Q45_CACHE_MIB" '$1==1048576 && $2==c && $3==m {print $4}' logs/plan)
+    ./runtime/plan "$model" "$model/manifest.json" "$rank" "$PARALLEL" 2>logs/plan
+    need=$(awk -v c="$Q45_CHUNK" -v m="$Q45_CACHE_MIB" -v ctx="$CONTEXT" '$1==ctx && $2==c && $3==m {print $4}' logs/plan)
     free=$(awk '/^MemAvailable:/{print $2}' /proc/meminfo)
     [[ $need =~ ^[0-9]+$ && $free =~ ^[0-9]+$ ]]
     if [[ ${Q45_VISION:-0} == 1 ]]; then
         # Extra allowance for staged weights, context, tiled attention and reader.
         need=$((need + 1792*1024))
+    fi
+    # Hashing the packed vision weights can briefly depress MemAvailable.
+    # Allow it to recover, then enforce the unmodified startup thresholds.
+    if [[ $PARALLEL == 8 ]]; then
+        for retry in {1..60}; do
+            (( free >= MIN_AVAILABLE_GIB*1048576 && free >= need )) && break
+            sleep 1
+            free=$(awk '/^MemAvailable:/{print $2}' /proc/meminfo)
+            [[ $free =~ ^[0-9]+$ ]] || exit 1
+        done
     fi
     echo "Rank $rank needs $need KiB including 10 GiB reserve, available $free KiB"
     (( free >= MIN_AVAILABLE_GIB*1048576 && free >= need )) || exit 1
@@ -67,7 +77,7 @@ check|run)
       -e NCCL_SOCKET_IFNAME="$iface" -e NCCL_IB_HCA="$hcas" -e NCCL_IB_GID_INDEX="$GID_INDEX" \
       -e MODEL="$model" -e PEER="$HEAD_IP:$PEER_PORT" -e PORT="$PORT" -e RANK="$rank" \
       -e TF_M5_HTTP_BIND="$API_HOST" -e REQUIRED_KIB="$need" -e BUDGET="$budget" \
-      -e Q45_CACHE_MIB="$Q45_CACHE_MIB" -e Q45_CHUNK="$Q45_CHUNK" \
+      -e CONTEXT="$CONTEXT" -e PARALLEL="$PARALLEL" -e Q45_CACHE_MIB="$Q45_CACHE_MIB" -e Q45_CHUNK="$Q45_CHUNK" \
       --entrypoint bash "$IMAGE" /serve.sh
     ;;
 *) exit 2 ;;

@@ -34,6 +34,7 @@ if [[ ${Q45_VISION:-0} == 1 ]]; then
         -Xlinker "$(dirname "$nvcc")/../lib64" -o "$dest/pixtral"
     install -m 755 "$dest/pixtral" runtime/
 fi
+patch --batch --fuzz=0 -d "$Z" -p1 < q45/eight.patch
 "$nvcc" -V | grep -F 'V13.0.88' || { echo 'Set NVCC to the CUDA 13.0.88 compiler' >&2; exit 1; }
 # Alexbob0 v1.0 q45/rebuild.sh settings, with upstream executable-section verification.
 (
