@@ -6,6 +6,8 @@ Thanks to [@Alexbob0](https://github.com/Alexbob0) for the [v1.0 Q45 TensorFold 
 
 [Install](#install-on-the-head) · [Operate](#operate) · [Upgrades and P25](#upgrades-and-p25) · [Q45 details](q45/README.md) · [Benchmark results](benchmarks/q45-sharded/README.md)
 
+**Experimental vision** · [Setup, request format and limitations](vision/README.md) · [Accuracy and two-Spark benchmarks](benchmarks/q45-vision/README.md)
+
 ## Performance on two DGX Sparks
 
 | Concurrent clients | P25 4M | Local Q45 1M | Sharded Q45 4M | Gain over P25 |

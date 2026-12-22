@@ -38,10 +38,20 @@ check|run)
         grep -q ACTIVE "/sys/class/infiniband/$rail/ports/1/state"
         grep -qi 'RoCE v2' "/sys/class/infiniband/$rail/ports/1/gid_attrs/types/$GID_INDEX"
     done
+    if [[ ${Q45_VISION:-0} == 1 ]]; then
+        sha256sum -c "runtime/pixtral$rank.sha256"
+        [[ -x runtime/pixtral && -z "$(ss -ltnH 'sport = :18888')" && "$PORT" != 18888 ]]
+        API_HOST=127.0.0.1
+        PORT=18888
+    fi
     ./runtime/plan "$model" "$model/manifest.json" "$rank" 2>logs/plan
     need=$(awk -v c="$Q45_CHUNK" -v m="$Q45_CACHE_MIB" '$1==1048576 && $2==c && $3==m {print $4}' logs/plan)
     free=$(awk '/^MemAvailable:/{print $2}' /proc/meminfo)
     [[ $need =~ ^[0-9]+$ && $free =~ ^[0-9]+$ ]]
+    if [[ ${Q45_VISION:-0} == 1 ]]; then
+        # Extra allowance for staged weights, context, tiled attention and reader.
+        need=$((need + 1792*1024))
+    fi
     echo "Rank $rank needs $need KiB including 10 GiB reserve, available $free KiB"
     (( free >= MIN_AVAILABLE_GIB*1048576 && free >= need )) || exit 1
     [[ $2 == run ]] || exit 0

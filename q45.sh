@@ -16,7 +16,11 @@ flock -n 9
 remote() { ssh -o BatchMode=yes -n "$WORKER" "cd '$PWD' && $1"; }
 worker() { remote "ENGINE=q45 Q45_ROOT='$Q45_ROOT' Q45_CACHE_MIB=$Q45_CACHE_MIB Q45_CHUNK=$Q45_CHUNK bash q45/rank.sh 1 $1"; }
 health() { curl --noproxy '*' --max-time 5 -fsS "http://$API_HOST:$PORT/health"; }
+unit=nemo-q45-vision-$(printf '%s' "$PWD" | sha256sum | cut -c1-12)
 pair_stop() {
+    if systemctl --user is-active -q "$unit" 2>/dev/null; then
+        systemctl --user stop "$unit"
+    fi
     bash q45/rank.sh 0 stop & localpid=$!
     worker stop & remotepid=$!
     rc=0; wait "$localpid" || rc=1; wait "$remotepid" || rc=1; return "$rc"
@@ -27,6 +31,16 @@ case "${1:-status}" in
     check|start)
         mkdir -p logs
         remote 'mkdir -p logs'
+        built_vision=0
+        if grep -q '  runtime/pixtral$' runtime/q45.sha256; then built_vision=1; fi
+        [[ ${Q45_VISION:-0} == "$built_vision" ]] || {
+            echo 'Q45_VISION differs from the compiled runtime. Rerun preparation.' >&2; exit 1;
+        }
+        if [[ ${Q45_VISION:-0} == 1 ]]; then
+            /usr/bin/python3 -c 'from PIL import Image, ImageOps; assert Image.Resampling.BOX'
+            systemctl --user show-environment >/dev/null
+            [[ -z "$(ss -ltnH "sport = :$PORT")" ]]
+        fi
         files=(local.sh config.sh memguard.sh q45/{rank,serve,profile}.sh runtime/q45.sha256)
         [[ "$(sha256sum "${files[@]}")" == "$(remote "sha256sum ${files[*]}")" ]] || { echo 'Deployment mismatch. Sync both ranks first.'; exit 1; }
         bash q45/rank.sh 0 check
@@ -44,6 +58,22 @@ case "${1:-status}" in
         for i in {1..180}; do
             [[ $(docker inspect -f '{{.State.Running}}' nemo-sharded-q45-rank0) == true ]]
             [[ $(remote "docker inspect -f '{{.State.Running}}' nemo-sharded-q45-rank1") == true ]]
+            if [[ ${Q45_VISION:-0} == 1 ]]; then
+                if ! curl -fsS --max-time 3 http://127.0.0.1:18888/health 2>/dev/null | python3 tools/health.py --context 1048576 >/dev/null 2>&1; then
+                    sleep 4
+                    continue
+                fi
+                if ! systemctl --user is-active -q "$unit"; then
+                    systemd-run --user --unit="$unit" --collect --working-directory="$PWD" \
+                      -p TimeoutStopSec=10 -p UMask=0077 -p MemoryMax=1400M \
+                      /usr/bin/python3 -u vision/gateway.py "$API_HOST" "$PORT" "$WORKER"
+                    for attempt in {1..60}; do
+                        if curl -sf --max-time 2 "http://$API_HOST:$PORT/vision/status" | grep -q '"healthy": true'; then break; fi
+                        systemctl --user is-active -q "$unit" || { journalctl --user -u "$unit" -n 12 --no-pager; exit 1; }
+                        sleep 1
+                    done
+                fi
+            fi
             if info=$(health 2>/dev/null) && python3 tools/health.py --context 1048576 <<<"$info"; then
                 trap - EXIT; exit 0
             fi

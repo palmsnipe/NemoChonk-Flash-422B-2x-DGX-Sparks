@@ -9,6 +9,8 @@ WORKER_HCAS=rocep1s0f1,roceP2p1s0f1
 GID_INDEX=3
 # IMAGE=nemochonk-p24:cuda13
 # New installations use Q45 with four fixed 1M slots and 2 GiB of projections.
+# Optional split Pixtral encoder. Set before preparation. See vision/README.md.
+# Q45_VISION=1
 # For the original P25 launcher, use a separate checkout and uncomment:
 # ENGINE=p25
 # PROFILE=${PROFILE:-max-context}

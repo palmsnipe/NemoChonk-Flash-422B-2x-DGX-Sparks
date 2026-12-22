@@ -1,0 +1,1493 @@
+{
+  "baseline": [
+    {
+      "name": "smoke",
+      "tps": 0.0,
+      "ttft": 0.15986,
+      "cached": 0,
+      "ok": true,
+      "rows": [
+        {
+          "input_hash": "a87fe508540389fe",
+          "output_hash": "cf4df08309034d38",
+          "prompt": 18,
+          "output": 1,
+          "cached": 0,
+          "finish": "stop",
+          "first": 0.15986,
+          "wall": 0.21473,
+          "offset": 0.0
+        }
+      ]
+    },
+    {
+      "name": "code-0-1",
+      "tps": 59.002,
+      "ttft": 0.25149,
+      "cached": 0,
+      "ok": null,
+      "rows": [
+        {
+          "input_hash": "f2418ae5eee04500",
+          "output_hash": "8be3ab9f522a85c4",
+          "prompt": 52,
+          "output": 128,
+          "cached": 0,
+          "finish": "length",
+          "first": 0.25149,
+          "wall": 2.40395,
+          "offset": 0.0
+        }
+      ]
+    },
+    {
+      "name": "code-0-2",
+      "tps": 77.518,
+      "ttft": 0.150845,
+      "cached": 52,
+      "ok": null,
+      "rows": [
+        {
+          "input_hash": "f2418ae5eee04500",
+          "output_hash": "8be3ab9f522a85c4",
+          "prompt": 52,
+          "output": 128,
+          "cached": 52,
+          "finish": "length",
+          "first": 0.00384,
+          "wall": 3.2805,
+          "offset": 5.5582961067557335e-05
+        },
+        {
+          "input_hash": "4ec990c38f022197",
+          "output_hash": "53566aaf23f53472",
+          "prompt": 53,
+          "output": 128,
+          "cached": 0,
+          "finish": "length",
+          "first": 0.29785,
+          "wall": 3.22033,
+          "offset": 0.0
+        }
+      ]
+    },
+    {
+      "name": "code-0-4",
+      "tps": 98.341,
+      "ttft": 0.453835,
+      "cached": 105,
+      "ok": null,
+      "rows": [
+        {
+          "input_hash": "f2418ae5eee04500",
+          "output_hash": "8be3ab9f522a85c4",
+          "prompt": 52,
+          "output": 128,
+          "cached": 52,
+          "finish": "length",
+          "first": 0.29491,
+          "wall": 4.72629,
+          "offset": 5.34870196133852e-05
+        },
+        {
+          "input_hash": "4ec990c38f022197",
+          "output_hash": "53566aaf23f53472",
+          "prompt": 53,
+          "output": 128,
+          "cached": 53,
+          "finish": "length",
+          "first": 0.6988,
+          "wall": 4.66148,
+          "offset": 0.00016524700913578272
+        },
+        {
+          "input_hash": "f1482d4789b3e2df",
+          "output_hash": "baa675245701e8e0",
+          "prompt": 53,
+          "output": 128,
+          "cached": 0,
+          "finish": "length",
+          "first": 0.61276,
+          "wall": 5.40586,
+          "offset": 0.0002706389641389251
+        },
+        {
+          "input_hash": "081f52f164e85c28",
+          "output_hash": "c999d777450afb3d",
+          "prompt": 52,
+          "output": 128,
+          "cached": 0,
+          "finish": "length",
+          "first": 0.24041,
+          "wall": 4.60915,
+          "offset": 0.0
+        }
+      ]
+    },
+    {
+      "name": "prose-0-1",
+      "tps": 41.973,
+      "ttft": 0.27537,
+      "cached": 0,
+      "ok": null,
+      "rows": [
+        {
+          "input_hash": "c3b082ad4cd1d943",
+          "output_hash": "16aa4016745011ee",
+          "prompt": 69,
+          "output": 128,
+          "cached": 0,
+          "finish": "length",
+          "first": 0.27537,
+          "wall": 3.30111,
+          "offset": 0.0
+        }
+      ]
+    },
+    {
+      "name": "prose-0-2",
+      "tps": 72.755,
+      "ttft": 0.331005,
+      "cached": 69,
+      "ok": null,
+      "rows": [
+        {
+          "input_hash": "c3b082ad4cd1d943",
+          "output_hash": "16aa4016745011ee",
+          "prompt": 69,
+          "output": 128,
+          "cached": 69,
+          "finish": "length",
+          "first": 0.35785,
+          "wall": 3.63336,
+          "offset": 0.00010756799019873142
+        },
+        {
+          "input_hash": "c2059a81f79beb43",
+          "output_hash": "03ff9303d6e0740f",
+          "prompt": 70,
+          "output": 128,
+          "cached": 0,
+          "finish": "length",
+          "first": 0.30416,
+          "wall": 3.79532,
+          "offset": 0.0
+        }
+      ]
+    },
+    {
+      "name": "prose-0-4",
+      "tps": 90.432,
+      "ttft": 0.6361600000000001,
+      "cached": 139,
+      "ok": null,
+      "rows": [
+        {
+          "input_hash": "c3b082ad4cd1d943",
+          "output_hash": "16aa4016745011ee",
+          "prompt": 69,
+          "output": 128,
+          "cached": 69,
+          "finish": "length",
+          "first": 0.76237,
+          "wall": 5.73268,
+          "offset": 0.0007256149547174573
+        },
+        {
+          "input_hash": "c2059a81f79beb43",
+          "output_hash": "03ff9303d6e0740f",
+          "prompt": 70,
+          "output": 128,
+          "cached": 70,
+          "finish": "length",
+          "first": 0.67462,
+          "wall": 5.89346,
+          "offset": 0.00012233597226440907
+        },
+        {
+          "input_hash": "8f167a2cdc60256b",
+          "output_hash": "203a5c279248da31",
+          "prompt": 70,
+          "output": 128,
+          "cached": 0,
+          "finish": "length",
+          "first": 0.5977,
+          "wall": 5.41473,
+          "offset": 0.0004608309827744961
+        },
+        {
+          "input_hash": "a3c9f8eac1a5eda0",
+          "output_hash": "61fbbd764f767321",
+          "prompt": 69,
+          "output": 128,
+          "cached": 0,
+          "finish": "length",
+          "first": 0.27613,
+          "wall": 5.49531,
+          "offset": 0.0
+        }
+      ]
+    },
+    {
+      "name": "code-1-1",
+      "tps": 58.896,
+      "ttft": 0.25009,
+      "cached": 0,
+      "ok": null,
+      "rows": [
+        {
+          "input_hash": "f2418ae5eee04500",
+          "output_hash": "8be3ab9f522a85c4",
+          "prompt": 52,
+          "output": 128,
+          "cached": 0,
+          "finish": "length",
+          "first": 0.25009,
+          "wall": 2.40642,
+          "offset": 0.0
+        }
+      ]
+    },
+    {
+      "name": "code-1-2",
+      "tps": 83.402,
+      "ttft": 0.272045,
+      "cached": 52,
+      "ok": null,
+      "rows": [
+        {
+          "input_hash": "f2418ae5eee04500",
+          "output_hash": "8be3ab9f522a85c4",
+          "prompt": 52,
+          "output": 128,
+          "cached": 52,
+          "finish": "length",
+          "first": 0.2989,
+          "wall": 3.29059,
+          "offset": 9.71999834291637e-05
+        },
+        {
+          "input_hash": "4ec990c38f022197",
+          "output_hash": "53566aaf23f53472",
+          "prompt": 53,
+          "output": 128,
+          "cached": 0,
+          "finish": "length",
+          "first": 0.24519,
+          "wall": 3.13273,
+          "offset": 0.0
+        }
+      ]
+    },
+    {
+      "name": "code-1-4",
+      "tps": 91.358,
+      "ttft": 0.333365,
+      "cached": 105,
+      "ok": null,
+      "rows": [
+        {
+          "input_hash": "f2418ae5eee04500",
+          "output_hash": "8be3ab9f522a85c4",
+          "prompt": 52,
+          "output": 128,
+          "cached": 52,
+          "finish": "length",
+          "first": 0.0043,
+          "wall": 4.72028,
+          "offset": 8.934404468163848e-05
+        },
+        {
+          "input_hash": "4ec990c38f022197",
+          "output_hash": "53566aaf23f53472",
+          "prompt": 53,
+          "output": 128,
+          "cached": 53,
+          "finish": "length",
+          "first": 0.36967,
+          "wall": 4.6528,
+          "offset": 0.0005586070474237204
+        },
+        {
+          "input_hash": "f1482d4789b3e2df",
+          "output_hash": "baa675245701e8e0",
+          "prompt": 53,
+          "output": 128,
+          "cached": 0,
+          "finish": "length",
+          "first": 0.70148,
+          "wall": 5.56459,
+          "offset": 0.0003342070267535746
+        },
+        {
+          "input_hash": "081f52f164e85c28",
+          "output_hash": "c999d777450afb3d",
+          "prompt": 52,
+          "output": 128,
+          "cached": 0,
+          "finish": "length",
+          "first": 0.29706,
+          "wall": 4.76613,
+          "offset": 0.0
+        }
+      ]
+    },
+    {
+      "name": "prose-1-1",
+      "tps": 45.179,
+      "ttft": 0.26148,
+      "cached": 0,
+      "ok": null,
+      "rows": [
+        {
+          "input_hash": "c3b082ad4cd1d943",
+          "output_hash": "16aa4016745011ee",
+          "prompt": 69,
+          "output": 128,
+          "cached": 0,
+          "finish": "length",
+          "first": 0.26148,
+          "wall": 3.07252,
+          "offset": 0.0
+        }
+      ]
+    },
+    {
+      "name": "prose-1-2",
+      "tps": 67.704,
+      "ttft": 0.16454,
+      "cached": 69,
+      "ok": null,
+      "rows": [
+        {
+          "input_hash": "c3b082ad4cd1d943",
+          "output_hash": "16aa4016745011ee",
+          "prompt": 69,
+          "output": 128,
+          "cached": 69,
+          "finish": "length",
+          "first": 0.00449,
+          "wall": 3.59495,
+          "offset": 8.247996447607875e-05
+        },
+        {
+          "input_hash": "c2059a81f79beb43",
+          "output_hash": "03ff9303d6e0740f",
+          "prompt": 70,
+          "output": 128,
+          "cached": 0,
+          "finish": "length",
+          "first": 0.32459,
+          "wall": 3.75618,
+          "offset": 0.0
+        }
+      ]
+    },
+    {
+      "name": "prose-1-4",
+      "tps": 83.209,
+      "ttft": 0.504605,
+      "cached": 139,
+      "ok": null,
+      "rows": [
+        {
+          "input_hash": "c3b082ad4cd1d943",
+          "output_hash": "16aa4016745011ee",
+          "prompt": 69,
+          "output": 128,
+          "cached": 69,
+          "finish": "length",
+          "first": 0.00457,
+          "wall": 5.71475,
+          "offset": 9.91669949144125e-05
+        },
+        {
+          "input_hash": "c2059a81f79beb43",
+          "output_hash": "03ff9303d6e0740f",
+          "prompt": 70,
+          "output": 128,
+          "cached": 70,
+          "finish": "length",
+          "first": 0.75679,
+          "wall": 6.10895,
+          "offset": 0.0008470219909213483
+        },
+        {
+          "input_hash": "8f167a2cdc60256b",
+          "output_hash": "203a5c279248da31",
+          "prompt": 70,
+          "output": 128,
+          "cached": 0,
+          "finish": "length",
+          "first": 0.33838,
+          "wall": 5.59967,
+          "offset": 0.0004414070281200111
+        },
+        {
+          "input_hash": "a3c9f8eac1a5eda0",
+          "output_hash": "61fbbd764f767321",
+          "prompt": 69,
+          "output": 128,
+          "cached": 0,
+          "finish": "length",
+          "first": 0.67083,
+          "wall": 5.83679,
+          "offset": 0.0
+        }
+      ]
+    },
+    {
+      "name": "cold-8192",
+      "tps": 15.713,
+      "ttft": 3.5587,
+      "cached": 0,
+      "ok": true,
+      "rows": [
+        {
+          "input_hash": "dd799e62f15c92d2",
+          "output_hash": "080828b4a071513b",
+          "prompt": 8236,
+          "output": 2,
+          "cached": 0,
+          "finish": "stop",
+          "first": 3.5587,
+          "wall": 3.62234,
+          "offset": 0.0
+        }
+      ]
+    },
+    {
+      "name": "warm-8192",
+      "tps": 15.731,
+      "ttft": 0.00442,
+      "cached": 8236,
+      "ok": true,
+      "rows": [
+        {
+          "input_hash": "dd799e62f15c92d2",
+          "output_hash": "080828b4a071513b",
+          "prompt": 8236,
+          "output": 2,
+          "cached": 8236,
+          "finish": "stop",
+          "first": 0.00442,
+          "wall": 0.06799,
+          "offset": 0.0
+        }
+      ]
+    }
+  ],
+  "text-vision": [
+    {
+      "name": "smoke",
+      "tps": 0.0,
+      "ttft": 0.16989,
+      "cached": 0,
+      "ok": true,
+      "rows": [
+        {
+          "input_hash": "a87fe508540389fe",
+          "output_hash": "cf4df08309034d38",
+          "prompt": 18,
+          "output": 1,
+          "cached": 0,
+          "finish": "stop",
+          "first": 0.16989,
+          "wall": 0.22394,
+          "offset": 0.0
+        }
+      ]
+    },
+    {
+      "name": "code-0-1",
+      "tps": 58.572,
+      "ttft": 0.24317,
+      "cached": 0,
+      "ok": null,
+      "rows": [
+        {
+          "input_hash": "f2418ae5eee04500",
+          "output_hash": "8be3ab9f522a85c4",
+          "prompt": 52,
+          "output": 128,
+          "cached": 0,
+          "finish": "length",
+          "first": 0.24317,
+          "wall": 2.41145,
+          "offset": 0.0
+        }
+      ]
+    },
+    {
+      "name": "code-0-2",
+      "tps": 83.412,
+      "ttft": 0.27359,
+      "cached": 52,
+      "ok": null,
+      "rows": [
+        {
+          "input_hash": "f2418ae5eee04500",
+          "output_hash": "8be3ab9f522a85c4",
+          "prompt": 52,
+          "output": 128,
+          "cached": 52,
+          "finish": "length",
+          "first": 0.30197,
+          "wall": 3.29026,
+          "offset": 7.691100472584367e-05
+        },
+        {
+          "input_hash": "4ec990c38f022197",
+          "output_hash": "53566aaf23f53472",
+          "prompt": 53,
+          "output": 128,
+          "cached": 0,
+          "finish": "length",
+          "first": 0.24521,
+          "wall": 3.13408,
+          "offset": 0.0
+        }
+      ]
+    },
+    {
+      "name": "code-0-4",
+      "tps": 96.473,
+      "ttft": 0.46453,
+      "cached": 105,
+      "ok": null,
+      "rows": [
+        {
+          "input_hash": "f2418ae5eee04500",
+          "output_hash": "8be3ab9f522a85c4",
+          "prompt": 52,
+          "output": 128,
+          "cached": 52,
+          "finish": "length",
+          "first": 0.30902,
+          "wall": 4.85169,
+          "offset": 7.718399865552783e-05
+        },
+        {
+          "input_hash": "4ec990c38f022197",
+          "output_hash": "53566aaf23f53472",
+          "prompt": 53,
+          "output": 128,
+          "cached": 53,
+          "finish": "length",
+          "first": 0.70586,
+          "wall": 4.78672,
+          "offset": 0.00021617597667500377
+        },
+        {
+          "input_hash": "f1482d4789b3e2df",
+          "output_hash": "baa675245701e8e0",
+          "prompt": 53,
+          "output": 128,
+          "cached": 0,
+          "finish": "length",
+          "first": 0.25292,
+          "wall": 5.51865,
+          "offset": 0.00012187199899926782
+        },
+        {
+          "input_hash": "081f52f164e85c28",
+          "output_hash": "c999d777450afb3d",
+          "prompt": 52,
+          "output": 128,
+          "cached": 0,
+          "finish": "length",
+          "first": 0.62004,
+          "wall": 4.89976,
+          "offset": 0.0
+        }
+      ]
+    },
+    {
+      "name": "prose-0-1",
+      "tps": 43.295,
+      "ttft": 0.26442,
+      "cached": 0,
+      "ok": null,
+      "rows": [
+        {
+          "input_hash": "c3b082ad4cd1d943",
+          "output_hash": "16aa4016745011ee",
+          "prompt": 69,
+          "output": 128,
+          "cached": 0,
+          "finish": "length",
+          "first": 0.26442,
+          "wall": 3.19777,
+          "offset": 0.0
+        }
+      ]
+    },
+    {
+      "name": "prose-0-2",
+      "tps": 72.7,
+      "ttft": 0.29821,
+      "cached": 69,
+      "ok": null,
+      "rows": [
+        {
+          "input_hash": "c3b082ad4cd1d943",
+          "output_hash": "16aa4016745011ee",
+          "prompt": 69,
+          "output": 128,
+          "cached": 69,
+          "finish": "length",
+          "first": 0.32896,
+          "wall": 3.59918,
+          "offset": 0.00011825596448034048
+        },
+        {
+          "input_hash": "c2059a81f79beb43",
+          "output_hash": "03ff9303d6e0740f",
+          "prompt": 70,
+          "output": 128,
+          "cached": 0,
+          "finish": "length",
+          "first": 0.26746,
+          "wall": 3.76126,
+          "offset": 0.0
+        }
+      ]
+    },
+    {
+      "name": "prose-0-4",
+      "tps": 89.711,
+      "ttft": 0.36326,
+      "cached": 139,
+      "ok": null,
+      "rows": [
+        {
+          "input_hash": "c3b082ad4cd1d943",
+          "output_hash": "16aa4016745011ee",
+          "prompt": 69,
+          "output": 128,
+          "cached": 69,
+          "finish": "length",
+          "first": 0.32579,
+          "wall": 5.62869,
+          "offset": 4.50549996457994e-05
+        },
+        {
+          "input_hash": "c2059a81f79beb43",
+          "output_hash": "03ff9303d6e0740f",
+          "prompt": 70,
+          "output": 128,
+          "cached": 70,
+          "finish": "length",
+          "first": 0.40073,
+          "wall": 5.9312,
+          "offset": 0.00025951897259801626
+        },
+        {
+          "input_hash": "8f167a2cdc60256b",
+          "output_hash": "203a5c279248da31",
+          "prompt": 70,
+          "output": 128,
+          "cached": 0,
+          "finish": "length",
+          "first": 0.26867,
+          "wall": 5.26622,
+          "offset": 0.00016399897867813706
+        },
+        {
+          "input_hash": "a3c9f8eac1a5eda0",
+          "output_hash": "61fbbd764f767321",
+          "prompt": 69,
+          "output": 128,
+          "cached": 0,
+          "finish": "length",
+          "first": 0.76058,
+          "wall": 5.67245,
+          "offset": 0.0
+        }
+      ]
+    },
+    {
+      "name": "code-1-1",
+      "tps": 58.819,
+      "ttft": 0.24027,
+      "cached": 0,
+      "ok": null,
+      "rows": [
+        {
+          "input_hash": "f2418ae5eee04500",
+          "output_hash": "8be3ab9f522a85c4",
+          "prompt": 52,
+          "output": 128,
+          "cached": 0,
+          "finish": "length",
+          "first": 0.24027,
+          "wall": 2.39943,
+          "offset": 0.0
+        }
+      ]
+    },
+    {
+      "name": "code-1-2",
+      "tps": 83.477,
+      "ttft": 0.28267,
+      "cached": 52,
+      "ok": null,
+      "rows": [
+        {
+          "input_hash": "f2418ae5eee04500",
+          "output_hash": "8be3ab9f522a85c4",
+          "prompt": 52,
+          "output": 128,
+          "cached": 52,
+          "finish": "length",
+          "first": 0.30996,
+          "wall": 3.29806,
+          "offset": 9.193603182211518e-05
+        },
+        {
+          "input_hash": "4ec990c38f022197",
+          "output_hash": "53566aaf23f53472",
+          "prompt": 53,
+          "output": 128,
+          "cached": 0,
+          "finish": "length",
+          "first": 0.25538,
+          "wall": 3.13277,
+          "offset": 0.0
+        }
+      ]
+    },
+    {
+      "name": "code-1-4",
+      "tps": 95.803,
+      "ttft": 0.572055,
+      "cached": 105,
+      "ok": null,
+      "rows": [
+        {
+          "input_hash": "f2418ae5eee04500",
+          "output_hash": "8be3ab9f522a85c4",
+          "prompt": 52,
+          "output": 128,
+          "cached": 52,
+          "finish": "length",
+          "first": 0.60855,
+          "wall": 4.9313,
+          "offset": 0.0002557589905336499
+        },
+        {
+          "input_hash": "4ec990c38f022197",
+          "output_hash": "53566aaf23f53472",
+          "prompt": 53,
+          "output": 128,
+          "cached": 53,
+          "finish": "length",
+          "first": 0.69665,
+          "wall": 4.80244,
+          "offset": 0.00015561503823846579
+        },
+        {
+          "input_hash": "f1482d4789b3e2df",
+          "output_hash": "baa675245701e8e0",
+          "prompt": 53,
+          "output": 128,
+          "cached": 0,
+          "finish": "length",
+          "first": 0.53556,
+          "wall": 5.54539,
+          "offset": 7.180700777098536e-05
+        },
+        {
+          "input_hash": "081f52f164e85c28",
+          "output_hash": "c999d777450afb3d",
+          "prompt": 52,
+          "output": 128,
+          "cached": 0,
+          "finish": "length",
+          "first": 0.24289,
+          "wall": 4.751,
+          "offset": 0.0
+        }
+      ]
+    },
+    {
+      "name": "prose-1-1",
+      "tps": 44.989,
+      "ttft": 0.26624,
+      "cached": 0,
+      "ok": null,
+      "rows": [
+        {
+          "input_hash": "c3b082ad4cd1d943",
+          "output_hash": "16aa4016745011ee",
+          "prompt": 69,
+          "output": 128,
+          "cached": 0,
+          "finish": "length",
+          "first": 0.26624,
+          "wall": 3.08914,
+          "offset": 0.0
+        }
+      ]
+    },
+    {
+      "name": "prose-1-2",
+      "tps": 72.745,
+      "ttft": 0.304505,
+      "cached": 69,
+      "ok": null,
+      "rows": [
+        {
+          "input_hash": "c3b082ad4cd1d943",
+          "output_hash": "16aa4016745011ee",
+          "prompt": 69,
+          "output": 128,
+          "cached": 69,
+          "finish": "length",
+          "first": 0.33477,
+          "wall": 3.6031,
+          "offset": 9.961501928046346e-05
+        },
+        {
+          "input_hash": "c2059a81f79beb43",
+          "output_hash": "03ff9303d6e0740f",
+          "prompt": 70,
+          "output": 128,
+          "cached": 0,
+          "finish": "length",
+          "first": 0.27424,
+          "wall": 3.76588,
+          "offset": 0.0
+        }
+      ]
+    },
+    {
+      "name": "prose-1-4",
+      "tps": 86.967,
+      "ttft": 0.50435,
+      "cached": 139,
+      "ok": null,
+      "rows": [
+        {
+          "input_hash": "c3b082ad4cd1d943",
+          "output_hash": "16aa4016745011ee",
+          "prompt": 69,
+          "output": 128,
+          "cached": 69,
+          "finish": "length",
+          "first": 0.76537,
+          "wall": 6.05659,
+          "offset": 0.00024479901185259223
+        },
+        {
+          "input_hash": "c2059a81f79beb43",
+          "output_hash": "03ff9303d6e0740f",
+          "prompt": 70,
+          "output": 128,
+          "cached": 70,
+          "finish": "length",
+          "first": 0.32873,
+          "wall": 6.1073,
+          "offset": 4.790298407897353e-05
+        },
+        {
+          "input_hash": "8f167a2cdc60256b",
+          "output_hash": "203a5c279248da31",
+          "prompt": 70,
+          "output": 128,
+          "cached": 0,
+          "finish": "length",
+          "first": 0.67997,
+          "wall": 5.70095,
+          "offset": 0.0003069749800488353
+        },
+        {
+          "input_hash": "a3c9f8eac1a5eda0",
+          "output_hash": "61fbbd764f767321",
+          "prompt": 69,
+          "output": 128,
+          "cached": 0,
+          "finish": "length",
+          "first": 0.26608,
+          "wall": 5.75035,
+          "offset": 0.0
+        }
+      ]
+    },
+    {
+      "name": "cold-8192",
+      "tps": 15.793,
+      "ttft": 3.92832,
+      "cached": 0,
+      "ok": true,
+      "rows": [
+        {
+          "input_hash": "dd799e62f15c92d2",
+          "output_hash": "080828b4a071513b",
+          "prompt": 8236,
+          "output": 2,
+          "cached": 0,
+          "finish": "stop",
+          "first": 3.92832,
+          "wall": 3.99164,
+          "offset": 0.0
+        }
+      ]
+    },
+    {
+      "name": "warm-8192",
+      "tps": 15.596,
+      "ttft": 0.00533,
+      "cached": 8236,
+      "ok": true,
+      "rows": [
+        {
+          "input_hash": "dd799e62f15c92d2",
+          "output_hash": "080828b4a071513b",
+          "prompt": 8236,
+          "output": 2,
+          "cached": 8236,
+          "finish": "stop",
+          "first": 0.00533,
+          "wall": 0.06945,
+          "offset": 0.0
+        }
+      ]
+    }
+  ],
+  "final-throughput": [
+    {
+      "n": 1,
+      "phase": "cold",
+      "ttft": 0.68437,
+      "aggregate": 42.91,
+      "rows": [
+        {
+          "input_hash": "546676692e7e945f",
+          "output_hash": "f85a5fbb80856fbc",
+          "prompt": 427,
+          "output": 128,
+          "cached": 0,
+          "finish": "length",
+          "first": 0.68437,
+          "wall": 3.6443
+        }
+      ]
+    },
+    {
+      "n": 1,
+      "phase": "repeat",
+      "ttft": 0.00457,
+      "aggregate": 42.95,
+      "rows": [
+        {
+          "input_hash": "546676692e7e945f",
+          "output_hash": "f85a5fbb80856fbc",
+          "prompt": 427,
+          "output": 128,
+          "cached": 427,
+          "finish": "length",
+          "first": 0.00457,
+          "wall": 2.96177
+        }
+      ]
+    },
+    {
+      "n": 2,
+      "phase": "cold",
+      "ttft": 1.119965,
+      "aggregate": 66.21,
+      "rows": [
+        {
+          "input_hash": "92368b5aa07516fc",
+          "output_hash": "924958f824e092cf",
+          "prompt": 427,
+          "output": 128,
+          "cached": 0,
+          "finish": "length",
+          "first": 1.46351,
+          "wall": 4.61259
+        },
+        {
+          "input_hash": "715e9d89424eec25",
+          "output_hash": "7c6b052b3d2ebd55",
+          "prompt": 427,
+          "output": 128,
+          "cached": 0,
+          "finish": "length",
+          "first": 0.77642,
+          "wall": 4.13004
+        }
+      ]
+    },
+    {
+      "n": 2,
+      "phase": "repeat",
+      "ttft": 0.034455,
+      "aggregate": 79.16,
+      "rows": [
+        {
+          "input_hash": "92368b5aa07516fc",
+          "output_hash": "924958f824e092cf",
+          "prompt": 427,
+          "output": 128,
+          "cached": 427,
+          "finish": "length",
+          "first": 0.0634,
+          "wall": 3.2139
+        },
+        {
+          "input_hash": "715e9d89424eec25",
+          "output_hash": "7c6b052b3d2ebd55",
+          "prompt": 427,
+          "output": 128,
+          "cached": 427,
+          "finish": "length",
+          "first": 0.00551,
+          "wall": 2.8491
+        }
+      ]
+    },
+    {
+      "n": 4,
+      "phase": "cold",
+      "ttft": 2.007255,
+      "aggregate": 71.05,
+      "rows": [
+        {
+          "input_hash": "3f10a8fe7ddbb5ec",
+          "output_hash": "27aefba12f298414",
+          "prompt": 427,
+          "output": 128,
+          "cached": 0,
+          "finish": "length",
+          "first": 3.16618,
+          "wall": 7.93159
+        },
+        {
+          "input_hash": "a4d30b1235733376",
+          "output_hash": "c6e6daf3cb29722f",
+          "prompt": 427,
+          "output": 128,
+          "cached": 0,
+          "finish": "length",
+          "first": 0.78143,
+          "wall": 7.40084
+        },
+        {
+          "input_hash": "04cb4ab415053c89",
+          "output_hash": "9bc61eaf9b24628d",
+          "prompt": 427,
+          "output": 128,
+          "cached": 0,
+          "finish": "length",
+          "first": 2.42773,
+          "wall": 7.82847
+        },
+        {
+          "input_hash": "0ab31b5696273009",
+          "output_hash": "7d9716739acff304",
+          "prompt": 427,
+          "output": 128,
+          "cached": 0,
+          "finish": "length",
+          "first": 1.58678,
+          "wall": 7.76594
+        }
+      ]
+    },
+    {
+      "n": 4,
+      "phase": "repeat",
+      "ttft": 0.09976499999999999,
+      "aggregate": 99.51,
+      "rows": [
+        {
+          "input_hash": "3f10a8fe7ddbb5ec",
+          "output_hash": "27aefba12f298414",
+          "prompt": 427,
+          "output": 128,
+          "cached": 427,
+          "finish": "length",
+          "first": 0.06205,
+          "wall": 4.79879
+        },
+        {
+          "input_hash": "a4d30b1235733376",
+          "output_hash": "c6e6daf3cb29722f",
+          "prompt": 427,
+          "output": 128,
+          "cached": 427,
+          "finish": "length",
+          "first": 0.13748,
+          "wall": 5.11003
+        },
+        {
+          "input_hash": "04cb4ab415053c89",
+          "output_hash": "9bc61eaf9b24628d",
+          "prompt": 427,
+          "output": 128,
+          "cached": 427,
+          "finish": "length",
+          "first": 0.2243,
+          "wall": 5.10984
+        },
+        {
+          "input_hash": "0ab31b5696273009",
+          "output_hash": "7d9716739acff304",
+          "prompt": 427,
+          "output": 128,
+          "cached": 427,
+          "finish": "length",
+          "first": 0.00516,
+          "wall": 4.99659
+        }
+      ]
+    }
+  ],
+  "accuracy": [
+    {
+      "name": "blue",
+      "expected": "blue",
+      "answer": "Blue",
+      "ok": true,
+      "ttft": 0.38613,
+      "prompt": 89,
+      "cached": 0
+    },
+    {
+      "name": "red",
+      "expected": "red",
+      "answer": "Red",
+      "ok": true,
+      "ttft": 0.37089,
+      "prompt": 89,
+      "cached": 0
+    },
+    {
+      "name": "yellow",
+      "expected": "yellow",
+      "answer": "Yellow",
+      "ok": true,
+      "ttft": 0.35574,
+      "prompt": 89,
+      "cached": 0
+    },
+    {
+      "name": "green",
+      "expected": "green",
+      "answer": "Green",
+      "ok": true,
+      "ttft": 0.37711,
+      "prompt": 89,
+      "cached": 0
+    },
+    {
+      "name": "ocr",
+      "expected": "SPARK",
+      "answer": "SPARK",
+      "ok": true,
+      "ttft": 0.49707,
+      "prompt": 151,
+      "cached": 0
+    },
+    {
+      "name": "ocr",
+      "expected": "73195",
+      "answer": "73195",
+      "ok": true,
+      "ttft": 0.45481,
+      "prompt": 151,
+      "cached": 0
+    },
+    {
+      "name": "ocr",
+      "expected": "PALM",
+      "answer": "PALM",
+      "ok": true,
+      "ttft": 0.45034,
+      "prompt": 151,
+      "cached": 0
+    },
+    {
+      "name": "ocr",
+      "expected": "CUBE",
+      "answer": "CUBE",
+      "ok": true,
+      "ttft": 0.4624,
+      "prompt": 151,
+      "cached": 0
+    },
+    {
+      "name": "ocr",
+      "expected": "49206",
+      "answer": "49206",
+      "ok": true,
+      "ttft": 0.46062,
+      "prompt": 151,
+      "cached": 0
+    },
+    {
+      "name": "ocr",
+      "expected": "Q45",
+      "answer": "Q45",
+      "ok": true,
+      "ttft": 0.4712,
+      "prompt": 151,
+      "cached": 0
+    },
+    {
+      "name": "spatial",
+      "expected": "left",
+      "answer": "Left",
+      "ok": true,
+      "ttft": 0.45576,
+      "prompt": 154,
+      "cached": 0
+    },
+    {
+      "name": "spatial",
+      "expected": "right",
+      "answer": "Right",
+      "ok": true,
+      "ttft": 0.45679,
+      "prompt": 154,
+      "cached": 0
+    },
+    {
+      "name": "two images",
+      "expected": "blue",
+      "answer": "Blue",
+      "ok": true,
+      "ttft": 0.31588,
+      "prompt": 163,
+      "cached": 0
+    },
+    {
+      "name": "two images",
+      "expected": "red",
+      "answer": "Red",
+      "ok": true,
+      "ttft": 0.31953,
+      "prompt": 163,
+      "cached": 0
+    },
+    {
+      "name": "max size",
+      "expected": "purple",
+      "answer": "Purple",
+      "ok": true,
+      "ttft": 0.3641,
+      "prompt": 84,
+      "cached": 0
+    }
+  ],
+  "regression": [
+    {
+      "name": "51-screens",
+      "answer": "87304",
+      "expected": "87304",
+      "ok": true,
+      "prompt": 7803,
+      "ttft": 9.89208,
+      "cached": 0
+    },
+    {
+      "name": "51-screens",
+      "answer": "61539",
+      "expected": "61539",
+      "ok": true,
+      "prompt": 7803,
+      "ttft": 0.99641,
+      "cached": 6144
+    },
+    {
+      "name": "51-screens",
+      "answer": "61539",
+      "expected": "61539",
+      "ok": true,
+      "prompt": 7803,
+      "ttft": 0.00947,
+      "cached": 7803
+    },
+    {
+      "name": "concurrent OCR",
+      "answer": "BOX",
+      "expected": "BOX",
+      "ok": true,
+      "prompt": 153,
+      "ttft": 0.52365,
+      "cached": 0
+    },
+    {
+      "name": "concurrent OCR",
+      "answer": "GLASS",
+      "expected": "GLASS",
+      "ok": true,
+      "prompt": 153,
+      "ttft": 1.02384,
+      "cached": 0
+    },
+    {
+      "name": "concurrent OCR",
+      "answer": "9923",
+      "expected": "9923",
+      "ok": true,
+      "prompt": 153,
+      "ttft": 1.51829,
+      "cached": 0
+    },
+    {
+      "name": "concurrent OCR",
+      "answer": "6418",
+      "expected": "6418",
+      "ok": true,
+      "prompt": 153,
+      "ttft": 1.94991,
+      "cached": 0
+    },
+    {
+      "name": "896-square",
+      "expected": "red",
+      "answer": "Red",
+      "ok": true,
+      "ttft": 0.38032,
+      "prompt": 89,
+      "cached": 0
+    },
+    {
+      "name": "896-square",
+      "expected": "blue",
+      "answer": "Blue",
+      "ok": true,
+      "ttft": 0.36778,
+      "prompt": 89,
+      "cached": 0
+    },
+    {
+      "name": "896-square",
+      "expected": "purple",
+      "answer": "Purple",
+      "ok": true,
+      "ttft": 0.25977,
+      "prompt": 89,
+      "cached": 0
+    },
+    {
+      "name": "224-purple",
+      "expected": "purple",
+      "answer": "Purple",
+      "ok": true,
+      "ttft": 0.35984,
+      "prompt": 84,
+      "cached": 0
+    }
+  ],
+  "history": [
+    {
+      "name": "history",
+      "expected": "blue",
+      "answer": "Red",
+      "ok": false,
+      "ttft": 1.69565,
+      "prompt": 3689,
+      "cached": 0
+    }
+  ],
+  "adjacent": [
+    {
+      "name": "51 adjacent OCR",
+      "expected": "54812",
+      "answer": "54812",
+      "ok": true,
+      "ttft": 3.42664,
+      "prompt": 6803,
+      "cached": 0
+    }
+  ],
+  "panel": [
+    {
+      "name": "panel OCR",
+      "expected": "PINE",
+      "answer": "PINE",
+      "ok": true,
+      "ttft": 1.74809,
+      "prompt": 1077,
+      "cached": 0
+    },
+    {
+      "name": "panel button",
+      "expected": "blue",
+      "answer": "Blue",
+      "ok": true,
+      "ttft": 0.72747,
+      "prompt": 1076,
+      "cached": 0
+    },
+    {
+      "name": "panel OCR",
+      "expected": "89123",
+      "answer": "89123",
+      "ok": true,
+      "ttft": 1.49915,
+      "prompt": 1077,
+      "cached": 0
+    },
+    {
+      "name": "panel button",
+      "expected": "purple",
+      "answer": "Purple",
+      "ok": true,
+      "ttft": 0.74386,
+      "prompt": 1076,
+      "cached": 0
+    },
+    {
+      "name": "panel OCR",
+      "expected": "CRANE",
+      "answer": "CRANE",
+      "ok": true,
+      "ttft": 1.53024,
+      "prompt": 1077,
+      "cached": 0
+    },
+    {
+      "name": "panel button",
+      "expected": "orange",
+      "answer": "Orange",
+      "ok": true,
+      "ttft": 0.89546,
+      "prompt": 1076,
+      "cached": 0
+    },
+    {
+      "name": "panel OCR",
+      "expected": "74289",
+      "answer": "74289",
+      "ok": true,
+      "ttft": 1.54622,
+      "prompt": 1077,
+      "cached": 0
+    },
+    {
+      "name": "panel button",
+      "expected": "red",
+      "answer": "Red",
+      "ok": true,
+      "ttft": 0.73442,
+      "prompt": 1076,
+      "cached": 0
+    }
+  ],
+  "reference": {
+    "rows": 126,
+    "mean_cosine": 0.9861747026443481,
+    "min_cosine": 0.74144047498703,
+    "global_cosine": 0.9891883730888367,
+    "rmse": 0.002545759780332446
+  },
+  "minimum_available_gib": [
+    6.624,
+    7.4881
+  ]
+}

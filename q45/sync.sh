@@ -33,6 +33,9 @@ rsync -aR --ignore-existing --partial-dir=.rsync-partial \
 rsync -aR --partial-dir=.rsync-partial config.sh local.sh memguard.sh tools/verify.py \
     q45/{rank,serve,profile}.sh runtime/{server,plan,AllOpt.cubin,checkpoint.json,ENGINE,q45.sha256,assets1.sha256} \
     engine/q45/manifests/native1/{params.json,tekken.json,manifest.json} "$WORKER:$PWD/"
+if [[ ${Q45_VISION:-0} == 1 ]]; then
+    rsync -aR runtime/{pixtral,pixtral1.bin,pixtral1.sha256} "$WORKER:$PWD/"
+fi
 remote "cd '$PWD'
 sha256sum -c runtime/q45.sha256
 python3 tools/verify.py '$HF_REPO/snapshots/$MODEL_REVISION' --full

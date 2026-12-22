@@ -10,6 +10,7 @@ if [[ $hf == hf && -x $HOME/.local/bin/hf ]] && ! command -v hf >/dev/null; then
     hf="$HOME/.local/bin/hf"
 fi
 export HF_CLI="$hf"
+hub=$HOME/.cache/huggingface/hub
 model="$HF_REPO/snapshots/$MODEL_REVISION"
 if ! python3 tools/verify.py "$model"; then ./download.sh; fi
 python3 tools/verify.py "$model" --full
@@ -31,7 +32,6 @@ if [[ ! -e $models/shortlist-rank0.safetensors || ! -e $models/shortlist-rank1.s
     repo=mistralai/NemoChonk-Flash-422B-A24B-Preview
     rev=bc99044e7a0f40f04f349437a65aa4d4677124fc
     file=consolidated-00013-of-00013.safetensors
-    hub=$HOME/.cache/huggingface/hub
     src=$hub/models--mistralai--NemoChonk-Flash-422B-A24B-Preview/snapshots/$rev/$file
     if [[ ! -f $src ]]; then "$hf" download "$repo" "$file" --revision "$rev" --cache-dir "$hub"; fi
     src=$(readlink -e "$src")
@@ -44,6 +44,14 @@ if [[ ! -e $models/shortlist-rank0.safetensors || ! -e $models/shortlist-rank1.s
         file=shortlist-rank$rank.safetensors
         if [[ ! -e $models/$file ]]; then ln "$temp/$file" "$models/$file"; fi
     done
+fi
+if [[ ${Q45_VISION:-0} == 1 ]]; then
+    repo=mistralai/NemoChonk-Flash-422B-A24B-Preview
+    rev=bc99044e7a0f40f04f349437a65aa4d4677124fc
+    file=consolidated-00013-of-00013.safetensors
+    src=$hub/models--mistralai--NemoChonk-Flash-422B-A24B-Preview/snapshots/$rev/$file
+    if [[ ! -f $src ]]; then "$hf" download "$repo" "$file" --revision "$rev" --cache-dir "$hub"; fi
+    python3 vision/pack.py "$src"
 fi
 python3 -B q45/manifest.py "$Q45_ROOT" "$model"
 for rank in 0 1; do

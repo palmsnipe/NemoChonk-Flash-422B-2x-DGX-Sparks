@@ -1,0 +1,82 @@
+--- a/chat.zig
++++ b/chat.zig
+@@ -202,7 +202,19 @@
+             if (first_user and opts.tools.len > 0)
+                 try block(a, tk, &ids, Special.tools, Special.tools_end, try promptJson(arena, opts.tools));
+             first_user = false;
+-            try block(a, tk, &ids, Special.inst, Special.inst_end, body);
++            const parts = m.object.get("content");
++            if (parts != null and parts.? == .array) {
++                try ids.append(a, Special.inst);
++                for (parts.?.array.items) |part| {
++                    if (part != .object) return error.InvalidMessage;
++                    if (part.object.get("text") != null) {
++                        try text(a, tk, &ids, try field(part, "text"));
++                    } else if (eq(try field(part, "type"), "q45_pixels")) {
++                        try @import("images.zig").append(a, &ids, part);
++                    } else return error.InvalidMessage;
++                }
++                try ids.append(a, Special.inst_end);
++            } else try block(a, tk, &ids, Special.inst, Special.inst_end, body);
+         }
+     }
+     if (first_user and opts.tools.len != 0) return error.MissingUser;
+--- a/cuda_engine.zig
++++ b/cuda_engine.zig
+@@ -242,6 +242,7 @@
+     d_seq_slots: CUdeviceptr = 0,
+     d_positions: CUdeviceptr = 0,
+     streams: CUdeviceptr = 0,
++    vision_ids: []const u32 = &.{},
+     norm_buf: CUdeviceptr = 0,
+     shortcut_buf: CUdeviceptr = 0,
+     mixer_out: CUdeviceptr = 0,
+@@ -1477,6 +1478,7 @@
+                 },
+             }
+             if (self.tp.isDistributed()) {
++                if (self.vision_ids.len != 0) try @import("images.zig").inject(self, self.vision_ids);
+                 try self.comm.allReduceSumBf16(&self.cuda, self.stream, self.norm_buf, @as(usize, @intCast(B)) * self.cfg.dim);
+             }
+             var p_st = self.streams;
+@@ -2296,7 +2298,11 @@
+             self.dsa_start = off;
+             const is_last = (off + n == tokens.len);
+             for (0..n) |i| {
+-                h_tids[i] = @intCast(tokens[off + i]);
++                const id = tokens[off + i];
++                if (@import("images.zig").imageToken(id)) {
++                    h_tids[i] = 10;
++                    if (self.tp.rank == 0) self.vision_ids = tokens[off..][0..n];
++                } else h_tids[i] = @intCast(id);
+                 h_slots[i] = self.kv_pool.slotArg(@intCast(slot));
+                 h_pos[i] = @intCast(off + i);
+             }
+@@ -2325,6 +2331,7 @@
+             self.mark_len = @intCast(relative);
+             self.mark_layers = 0;
+             defer self.mark_base = 0;
++            defer self.vision_ids = &.{};
+             try self.recordBatch(1, @intCast(n), false, false, false);
+             if (checkpoint) |cp| {
+                 if (self.mark_layers != self.prefix.n_gdp) return error.BadPrefix;
+--- a/scheduler.zig
++++ b/scheduler.zig
+@@ -743,6 +743,7 @@
+                 if (cursors[i] != null) continue;
+             }
+             if (!copy.continuation(r.prompt_ids, r.tokens.items, dest)) return false;
++            for (dest) |id| if (id < 0 or id >= self.eng.cfg.vocab_size) return false;
+         }
+         const start = std.Io.Clock.awake.now(self.io);
+         const out = try self.eng.execCopy(&batch, n, k);
+@@ -780,6 +781,9 @@
+             n = r.prediction.draft(r.tokens.items, &draft);
+             if (n < 2) n = findSuffixNgramDraft(r.prompt_ids, r.tokens.items, &draft);
+             n = @min(n, cap);
++            for (draft[0..n]) |id| {
++                if (id < 0 or id >= self.eng.cfg.vocab_size) { n = 0; break; }
++            }
+         }
+         var limit: usize = cap;
+         const adaptive = greedy and n < 2 and self.eng.supportsAdaptiveMtp();

@@ -10,7 +10,7 @@ import threading
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('source', type=Path, help='Alexbob0 v1.0 checkout')
 parser.add_argument('url', help='Server root, without /v1')
-parser.add_argument('suite', choices=['compare', 'sample', 'stress'])
+parser.add_argument('suite', choices=['compare', 'vision-text', 'sample', 'stress'])
 args = parser.parse_args()
 sys.path.insert(0, str(args.source / 'q45'))
 from performance import bench
@@ -52,13 +52,16 @@ def wave(name, bodies, expected=None):
         raise RuntimeError('Cold case unexpectedly reused a prefix')
 
 
-if args.suite == 'compare':
+if args.suite in ('compare', 'vision-text'):
+    short = args.suite == 'vision-text'
+    tasks = ('code', 'prose') if short else ('code', 'prose', 'json', 'copy')
+    sizes = (8192,) if short else (32768, 131072)
     wave('smoke', [bench.chat('Give the result of 17 * 23 in digits only.', 16)], ['391'])
-    for rep in range(3):
-        for task in ('code', 'prose', 'json', 'copy'):
+    for rep in range(2 if short else 3):
+        for task in tasks:
             for n in (1, 2, 4):
-                wave(f'{task}-{rep}-{n}', [bench.chat(bench.job(task, i, 0), 192) for i in range(n)])
-    for size in (32768, 131072):
+                wave(f'{task}-{rep}-{n}', [bench.chat(bench.job(task, i, 0), 128 if short else 192) for i in range(n)])
+    for size in sizes:
         msg = bench.history(0, size)
         msg[0]['content'] = f'Perf45-{size}. ' + msg[0]['content']
         for phase in ('cold', 'warm'):

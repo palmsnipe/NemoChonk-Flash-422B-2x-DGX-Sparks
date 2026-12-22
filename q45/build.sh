@@ -27,6 +27,13 @@ Z=$dest/q45/src/src/families/mistral5
 cp q45/{plan,geometry}.zig "$Z/"
 patch --batch --fuzz=0 "$Z/server.zig" < q45/lan.patch
 nvcc=${NVCC:-/usr/local/cuda-13.0/bin/nvcc}
+if [[ ${Q45_VISION:-0} == 1 ]]; then
+    cp vision/images.zig "$Z/"
+    patch --batch --fuzz=0 -d "$Z" -p1 < vision/engine.patch
+    "$nvcc" -O3 -arch=sm_121a vision/pixtral.cu -lcublas -Xlinker -rpath \
+        -Xlinker "$(dirname "$nvcc")/../lib64" -o "$dest/pixtral"
+    install -m 755 "$dest/pixtral" runtime/
+fi
 "$nvcc" -V | grep -F 'V13.0.88' || { echo 'Set NVCC to the CUDA 13.0.88 compiler' >&2; exit 1; }
 # Alexbob0 v1.0 q45/rebuild.sh settings, with upstream executable-section verification.
 (
@@ -50,3 +57,6 @@ install -m 644 "$dest/AllOpt.cubin" runtime/
 cp "$Q45_ROOT/tools/checkpoint.json" runtime/
 printf 'q45\n' >runtime/ENGINE
 sha256sum runtime/{server,plan,AllOpt.cubin,checkpoint.json,ENGINE} >runtime/q45.sha256
+if [[ ${Q45_VISION:-0} == 1 ]]; then
+    sha256sum runtime/pixtral >>runtime/q45.sha256
+fi
