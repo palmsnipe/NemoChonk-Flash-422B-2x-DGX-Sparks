@@ -1,0 +1,245 @@
+--- a/cuda_mtp.zig
++++ b/cuda_mtp.zig
+@@ -14,11 +14,12 @@
+ pub const VERIFY_K: usize = MTP_DEPTH + 1;
+ pub const NGRAM_MAX_DRAFT: usize = tp_plan.solo_verify_rows - 1;
+ pub const NGRAM_VERIFY_K: usize = NGRAM_MAX_DRAFT + 1;
+-pub const MAX_VERIFY_SEQS: usize = 4;
++pub const MAX_VERIFY_SEQS: usize = types.MAX_DECODE_SLOTS;
++const sampler_width: usize = 4;
+ pub const MAX_SHARED_DRAFTS: usize = MTP_DEPTH;
+ pub const CATCHUP_MAX: usize = copy.rows;
+ comptime {
+-    if (MAX_VERIFY_SEQS * (MAX_SHARED_DRAFTS + 1) > tp_plan.max_verify_rows)
++    if (MAX_VERIFY_SEQS * 2 > tp_plan.max_verify_rows or MAX_VERIFY_SEQS % sampler_width != 0)
+         @compileError("Shared MTP chain exceeds verification arena");
+ }
+ pub const LM_ARGMAX_PARTS: i32 = 256;
+@@ -89,10 +90,10 @@
+     try std.testing.expectEqual(@as(usize, 1), sharedDepth(2, 1));
+     try std.testing.expectEqual(@as(usize, 0), sharedDepth(4, 0));
+     var wire: SharedWire = std.mem.zeroes(SharedWire);
+-    wire.slots = .{ 2, 0, 3, 1 };
+-    wire.positions = .{ 10, 2048, 524284, 3 };
++    wire.slots[0..4].* = .{ 2, 0, 3, 1 };
++    wire.positions[0..4].* = .{ 10, 2048, 524284, 3 };
+     wire.temps = @splat(1);
+-    wire.top_ps = .{ 0.95, 0.9, 1, 0.7 };
++    wire.top_ps[0..4].* = .{ 0.95, 0.9, 1, 0.7 };
+     try std.testing.expect(!try validateShared(&wire, 4, 3, 3, 4, 524288, 262144));
+     try std.testing.expect(!try validateShared(&wire, 4, 2, 2, 4, 524288, 262144));
+     try std.testing.expect(!try validateShared(&wire, 4, 1, 3, 4, 524288, 262144));
+@@ -112,6 +113,28 @@
+     try std.testing.expectError(error.InvalidDraft, validateShared(&wire, 4, 3, 3, 4, 524288, 262144));
+ }
+ 
++test "eight-slot MTP enforces arena, unique slots, upper lanes and context edge" {
++    const t = std.testing;
++    var wire = std.mem.zeroes(SharedWire);
++    wire.slots = .{ 5, 3, 7, 0, 1, 2, 6, 4 };
++    wire.positions = @splat(524284);
++    wire.top_ps = @splat(0.95);
++    for (5..9) |n| {
++        const depth: usize = if (n <= 6) 3 else 2;
++        try t.expectEqual(depth, sharedDepth(n, 4));
++        try t.expect(try validateShared(&wire, n, depth, 3, 8, 524288, 262144));
++        try t.expectError(error.VerifyBatchTooLarge, validateShared(&wire, n, depth + 1, 4, 8, 524288, 262144));
++    }
++    try t.expectEqual(@as(usize, 0), sharedDepth(9, 3));
++    wire.temps[7] = 0.7;
++    try t.expect(!try validateShared(&wire, 8, 2, 3, 8, 524288, 262144));
++    wire.positions[7] = 524286;
++    try t.expectError(error.InvalidDraft, validateShared(&wire, 8, 2, 3, 8, 524288, 262144));
++    wire.positions[7] -= 1;
++    wire.slots[7] = wire.slots[0];
++    try t.expectError(error.InvalidDraft, validateShared(&wire, 8, 2, 3, 8, 524288, 262144));
++}
++
+ pub const MtpWeights = struct {
+     linear: types.Fp8Linear = .{},
+     norm: CUdeviceptr = 0,
+@@ -1018,16 +1041,36 @@
+     top_ps: [4]f32 = @splat(0),
+     min_ps: [4]f32 = @splat(0),
+     comptime {
+-        if (@sizeOf(@This()) != 80 or @offsetOf(@This(), "min_ps") != 64 or MAX_VERIFY_SEQS != 4)
++        if (@sizeOf(@This()) != 80 or @offsetOf(@This(), "min_ps") != 64 or sampler_width != 4)
+             @compileError("CUDA sampler parameter layout mismatch");
+     }
+ };
+ 
+-fn launchParallelSampler(self: anytype, n: usize, depth: usize, ids: CUdeviceptr, opts: *Samplers) !void {
+-    var pdl = self.mtp.draft_logits;
+-    var pbl = self.logits_buf;
+-    var pdi = ids;
+-    var pot = self.mtp.d_sample_out;
++// Preserve the CUDA kernel's 80-byte parameter ABI. The draft and
++// target forwards span the complete batch. Only rejection sampling tiles.
++fn samplerOffset(first: usize, depth: usize) struct { draft: usize, target: usize } {
++    return .{ .draft = first * depth, .target = first * (depth + 1) };
++}
++
++test "sampler tiles address contiguous disjoint draft and target rows" {
++    for (5..9) |n| {
++        const depth = sharedDepth(n, 3);
++        const tile = samplerOffset(sampler_width, depth);
++        try std.testing.expectEqual(4 * depth, tile.draft);
++        try std.testing.expectEqual(4 * (depth + 1), tile.target);
++        try std.testing.expect(tile.target + (n - 4) * (depth + 1) <= tp_plan.max_verify_rows);
++    }
++}
++
++fn launchParallelSampler(self: anytype, first: usize, n: usize, depth: usize, ids: CUdeviceptr, opts: *Samplers) !void {
++    if (n == 0 or n > sampler_width or first + n > MAX_VERIFY_SEQS or
++        (first + n) * (depth + 1) > tp_plan.max_verify_rows) return error.VerifyBatchTooLarge;
++    const offset = samplerOffset(first, depth);
++    const stride = @as(usize, self.cfg.vocab_size) * 2;
++    var pdl = self.mtp.draft_logits + offset.draft * stride;
++    var pbl = self.logits_buf + offset.target * stride;
++    var pdi = ids + offset.target * @sizeOf(i32);
++    var pot = self.mtp.d_sample_out + offset.target * @sizeOf(i32);
+     var pv: i32 = @intCast(self.cfg.vocab_size);
+     var pd: i32 = @intCast(depth);
+     var args = [_]?*anyopaque{ &pdl, &pbl, &pdi, opts, &pot, &pv, &pd };
+@@ -1191,7 +1234,7 @@
+     } else {
+         var mixed = false;
+         var mixed_inputs: [tp_plan.max_verify_rows]i32 = undefined;
+-        var opts: Samplers = .{};
++        var tiles: [MAX_VERIFY_SEQS / sampler_width]Samplers = @splat(.{});
+         for (0..n) |i| {
+             if (wire.temps[i] <= 0) {
+                 mixed = true;
+@@ -1203,12 +1246,18 @@
+                 try self.cuda.launchOn(self.stream, self.k.argmax_bf16_batch, .{ @intCast(k), 1, 1 }, .{ 256, 1, 1 }, 0, &argmax_args);
+                 continue;
+             }
+-            opts.temps[i] = wire.temps[i];
+-            opts.top_ps[i] = wire.top_ps[i];
+-            opts.min_ps[i] = wire.min_ps[i];
+-            opts.seeds[i] = wire.seeds[i] ^ (@as(u64, depth) *% 0x9E3779B97F4A7C15);
++            const opts = &tiles[i / sampler_width];
++            const lane = i % sampler_width;
++            opts.temps[lane] = wire.temps[i];
++            opts.top_ps[lane] = wire.top_ps[i];
++            opts.min_ps[lane] = wire.min_ps[i];
++            opts.seeds[lane] = wire.seeds[i] ^ (@as(u64, depth) *% 0x9E3779B97F4A7C15);
++        }
++        var first: usize = 0;
++        while (first < n) : (first += sampler_width) {
++            try launchParallelSampler(self, first, @min(n - first, sampler_width), depth,
++                self.d_token_ids + @sizeOf(i32), &tiles[first / sampler_width]);
+         }
+-        try launchParallelSampler(self, n, depth, self.d_token_ids + @sizeOf(i32), &opts);
+         try self.cuda.dtohAsync(std.mem.sliceAsBytes(h_toks[0..rows]), self.mtp.d_sample_out, self.stream);
+         if (mixed) try self.cuda.dtohAsync(std.mem.sliceAsBytes(mixed_inputs[0..rows]), self.d_token_ids, self.stream);
+         try self.cuda.syncStream(self.stream);
+@@ -1688,7 +1737,7 @@
+     opts.top_ps[0] = top_p;
+     opts.min_ps[0] = min_p;
+     opts.seeds[0] = seeds[MTP_DEPTH];
+-    try launchParallelSampler(self, 1, MTP_DEPTH, self.mtp.d_all_drafts, &opts);
++    try launchParallelSampler(self, 0, 1, MTP_DEPTH, self.mtp.d_all_drafts, &opts);
+     var h_toks: [VERIFY_K]i32 = undefined;
+     try self.cuda.dtohAsync(std.mem.sliceAsBytes(&h_toks), self.mtp.d_sample_out, self.stream);
+     try self.cuda.syncStream(self.stream);
+--- a/cuda_engine.zig
++++ b/cuda_engine.zig
+@@ -1159,6 +1159,9 @@
+             for (2..@min(@as(usize, self.num_slots), MAX_VERIFY_SEQS) + 1) |ns| {
+                 const cap = mtp_mod.sharedDepth(ns, self.shared_mtp_cap);
+                 for (1..cap + 1) |depth| {
++                    // Bound resident graphs to the original budget. Capture the
++                    // steady depth for each width. Short tails can run eagerly.
++                    if (self.num_slots == 8 and depth != cap) continue;
+                     for (0..2) |i| {
+                         self.shared_target_graphs[ns - 1][depth - 1][i] = try self.captureSharedTarget(ns, depth, i == 0, false);
+                         if (self.short_decode and self.dsa_indexer_enabled)
+@@ -1251,7 +1254,7 @@
+ 
+         // Include the largest possible accepted shared chain, twelve tokens
+         // across four sessions. Preserve the original solo graphs.
+-        const catchup_rows = @max(copy.rows, @min(@as(usize, self.num_slots), MAX_VERIFY_SEQS) * @as(usize, self.shared_mtp_cap));
++        const catchup_rows = mtp_mod.CATCHUP_MAX; // Verification always fits in 24 rows.
+         for (1..catchup_rows + 1) |rc| {
+             try cuda_api.check(self.cuda.cuStreamBeginCapture_v2(self.stream, 0));
+             try mtp_mod.recordMtpKvOnly(self, self.mtp.h_cur, @intCast(rc));
+@@ -3297,7 +3300,8 @@
+ // The fourth depth does not fit in the two free experiment bits (5 and 6).
+ // Distinguish it in the protocol, preserving bit 7 for ordered MoE reduction.
+ fn sharedProtocol(idle: u8, cap: u8, group_kv: u8, pipeline: u8, adaptive: u8) u8 {
+-    return 128 + idle + ((cap >> 2) << 1) + (group_kv << 2) + (pipeline << 3) + (adaptive << 5);
++    // Bit 6 distinguishes the eight-lane SharedWire from the old four-lane peer.
++    return 192 + idle + ((cap >> 2) << 1) + (group_kv << 2) + (pipeline << 3) + (adaptive << 5);
+ }
+ test "Q40 protocol flags never collide across all peer combinations" {
+     var seen: [65536]bool = @splat(false);
+--- a/scheduler.zig
++++ b/scheduler.zig
+@@ -162,6 +162,9 @@
+     accepted_total: u64 = 0,
+     draft_wait_ns: u64 = 0,
+     adaptive_rounds: u64 = 0,
++    wide_rounds: [4]u64 = @splat(0),
++    wide_drafts: [4]u64 = @splat(0),
++    wide_accepted: [4]u64 = @splat(0),
+     shared_mtp_rounds: u64 = 0,
+     shared_plain_rounds: u64 = 0,
+     requests_started: u64 = 0,
+@@ -219,6 +222,9 @@
+         accepted_total: u64,
+         draft_wait_ns: u64,
+         adaptive_rounds: u64,
++        wide_rounds: [4]u64,
++        wide_drafts: [4]u64,
++        wide_accepted: [4]u64,
+         shared_mtp_rounds: u64,
+         shared_plain_rounds: u64,
+         speed_rounds: u64,
+@@ -264,6 +270,9 @@
+             .accepted_total = self.accepted_total,
+             .draft_wait_ns = self.draft_wait_ns,
+             .adaptive_rounds = self.adaptive_rounds,
++            .wide_rounds = self.wide_rounds,
++            .wide_drafts = self.wide_drafts,
++            .wide_accepted = self.wide_accepted,
+             .shared_mtp_rounds = self.shared_mtp_rounds,
+             .shared_plain_rounds = self.shared_plain_rounds,
+             .speed_rounds = self.speed_rounds,
+@@ -521,9 +530,8 @@
+                 };
+             }
+ 
+-            // The copy and speculative wire formats have four lanes. Use native
+-            // batched decode above that width, including during slot turnover.
+-            const copied = B <= engine_mod.MAX_VERIFY_SEQS and self.copyOrSubset(reqs[0..B]) catch |err| {
++            // Verified copy retains its own four-lane wire format.
++            const copied = B <= copy.lanes and self.copyOrSubset(reqs[0..B]) catch |err| {
+                 if (self.fatal(err)) return;
+                 for (reqs[0..B]) |r| {
+                     self.releaseSlot(r.slot);
+@@ -571,6 +579,11 @@
+                     for (counts[0..B]) |v| total += v;
+                     std.debug.print("[round] id={d} mode=shared n={d} pos={d} depth={d} tokens={d} us={d}\n", .{ reqs[0].http_id, B, pos_arr[0], shared_depth, total, @divTrunc(t1.nanoseconds - t0.nanoseconds, 1000) });
+                 }
++                if (B >= 5) {
++                    self.wide_rounds[B - 5] += 1;
++                    self.wide_drafts[B - 5] += B * shared_depth;
++                    for (counts[0..B]) |count| self.wide_accepted[B - 5] += count - 1;
++                }
+                 self.shared_mtp_rounds += 1;
+                 self.drafted_total += B * shared_depth;
+                 if (adapt) policy.speculative(counts[0..B], shared_depth, @intCast(@max(t1.nanoseconds - t0.nanoseconds, 1)));
+--- a/server.zig
++++ b/server.zig
+@@ -532,8 +532,8 @@
+         defer a.free(base_txt);
+         const body_txt = try std.fmt.allocPrint(
+             a,
+-            "{s}tensorfold:mtp_shared_rounds_total {d}\ntensorfold:mtp_shared_plain_rounds_total {d}\ntensorfold:mtp_speed_rounds_total {d}\ntensorfold:mtp_speed_limited_total {d}\ntensorfold:mtp_speed_default {d}\ntensorfold:m5_b1_hits_total {d}\ntensorfold:m5_b1_plan_creates_total {d}\ntensorfold:m5_b1_plan_fails_total {d}\ntensorfold:m5_b1_cache_full_total {d}\ntensorfold:m5_b1_exec_fails_total {d}\ntensorfold:m5_general_plan_evictions_total {d}\n",
+-            .{ base_txt, st.shared_mtp_rounds, st.shared_plain_rounds, st.speed_rounds, st.speed_limited, @as(u8, @intFromBool(speedDefault())), clt_st.b1_hits, clt_st.b1_plan_creates, clt_st.b1_plan_fails, clt_st.b1_cache_full, clt_st.b1_exec_fails, clt_st.general_evictions },
++            "{s}tensorfold:mtp_wide5_rounds_total {d}\ntensorfold:mtp_wide5_drafts_total {d}\ntensorfold:mtp_wide5_accepted_total {d}\ntensorfold:mtp_wide6_rounds_total {d}\ntensorfold:mtp_wide6_drafts_total {d}\ntensorfold:mtp_wide6_accepted_total {d}\ntensorfold:mtp_wide7_rounds_total {d}\ntensorfold:mtp_wide7_drafts_total {d}\ntensorfold:mtp_wide7_accepted_total {d}\ntensorfold:mtp_wide8_rounds_total {d}\ntensorfold:mtp_wide8_drafts_total {d}\ntensorfold:mtp_wide8_accepted_total {d}\ntensorfold:mtp_shared_rounds_total {d}\ntensorfold:mtp_shared_plain_rounds_total {d}\ntensorfold:mtp_speed_rounds_total {d}\ntensorfold:mtp_speed_limited_total {d}\ntensorfold:mtp_speed_default {d}\ntensorfold:m5_b1_hits_total {d}\ntensorfold:m5_b1_plan_creates_total {d}\ntensorfold:m5_b1_plan_fails_total {d}\ntensorfold:m5_b1_cache_full_total {d}\ntensorfold:m5_b1_exec_fails_total {d}\ntensorfold:m5_general_plan_evictions_total {d}\n",
++            .{ base_txt, st.wide_rounds[0], st.wide_drafts[0], st.wide_accepted[0], st.wide_rounds[1], st.wide_drafts[1], st.wide_accepted[1], st.wide_rounds[2], st.wide_drafts[2], st.wide_accepted[2], st.wide_rounds[3], st.wide_drafts[3], st.wide_accepted[3], st.shared_mtp_rounds, st.shared_plain_rounds, st.speed_rounds, st.speed_limited, @as(u8, @intFromBool(speedDefault())), clt_st.b1_hits, clt_st.b1_plan_creates, clt_st.b1_plan_fails, clt_st.b1_cache_full, clt_st.b1_exec_fails, clt_st.general_evictions },
+         );
+         defer a.free(body_txt);
+         return sendText(a, fd, "200 OK", body_txt);

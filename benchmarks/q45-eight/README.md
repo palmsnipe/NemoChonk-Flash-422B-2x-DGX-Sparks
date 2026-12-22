@@ -21,7 +21,7 @@ For 512K, use `Q45_CONTEXT=524288`. After a profile change, stop the current ser
 | 8 × 384K | 393,216 | 3,145,728 | 13.37 GiB |
 | 8 × 512K | 524,288 | 4,194,304 | 17.83 GiB |
 
-The engine calculates fixed offsets directly and leaves the four-entry shared-pool protocol alone. Batches of up to four retain speculative decoding. Wider batches use the existing direct CUDA graph path until the active batch falls back to four. Pixtral encodes new images serially. Health checks require the expected slot count, context and total pool. Startup still requires 117 GiB available on each rank, with a 10 GiB planner reserve, 1,792 MiB vision allowance, 5 GiB sustained floor and 2 GiB hard floor. The eight-slot planner also allows 256 MiB for extra graphs. The launcher waits up to one minute after hashing the encoder weights for memory to recover.
+The engine calculates fixed offsets directly and leaves the four-entry shared-pool protocol alone. The current eight-slot build supports speculative decoding at every width. See the [wide MTP benchmark](wide-mtp.md) for the comparison with the original eight-slot build. Pixtral encodes new images serially. Health checks require the expected slot count, context and total pool. Startup still requires 117 GiB available on each rank, with a 10 GiB planner reserve, 1,792 MiB vision allowance, 5 GiB sustained floor and 2 GiB hard floor. The eight-slot planner also allows 256 MiB for extra graphs. The launcher waits up to one minute after hashing the encoder weights for memory to recover.
 
 ## Reproduce
 
@@ -39,7 +39,9 @@ python3 q45/bench.py "$Q45_ROOT" "$url" eight-copy --context "$CONTEXT"
 
 The decode table averages two code and two French prose batches per concurrency. Each stream generates 128 tokens with thinking off and temperature zero. The aggregate rate counts output tokens after each first token, timed from first content in the wave to the final completion. TTFT is the median of the four wave medians. These short prompts can reuse cached prefixes. The geometric tests check slot boundaries, and the runtime tests sample simultaneous decodes. Neither test fills millions of tokens.
 
-## Results on two headless GB10 Sparks
+## Baseline results on two headless GB10 Sparks
+
+These measurements were taken at commit `3e71131`, which switched to direct batched decoding above four active streams.
 
 Measured 22 December 2026. The first attempt encountered unrelated LAN traffic and was excluded. Both reported runs used the same head-local client. The 512K run used loopback to isolate the endpoint. See [wave timings and input/output hashes](results.json).
 

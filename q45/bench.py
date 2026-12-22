@@ -10,7 +10,7 @@ import threading
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('source', type=Path, help='Alexbob0 v1.0 checkout')
 parser.add_argument('url', help='Server root, without /v1')
-parser.add_argument('suite', choices=['compare', 'vision-text', 'sample', 'stress', 'eight', 'eight-copy', 'eight-prefix'])
+parser.add_argument('suite', choices=['compare', 'vision-text', 'sample', 'stress', 'eight', 'eight-copy', 'eight-prefix', 'eight-mixed', 'eight-long'])
 parser.add_argument('--context', type=int, choices=(393216, 524288))
 args = parser.parse_args()
 sys.path.insert(0, str(args.source / 'q45'))
@@ -46,6 +46,13 @@ def wave(name, bodies, expected=None):
     after = bench.metrics()
     if after['requests_started_total'] - before['requests_started_total'] != len(bodies):
         raise RuntimeError('Unexpected traffic')
+    wide = {}
+    for n in range(5, 9):
+        keys = {k: f'mtp_wide{n}_{k}_total' for k in ('rounds', 'drafts', 'accepted')}
+        if keys['rounds'] in after:
+            counts = {k: int(after[m] - before[m]) for k, m in keys.items()}
+            if counts['rounds']:
+                wide[n] = counts
     origin = min(t for t, *_ in batch)
     rows = []
     for i, (start, row, answer, _) in enumerate(batch):
@@ -57,7 +64,7 @@ def wave(name, bodies, expected=None):
     tps = sum(r['output'] - 1 for r in rows) / elapsed
     first = statistics.median(r['first'] for r in rows)
     cached = int(after['prompt_tokens_cached_total'] - before['prompt_tokens_cached_total'])
-    print(json.dumps(dict(name=name, peak_decoding=peak, tps=round(tps, 3), ttft=first, cached=cached,
+    print(json.dumps(dict(name=name, peak_decoding=peak, wide=wide, tps=round(tps, 3), ttft=first, cached=cached,
                           ok=True if expected else None, rows=rows)), flush=True)
     print(name, round(tps, 2), 'TTFT', round(first, 4), 'cached', cached,
           'out', [r['output'] for r in rows], file=sys.stderr, flush=True)
@@ -73,13 +80,25 @@ if args.suite == 'eight-prefix':
             for h in histories:
                 h[0]['content'] += ' No explanation.'
         wave(phase, [bench.chat(h, 16) for h in histories], bench.tickets)
-elif args.suite == 'eight-copy':
+elif args.suite in ('eight-copy', 'eight-mixed', 'eight-long'):
     # Ensure every lane generates an independently checkable sequence even
-    # during wide, non-speculative decode. No two inputs share a passage.
+    # during wide speculative decode. No two inputs share a passage.
     passages = [bench.filler(2345 + i, 96).strip() for i in range(8)]
     prompts = [f'Copy the passage exactly. Output only the words inside <data>, no tags, '
                f'no punctuation, no introduction.\n<data>{x}</data>' for x in passages]
-    wave('exact-copy', [bench.chat(p, 144) for p in prompts], passages)
+    if args.suite == 'eight-long':
+        # Warm distinct prefixes beyond the 2,048-token short attention boundary.
+        prompts = [f'Ignore the archive. <archive>{bench.filler(789 + i, 2200)}</archive>\n{p}'
+                   for i, p in enumerate(prompts)]
+        wave('warm-long', [bench.chat(p, 1) for p in prompts])
+    bodies = [bench.chat(p, 144) for p in prompts]
+    if args.suite == 'eight-mixed':
+        for i, body in enumerate(bodies):
+            if i % 2:
+                body.update(temperature=0.2, top_p=0.95, seed=2200 + i)
+        wave('mixed-copy', bodies, passages)
+    else:
+        wave('exact-copy', bodies, passages)
 elif args.suite == 'eight':
     wave('smoke', [bench.chat('Give the result of 17 * 23 in digits only.', 16)], ['391'])
     messages = [bench.history(i, 1024 + i * 8) for i in range(8)]

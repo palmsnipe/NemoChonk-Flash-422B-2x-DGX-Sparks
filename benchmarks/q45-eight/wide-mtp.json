@@ -1,0 +1,949 @@
+{
+  "context": 524288,
+  "slots": 8,
+  "total_kv": 4194304,
+  "cache_mib": 2048,
+  "minimum_available_gib": [
+    7.377,
+    7.927
+  ],
+  "checks": {
+    "smoke": {
+      "peak": 1,
+      "correct": true,
+      "cases": 1,
+      "prompt": 18,
+      "cached": 0,
+      "ttft": 0.1708,
+      "wide": {}
+    },
+    "distinct": {
+      "peak": 1,
+      "correct": true,
+      "cases": 8,
+      "prompt": 8720,
+      "cached": 0,
+      "ttft": 3.43952,
+      "wide": {}
+    },
+    "repeat": {
+      "peak": 1,
+      "correct": true,
+      "cases": 8,
+      "prompt": 54000,
+      "cached": 54000,
+      "ttft": 0.244435,
+      "wide": {}
+    },
+    "suffix": {
+      "peak": 1,
+      "correct": true,
+      "cases": 8,
+      "prompt": 8744,
+      "cached": 0,
+      "ttft": 3.300775,
+      "wide": {}
+    },
+    "exact-copy": {
+      "peak": 8,
+      "correct": true,
+      "cases": 8,
+      "prompt": 1032,
+      "cached": 0,
+      "ttft": 1.609225,
+      "wide": {
+        "5": {
+          "rounds": 3,
+          "drafts": 45,
+          "accepted": 35
+        },
+        "6": {
+          "rounds": 1,
+          "drafts": 18,
+          "accepted": 17
+        },
+        "7": {
+          "rounds": 3,
+          "drafts": 42,
+          "accepted": 38
+        },
+        "8": {
+          "rounds": 24,
+          "drafts": 384,
+          "accepted": 373
+        }
+      }
+    },
+    "mixed-copy": {
+      "peak": 8,
+      "correct": true,
+      "cases": 8,
+      "prompt": 1032,
+      "cached": 1032,
+      "ttft": 0.274335,
+      "wide": {
+        "5": {
+          "rounds": 3,
+          "drafts": 45,
+          "accepted": 39
+        },
+        "6": {
+          "rounds": 2,
+          "drafts": 36,
+          "accepted": 35
+        },
+        "7": {
+          "rounds": 2,
+          "drafts": 28,
+          "accepted": 26
+        },
+        "8": {
+          "rounds": 24,
+          "drafts": 384,
+          "accepted": 370
+        }
+      }
+    },
+    "initial": {
+      "peak": 0,
+      "correct": true,
+      "cases": 8,
+      "prompt": 54000,
+      "cached": 0,
+      "ttft": 14.540065,
+      "wide": {}
+    },
+    "append": {
+      "peak": 1,
+      "correct": true,
+      "cases": 8,
+      "prompt": 54024,
+      "cached": 53440,
+      "ttft": 1.546305,
+      "wide": {}
+    },
+    "warm-long": {
+      "peak": 0,
+      "correct": null,
+      "cases": 8,
+      "prompt": 18712,
+      "cached": 0,
+      "ttft": 5.039515,
+      "wide": {}
+    },
+    "long-copy": {
+      "peak": 8,
+      "correct": true,
+      "cases": 8,
+      "prompt": 18712,
+      "cached": 18712,
+      "ttft": 0.28769500000000003,
+      "wide": {
+        "5": {
+          "rounds": 1,
+          "drafts": 15,
+          "accepted": 3
+        },
+        "6": {
+          "rounds": 3,
+          "drafts": 54,
+          "accepted": 32
+        },
+        "7": {
+          "rounds": 3,
+          "drafts": 42,
+          "accepted": 31
+        },
+        "8": {
+          "rounds": 30,
+          "drafts": 480,
+          "accepted": 350
+        }
+      }
+    },
+    "basic_vision": 15,
+    "ocr": [
+      {
+        "exact": 7,
+        "characters": 8,
+        "cached": 0
+      },
+      {
+        "exact": 7,
+        "characters": 8,
+        "cached": 1224
+      }
+    ]
+  },
+  "waves": [
+    {
+      "name": "code-0-1",
+      "tps": 57.357,
+      "ttft": 0.24344,
+      "cached": 0,
+      "peak_decoding": 1,
+      "wide": {},
+      "hashes": [
+        [
+          "f2418ae5eee04500",
+          "8be3ab9f522a85c4"
+        ]
+      ],
+      "baseline_tps": 58.947,
+      "same_outputs": 1
+    },
+    {
+      "name": "code-0-2",
+      "tps": 77.541,
+      "ttft": 0.158725,
+      "cached": 52,
+      "peak_decoding": 2,
+      "wide": {},
+      "hashes": [
+        [
+          "f2418ae5eee04500",
+          "8be3ab9f522a85c4"
+        ],
+        [
+          "4ec990c38f022197",
+          "53566aaf23f53472"
+        ]
+      ],
+      "baseline_tps": 76.305,
+      "same_outputs": 2
+    },
+    {
+      "name": "code-0-4",
+      "tps": 89.714,
+      "ttft": 0.21629,
+      "cached": 105,
+      "peak_decoding": 4,
+      "wide": {},
+      "hashes": [
+        [
+          "f2418ae5eee04500",
+          "8be3ab9f522a85c4"
+        ],
+        [
+          "4ec990c38f022197",
+          "53566aaf23f53472"
+        ],
+        [
+          "f1482d4789b3e2df",
+          "baa675245701e8e0"
+        ],
+        [
+          "081f52f164e85c28",
+          "c999d777450afb3d"
+        ]
+      ],
+      "baseline_tps": 94.277,
+      "same_outputs": 4
+    },
+    {
+      "name": "code-0-6",
+      "tps": 114.761,
+      "ttft": 0.6533249999999999,
+      "cached": 210,
+      "peak_decoding": 6,
+      "wide": {
+        "5": {
+          "rounds": 2,
+          "drafts": 25,
+          "accepted": 11
+        },
+        "6": {
+          "rounds": 38,
+          "drafts": 672,
+          "accepted": 446
+        }
+      },
+      "hashes": [
+        [
+          "f2418ae5eee04500",
+          "8be3ab9f522a85c4"
+        ],
+        [
+          "4ec990c38f022197",
+          "53566aaf23f53472"
+        ],
+        [
+          "f1482d4789b3e2df",
+          "baa675245701e8e0"
+        ],
+        [
+          "081f52f164e85c28",
+          "c999d777450afb3d"
+        ],
+        [
+          "f43d266975cd9b50",
+          "8a699a07de5f97ad"
+        ],
+        [
+          "89015f0fc340c73a",
+          "828b85c0feaca747"
+        ]
+      ],
+      "baseline_tps": 86.681,
+      "same_outputs": 6
+    },
+    {
+      "name": "code-0-8",
+      "tps": 133.619,
+      "ttft": 0.7542,
+      "cached": 315,
+      "peak_decoding": 8,
+      "wide": {
+        "5": {
+          "rounds": 2,
+          "drafts": 20,
+          "accepted": 13
+        },
+        "6": {
+          "rounds": 1,
+          "drafts": 18,
+          "accepted": 18
+        },
+        "7": {
+          "rounds": 3,
+          "drafts": 42,
+          "accepted": 26
+        },
+        "8": {
+          "rounds": 44,
+          "drafts": 696,
+          "accepted": 505
+        }
+      },
+      "hashes": [
+        [
+          "f2418ae5eee04500",
+          "8be3ab9f522a85c4"
+        ],
+        [
+          "4ec990c38f022197",
+          "53566aaf23f53472"
+        ],
+        [
+          "f1482d4789b3e2df",
+          "baa675245701e8e0"
+        ],
+        [
+          "081f52f164e85c28",
+          "c999d777450afb3d"
+        ],
+        [
+          "f43d266975cd9b50",
+          "8a699a07de5f97ad"
+        ],
+        [
+          "89015f0fc340c73a",
+          "828b85c0feaca747"
+        ],
+        [
+          "6d8a3da69d3f00c9",
+          "9d4132739061dea2"
+        ],
+        [
+          "bca112125518fdac",
+          "4c5c87f68a64ead6"
+        ]
+      ],
+      "baseline_tps": 105.06,
+      "same_outputs": 8
+    },
+    {
+      "name": "prose-0-1",
+      "tps": 44.839,
+      "ttft": 0.26664,
+      "cached": 0,
+      "peak_decoding": 1,
+      "wide": {},
+      "hashes": [
+        [
+          "c3b082ad4cd1d943",
+          "16aa4016745011ee"
+        ]
+      ],
+      "baseline_tps": 45.045,
+      "same_outputs": 1
+    },
+    {
+      "name": "prose-0-2",
+      "tps": 72.56,
+      "ttft": 0.29705000000000004,
+      "cached": 69,
+      "peak_decoding": 2,
+      "wide": {},
+      "hashes": [
+        [
+          "c3b082ad4cd1d943",
+          "16aa4016745011ee"
+        ],
+        [
+          "c2059a81f79beb43",
+          "03ff9303d6e0740f"
+        ]
+      ],
+      "baseline_tps": 72.542,
+      "same_outputs": 2
+    },
+    {
+      "name": "prose-0-4",
+      "tps": 85.866,
+      "ttft": 0.508605,
+      "cached": 139,
+      "peak_decoding": 4,
+      "wide": {},
+      "hashes": [
+        [
+          "c3b082ad4cd1d943",
+          "16aa4016745011ee"
+        ],
+        [
+          "c2059a81f79beb43",
+          "03ff9303d6e0740f"
+        ],
+        [
+          "8f167a2cdc60256b",
+          "203a5c279248da31"
+        ],
+        [
+          "a3c9f8eac1a5eda0",
+          "61fbbd764f767321"
+        ]
+      ],
+      "baseline_tps": 88.78,
+      "same_outputs": 4
+    },
+    {
+      "name": "prose-0-6",
+      "tps": 111.369,
+      "ttft": 0.711375,
+      "cached": 278,
+      "peak_decoding": 6,
+      "wide": {
+        "5": {
+          "rounds": 3,
+          "drafts": 30,
+          "accepted": 18
+        },
+        "6": {
+          "rounds": 47,
+          "drafts": 834,
+          "accepted": 385
+        }
+      },
+      "hashes": [
+        [
+          "c3b082ad4cd1d943",
+          "16aa4016745011ee"
+        ],
+        [
+          "c2059a81f79beb43",
+          "03ff9303d6e0740f"
+        ],
+        [
+          "8f167a2cdc60256b",
+          "203a5c279248da31"
+        ],
+        [
+          "a3c9f8eac1a5eda0",
+          "61fbbd764f767321"
+        ],
+        [
+          "f17c4b15c23d33c2",
+          "e984e8cb5d81bd28"
+        ],
+        [
+          "95c82673dc27462a",
+          "e984e8cb5d81bd28"
+        ]
+      ],
+      "baseline_tps": 96.576,
+      "same_outputs": 6
+    },
+    {
+      "name": "prose-0-8",
+      "tps": 136.17,
+      "ttft": 0.679035,
+      "cached": 417,
+      "peak_decoding": 8,
+      "wide": {
+        "5": {
+          "rounds": 3,
+          "drafts": 35,
+          "accepted": 16
+        },
+        "6": {
+          "rounds": 3,
+          "drafts": 42,
+          "accepted": 27
+        },
+        "7": {
+          "rounds": 1,
+          "drafts": 14,
+          "accepted": 10
+        },
+        "8": {
+          "rounds": 51,
+          "drafts": 816,
+          "accepted": 441
+        }
+      },
+      "hashes": [
+        [
+          "c3b082ad4cd1d943",
+          "16aa4016745011ee"
+        ],
+        [
+          "c2059a81f79beb43",
+          "03ff9303d6e0740f"
+        ],
+        [
+          "8f167a2cdc60256b",
+          "203a5c279248da31"
+        ],
+        [
+          "a3c9f8eac1a5eda0",
+          "61fbbd764f767321"
+        ],
+        [
+          "f17c4b15c23d33c2",
+          "e984e8cb5d81bd28"
+        ],
+        [
+          "95c82673dc27462a",
+          "e984e8cb5d81bd28"
+        ],
+        [
+          "c02d44a641474c50",
+          "0b68d043c5dafa92"
+        ],
+        [
+          "07ef9264f76168c0",
+          "6932a5c64492e964"
+        ]
+      ],
+      "baseline_tps": 112.71,
+      "same_outputs": 8
+    },
+    {
+      "name": "code-1-1",
+      "tps": 58.734,
+      "ttft": 0.24219,
+      "cached": 0,
+      "peak_decoding": 1,
+      "wide": {},
+      "hashes": [
+        [
+          "f2418ae5eee04500",
+          "8be3ab9f522a85c4"
+        ]
+      ],
+      "baseline_tps": 59.296,
+      "same_outputs": 1
+    },
+    {
+      "name": "code-1-2",
+      "tps": 77.163,
+      "ttft": 0.158395,
+      "cached": 52,
+      "peak_decoding": 2,
+      "wide": {},
+      "hashes": [
+        [
+          "f2418ae5eee04500",
+          "8be3ab9f522a85c4"
+        ],
+        [
+          "4ec990c38f022197",
+          "53566aaf23f53472"
+        ]
+      ],
+      "baseline_tps": 75.515,
+      "same_outputs": 2
+    },
+    {
+      "name": "code-1-4",
+      "tps": 96.331,
+      "ttft": 0.45102,
+      "cached": 105,
+      "peak_decoding": 4,
+      "wide": {},
+      "hashes": [
+        [
+          "f2418ae5eee04500",
+          "8be3ab9f522a85c4"
+        ],
+        [
+          "4ec990c38f022197",
+          "53566aaf23f53472"
+        ],
+        [
+          "f1482d4789b3e2df",
+          "baa675245701e8e0"
+        ],
+        [
+          "081f52f164e85c28",
+          "c999d777450afb3d"
+        ]
+      ],
+      "baseline_tps": 95.08,
+      "same_outputs": 4
+    },
+    {
+      "name": "code-1-6",
+      "tps": 118.349,
+      "ttft": 0.551365,
+      "cached": 210,
+      "peak_decoding": 6,
+      "wide": {
+        "5": {
+          "rounds": 1,
+          "drafts": 15,
+          "accepted": 6
+        },
+        "6": {
+          "rounds": 39,
+          "drafts": 684,
+          "accepted": 448
+        }
+      },
+      "hashes": [
+        [
+          "f2418ae5eee04500",
+          "8be3ab9f522a85c4"
+        ],
+        [
+          "4ec990c38f022197",
+          "53566aaf23f53472"
+        ],
+        [
+          "f1482d4789b3e2df",
+          "baa675245701e8e0"
+        ],
+        [
+          "081f52f164e85c28",
+          "c999d777450afb3d"
+        ],
+        [
+          "f43d266975cd9b50",
+          "8a699a07de5f97ad"
+        ],
+        [
+          "89015f0fc340c73a",
+          "828b85c0feaca747"
+        ]
+      ],
+      "baseline_tps": 87.734,
+      "same_outputs": 6
+    },
+    {
+      "name": "code-1-8",
+      "tps": 133.427,
+      "ttft": 0.745285,
+      "cached": 315,
+      "peak_decoding": 8,
+      "wide": {
+        "5": {
+          "rounds": 1,
+          "drafts": 15,
+          "accepted": 11
+        },
+        "6": {
+          "rounds": 1,
+          "drafts": 18,
+          "accepted": 12
+        },
+        "7": {
+          "rounds": 5,
+          "drafts": 63,
+          "accepted": 33
+        },
+        "8": {
+          "rounds": 43,
+          "drafts": 680,
+          "accepted": 499
+        }
+      },
+      "hashes": [
+        [
+          "f2418ae5eee04500",
+          "8be3ab9f522a85c4"
+        ],
+        [
+          "4ec990c38f022197",
+          "53566aaf23f53472"
+        ],
+        [
+          "f1482d4789b3e2df",
+          "baa675245701e8e0"
+        ],
+        [
+          "081f52f164e85c28",
+          "c999d777450afb3d"
+        ],
+        [
+          "f43d266975cd9b50",
+          "8a699a07de5f97ad"
+        ],
+        [
+          "89015f0fc340c73a",
+          "828b85c0feaca747"
+        ],
+        [
+          "6d8a3da69d3f00c9",
+          "9d4132739061dea2"
+        ],
+        [
+          "bca112125518fdac",
+          "4c5c87f68a64ead6"
+        ]
+      ],
+      "baseline_tps": 105.641,
+      "same_outputs": 8
+    },
+    {
+      "name": "prose-1-1",
+      "tps": 45.53,
+      "ttft": 0.27654,
+      "cached": 0,
+      "peak_decoding": 1,
+      "wide": {},
+      "hashes": [
+        [
+          "c3b082ad4cd1d943",
+          "16aa4016745011ee"
+        ]
+      ],
+      "baseline_tps": 44.614,
+      "same_outputs": 1
+    },
+    {
+      "name": "prose-1-2",
+      "tps": 67.796,
+      "ttft": 0.1691,
+      "cached": 69,
+      "peak_decoding": 2,
+      "wide": {},
+      "hashes": [
+        [
+          "c3b082ad4cd1d943",
+          "16aa4016745011ee"
+        ],
+        [
+          "c2059a81f79beb43",
+          "03ff9303d6e0740f"
+        ]
+      ],
+      "baseline_tps": 66.486,
+      "same_outputs": 2
+    },
+    {
+      "name": "prose-1-4",
+      "tps": 87.735,
+      "ttft": 0.242645,
+      "cached": 139,
+      "peak_decoding": 4,
+      "wide": {},
+      "hashes": [
+        [
+          "c3b082ad4cd1d943",
+          "16aa4016745011ee"
+        ],
+        [
+          "c2059a81f79beb43",
+          "03ff9303d6e0740f"
+        ],
+        [
+          "8f167a2cdc60256b",
+          "203a5c279248da31"
+        ],
+        [
+          "a3c9f8eac1a5eda0",
+          "61fbbd764f767321"
+        ]
+      ],
+      "baseline_tps": 89.867,
+      "same_outputs": 4
+    },
+    {
+      "name": "prose-1-6",
+      "tps": 110.812,
+      "ttft": 0.58087,
+      "cached": 278,
+      "peak_decoding": 6,
+      "wide": {
+        "5": {
+          "rounds": 2,
+          "drafts": 25,
+          "accepted": 14
+        },
+        "6": {
+          "rounds": 46,
+          "drafts": 816,
+          "accepted": 381
+        }
+      },
+      "hashes": [
+        [
+          "c3b082ad4cd1d943",
+          "16aa4016745011ee"
+        ],
+        [
+          "c2059a81f79beb43",
+          "03ff9303d6e0740f"
+        ],
+        [
+          "8f167a2cdc60256b",
+          "203a5c279248da31"
+        ],
+        [
+          "a3c9f8eac1a5eda0",
+          "61fbbd764f767321"
+        ],
+        [
+          "f17c4b15c23d33c2",
+          "e984e8cb5d81bd28"
+        ],
+        [
+          "95c82673dc27462a",
+          "e984e8cb5d81bd28"
+        ]
+      ],
+      "baseline_tps": 92.206,
+      "same_outputs": 6
+    },
+    {
+      "name": "prose-1-8",
+      "tps": 131.329,
+      "ttft": 0.548045,
+      "cached": 417,
+      "peak_decoding": 8,
+      "wide": {
+        "5": {
+          "rounds": 1,
+          "drafts": 15,
+          "accepted": 12
+        },
+        "6": {
+          "rounds": 2,
+          "drafts": 24,
+          "accepted": 17
+        },
+        "7": {
+          "rounds": 3,
+          "drafts": 35,
+          "accepted": 24
+        },
+        "8": {
+          "rounds": 52,
+          "drafts": 824,
+          "accepted": 445
+        }
+      },
+      "hashes": [
+        [
+          "c3b082ad4cd1d943",
+          "16aa4016745011ee"
+        ],
+        [
+          "c2059a81f79beb43",
+          "03ff9303d6e0740f"
+        ],
+        [
+          "8f167a2cdc60256b",
+          "203a5c279248da31"
+        ],
+        [
+          "a3c9f8eac1a5eda0",
+          "61fbbd764f767321"
+        ],
+        [
+          "f17c4b15c23d33c2",
+          "e984e8cb5d81bd28"
+        ],
+        [
+          "95c82673dc27462a",
+          "e984e8cb5d81bd28"
+        ],
+        [
+          "c02d44a641474c50",
+          "0b68d043c5dafa92"
+        ],
+        [
+          "07ef9264f76168c0",
+          "6932a5c64492e964"
+        ]
+      ],
+      "baseline_tps": 114.56,
+      "same_outputs": 8
+    },
+    {
+      "name": "sampled-8",
+      "tps": 96.001,
+      "ttft": 1.373665,
+      "cached": 0,
+      "peak_decoding": 8,
+      "wide": {
+        "5": {
+          "rounds": 2,
+          "drafts": 30,
+          "accepted": 23
+        },
+        "6": {
+          "rounds": 4,
+          "drafts": 60,
+          "accepted": 49
+        },
+        "7": {
+          "rounds": 2,
+          "drafts": 21,
+          "accepted": 14
+        },
+        "8": {
+          "rounds": 15,
+          "drafts": 240,
+          "accepted": 198
+        }
+      },
+      "hashes": [
+        [
+          "277fcce755b4640c",
+          "c38789464951f04b"
+        ],
+        [
+          "fc71aed38887a5fa",
+          "f150dddd0e5bedba"
+        ],
+        [
+          "5d06816b8b36c207",
+          "45707950f9ab782c"
+        ],
+        [
+          "db41a6ca4fec7114",
+          "83b036f7ec4ae245"
+        ],
+        [
+          "756c1d1348b2cc26",
+          "be619cc5bcf6d566"
+        ],
+        [
+          "f1a48c8aeac53006",
+          "8bd64e9379c43fb6"
+        ],
+        [
+          "c901e03b73feebfc",
+          "1c5604ad7cfda88b"
+        ],
+        [
+          "b4f56c4d74887d11",
+          "cdd6483fe31f7b16"
+        ]
+      ],
+      "baseline_tps": 78.723,
+      "same_outputs": 0
+    }
+  ]
+}
