@@ -26,19 +26,17 @@ The largest simultaneous test used four 270,382-token prompts with a common pref
 
 ### Experimental eight-slot Q45 with vision
 
-At eight clients, the [sampled graph and grouped draft head build](benchmarks/q45-eight/drafts.md) reached **139.07 tok/s** in the greedy sweep, up from 133.64 tok/s with wide MTP. Median time to first token fell from 712 to 611 ms. Warm sampled runs showed no consistent throughput gain. The experiment keeps eight fixed 524,288-token sessions, 4,194,304 total KV tokens and a 2 GiB projection cache per Spark.
+With eight clients, the [optimized sampler](benchmarks/q45-eight/sampling.md) reached **130.93 tok/s** across eight warmed code and prose batches, up from 127.52 tok/s (+2.7%). The gain was 1.8% across the seven pairs where all responses reached 192 tokens. Each Spark kept 2 GiB of projection cache. The eight slots hold 524,288 tokens each for 4,194,304 total KV positions.
 
-| Clients | [Previous wide MTP](benchmarks/q45-eight/wide-mtp.md) tok/s | Combined tok/s | Change | Combined TTFT |
-|---:|---:|---:|---:|---:|
-| 1 | 51.62 | 51.86 | +0.5% | 256 ms |
-| 2 | 73.77 | 76.48 | +3.7% | 275 ms |
-| 4 | 89.91 | 91.18 | +1.4% | 420 ms |
-| 6 | 113.82 | 114.45 | +0.6% | 600 ms |
-| 8 | 133.64 | 139.07 | +4.1% | 611 ms |
+| Warm eight-client test | [Grouped draft heads](benchmarks/q45-eight/drafts.md) retested | New sampler | Median TTFT before → after |
+|---|---:|---:|---:|
+| Sampled, 192 tokens | 127.52 tok/s | 130.93 tok/s | 298 → 303 ms |
+| Sampled, 128 tokens | 129.69 tok/s | 133.35 tok/s | 305 → 299 ms |
+| Greedy, 128 tokens | 144.40 tok/s | 144.96 tok/s | 270 → 273 ms |
 
-Each row averages four 128-token batches of Python code and French prose with thinking off and temperature zero. TTFT is the median of four batch medians. All 84 greedy outputs matched. The four-slot table above uses a different workload.
+Sampling used temperature 0.6 and top-p 0.95 with thinking off. Rates are aggregate means. A second run of the 128-token sampled inputs during the concurrency sweep reached 119.52 tok/s, including one early stop. Run-to-run variation exceeds the measured gain. The separate greedy sweep with partial prompt reuse fell from 139.07 to 132.03 tok/s at eight clients. All 84 greedy sweep responses matched. The four-slot table above uses a different workload.
 
-[Eight-slot configuration](benchmarks/q45-eight/README.md) · [Methods and accuracy checks](benchmarks/q45-eight/drafts.md) · [Raw results](benchmarks/q45-eight/drafts.json)
+[Eight-slot configuration](benchmarks/q45-eight/README.md) · [Concurrency sweeps and accuracy checks](benchmarks/q45-eight/sampling.md) · [Measurements](benchmarks/q45-eight/sampling.json)
 
 ## Before you start
 
