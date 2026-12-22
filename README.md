@@ -24,6 +24,22 @@ The largest simultaneous test used four 270,382-token prompts with a common pref
 
 [Methods, correctness and other workloads](benchmarks/q45-sharded/README.md) · [135 measured batches](benchmarks/q45-sharded/waves.csv) · [Earlier experiments](benchmarks/README.md)
 
+### Experimental eight-slot Q45 with vision
+
+At eight clients, speculative decoding raised aggregate throughput from **109.49 to 133.64 tok/s**. Median time to first token (TTFT) rose from 651 to 712 ms. Both builds used eight fixed 524,288-token slots, 4,194,304 total KV tokens and a 2 GiB projection cache per Spark.
+
+| Clients | Previous tok/s | New tok/s | Change | Previous TTFT | New TTFT |
+|---:|---:|---:|---:|---:|---:|
+| 1 | 51.98 | 51.62 | -0.7% | 255 ms | 255 ms |
+| 2 | 72.71 | 73.77 | +1.4% | 168 ms | 164 ms |
+| 4 | 92.00 | 89.91 | -2.3% | 487 ms | 347 ms |
+| 6 | 90.80 | 113.82 | +25.4% | 435 ms | 617 ms |
+| 8 | 109.49 | 133.64 | +22.1% | 651 ms | 712 ms |
+
+The previous eight-slot build used ordinary batched decoding above four clients. Each row averages four 128-token batches of code and French prose with thinking off and temperature zero. TTFT is the median of the four batch medians. All 84 greedy outputs matched. The four-slot table above uses a different workload.
+
+[Eight-slot configuration](benchmarks/q45-eight/README.md) · [Methods and accuracy checks](benchmarks/q45-eight/wide-mtp.md) · [Raw results](benchmarks/q45-eight/wide-mtp.json)
+
 ## Before you start
 
 - Two headless GB10 Sparks with 128 GB unified memory each. Q45 requires **117 GiB available per node at startup**. Stop other large workloads first. The planner includes a 10 GiB reserve. The watchdogs stop the service below 5 GiB for four seconds or below 2 GiB for two samples.
@@ -37,11 +53,13 @@ The largest simultaneous test used four 270,382-token prompts with a common pref
 Choose a new directory on both machines. Only the head needs a Git checkout.
 
 ```bash
-git clone https://github.com/palmsnipe/NemoChonk-Flash-422B-2x-DGX-Sparks.git
-cd NemoChonk-Flash-422B-2x-DGX-Sparks
+git clone --branch experimental/eight-slots https://github.com/palmsnipe/NemoChonk-Flash-422B-2x-DGX-Sparks.git NemoChonk-Q45-eight
+cd NemoChonk-Q45-eight
 cp local.sh.example local.sh
 ${EDITOR:-vi} local.sh
 ```
+
+For the benchmarked eight-session setup, follow the [vision prerequisites](vision/README.md) and set `Q45_VISION=1`, `Q45_SLOTS=8`, `Q45_CONTEXT=524288`, `Q45_CACHE_MIB=2048` and `Q45_CHUNK=6144` in `local.sh` before preparation. The default remains four 1M sessions.
 
 Set `WORKER`, `HEAD_IP`, both interfaces, both HCA lists and the GID index to match the direct link. Keep secrets out of `local.sh` because it is copied to the worker. Authenticate with the HF CLI on the head if needed.
 
