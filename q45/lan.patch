@@ -1,0 +1,33 @@
+--- a/server.zig
++++ b/server.zig
+@@ -48,6 +48,21 @@
+         };
+     }
+     return .{ .host = spec, .port = 29500 };
++}
++
++fn httpBindAddress() !u32 {
++    const value = std.c.getenv("TF_M5_HTTP_BIND") orelse return std.mem.nativeToBig(u32, 0x7f000001);
++    var octets: [4]u8 = undefined;
++    var addresses = std.mem.splitScalar(u8, std.mem.span(value), '.');
++    for (&octets) |*octet| {
++        octet.* = try std.fmt.parseInt(u8, addresses.next() orelse return error.InvalidHttpBindAddress, 10);
++    }
++    if (addresses.next() != null) return error.InvalidHttpBindAddress;
++    const private = octets[0] == 10 or octets[0] == 127 or
++        (octets[0] == 172 and octets[1] >= 16 and octets[1] <= 31) or
++        (octets[0] == 192 and octets[1] == 168);
++    if (!private) return error.InvalidHttpBindAddress;
++    return @bitCast(octets);
+ }
+ 
+ pub fn main(init: std.process.Init) !void {
+@@ -159,7 +174,7 @@
+ 
+     var addr: posix.sockaddr.in = std.mem.zeroes(posix.sockaddr.in);
+     addr.family = posix.AF.INET;
+-    addr.addr = std.mem.nativeToBig(u32, 0x7f000001); // Public recipe binds HTTP to loopback.
++    addr.addr = try httpBindAddress();
+     addr.port = std.mem.nativeToBig(u16, port);
+ 
+     if (c.bind(listen_fd, @ptrCast(&addr), @sizeOf(posix.sockaddr.in)) < 0) return error.BindFailed;

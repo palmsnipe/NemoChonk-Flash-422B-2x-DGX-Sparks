@@ -1,12 +1,32 @@
 # NemoChonk Flash 422B on two DGX Sparks
 
+## Sharded Q45 on two Sparks
+
+Thanks to [@Alexbob0](https://github.com/Alexbob0) for the [v1.0 Q45 TensorFold recipe](https://github.com/Alexbob0/mistral-5-flash-nemochonk-422b-2x-spark/releases/tag/v1.0), its hybrid weights layout, KV sharding support and benchmark suite. This integration uses his engine with native Mistral MTP, four fixed **1,048,576-token slots** and **4,194,304 total KV tokens**.
+
+| Concurrent clients | P25 4M | Local Q45 1M | Sharded Q45 4M | Gain over P25 |
+|---:|---:|---:|---:|---:|
+| 1 | 33.40 | 50.93 | **51.75** | +54.9% |
+| 2 | 51.00 | 71.92 | **72.76** | +42.7% |
+| 4 | 74.71 | 89.04 | **95.25** | +27.5% |
+
+These are aggregate Python decode tokens per second from three local runs per row, using the median with 192 output tokens per client and thinking off. The 131,116-token cold lookup took 56.56 s on sharded Q45, compared with 55.06 s on local Q45 and 65.54 s on P25. The longest concurrent test used 270,382 tokens per slot with a common prefix.
+
+**Q45 is opt-in.** The [Q45 launcher](q45/README.md) requires a separate prepared v1.0 checkout, hybrid weight manifests and native MTP assets on both hosts. It trades idle history banks and disk persistence for fixed capacity. The default `./start.sh` still launches P25.
+
+[Benchmark results and limitations](benchmarks/q45-sharded/README.md) · [Raw measurements](benchmarks/q45-sharded/waves.csv) · [Q45 setup](q45/README.md)
+
+## Original P25 deployment
+
+The instructions below apply to the original `./start.sh` entry point.
+
 Serve **NemoChonk-Flash-422B-A24B-Preview** through an OpenAI-compatible API. Two NVIDIA GB10s run one TensorFold rank each with 3.0 bpw EXL3 weights, FP8 KV and native MTP. All profiles support four concurrent requests.
 
 **Frozen P25 recipe.** The build uses [21 pinned patches](patches/p25/SHA256SUMS) and the original 61 expert swaps. Choose `max-context` for four 1M-token sessions on dedicated headless Sparks. The default `standard` profile provides four 512K slots.
 
 [Profiles](#choose-a-profile) · [Installation](#install-on-the-head) · [Operations](#operate) · [Engine and upgrades](docs/engine.md) · [Benchmarks](benchmarks/README.md)
 
-## Performance on two DGX Sparks
+## P25 performance on two DGX Sparks
 
 The final benchmark used `max-context`, with four slots allocated throughout. Decode rates are **aggregate medians** on short prompts, with 192 generated tokens per client.
 
@@ -91,6 +111,6 @@ A restart clears the in-memory prompt cache. If a rank stops unexpectedly, check
 
 ## Credits and license
 
-This recipe pairs [MiaAI Lab’s 3.0 bpw EXL3 checkpoint](https://huggingface.co/Mia-AiLab/NemoChonk-Flash-422B-A24B-Preview-EXL3-3.0bpw) with [Mistral’s native MTP head](https://huggingface.co/mistralai/NemoChonk-Flash-422B-A24B-Preview) and [Alexbob0’s P25 TensorFold build](https://github.com/Alexbob0/mistral-5-flash-nemochonk-422b-2x-spark/tree/2636cf95f71efe5b12626c76ec565d8f9774d731/p25). The container names retain the historical P24 label.
+The P25 recipe pairs [MiaAI Lab’s 3.0 bpw EXL3 checkpoint](https://huggingface.co/Mia-AiLab/NemoChonk-Flash-422B-A24B-Preview-EXL3-3.0bpw) with [Mistral’s native MTP head](https://huggingface.co/mistralai/NemoChonk-Flash-422B-A24B-Preview) and [Alexbob0’s P25 TensorFold build](https://github.com/Alexbob0/mistral-5-flash-nemochonk-422b-2x-spark/tree/2636cf95f71efe5b12626c76ec565d8f9774d731/p25). The container names retain the historical P24 label.
 
 Recipe and patches are [Apache-2.0](LICENSE). Weights, tokenizer and containers have separate terms. See [NOTICE](NOTICE), [third-party credits](THIRD_PARTY_NOTICES.md) and [provenance and validation](docs/engine.md#provenance-and-validation).
