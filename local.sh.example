@@ -8,13 +8,10 @@ WORKER_IFACE=enp1s0f1np1
 WORKER_HCAS=rocep1s0f1,roceP2p1s0f1
 GID_INDEX=3
 # IMAGE=nemochonk-p24:cuda13
-# Default standard. To persist a sharded profile, uncomment the next line
-# and choose performance (512K) or max-context (1M). Keep the fallback
-# syntax so PROFILE=standard ./start.sh remains a one-time override.
+# New installations use Q45 with four fixed 1M slots and 2 GiB of projections.
+# For the original P25 launcher, use a separate checkout and uncomment:
+# ENGINE=p25
 # PROFILE=${PROFILE:-max-context}
-# Optional P25 projection cache size per Spark in MiB (1024, 1536 or 2048).
-# 6144 requires the sharded 512K performance profile.
-# Leave unset for the profile default. Check available memory before raising.
-# PROJECTION_CACHE_MIB=${PROJECTION_CACHE_MIB:-1024}
-# Optional CUDA event timings for diagnosis. Keep off for benchmarks.
-# P25_PROFILE=${P25_PROFILE:-0}
+# P25 also supports standard (default 512K) and performance (sharded 512K).
+# Optional on a P25 installation with a second, prepared Q45 checkout:
+# Q45_DEPLOYMENT="$HOME/NemoChonk-Q45-sharded"

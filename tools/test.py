@@ -22,8 +22,80 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class RecipeTests(unittest.TestCase):
     def test_scripts(self):
-        for script in ROOT.glob('*.sh'):
+        for script in [*ROOT.glob('*.sh'), *(ROOT/'q45').glob('*.sh')]:
             subprocess.run(['bash', '-n', str(script)], check=True)
+
+    def test_default_and_installed_engines(self):
+        with tempfile.TemporaryDirectory(dir='/tmp') as tmp:
+            root = Path(tmp)
+            shutil.copy(ROOT/'config.sh', root)
+            shutil.copy(ROOT/'local.sh.example', root/'local.sh')
+            (root/'runtime').mkdir()
+            marker = root/'runtime/ENGINE'
+            def inspect(**kwargs):
+                return subprocess.run(['bash', '-euc', 'source config.sh; '
+                    'echo "$ENGINE $KV_SHARD $CONTEXT $PARALLEL $PREFILL_STAGE $GROUP_KV '
+                    '$PROJECTION_CACHE_MIB $MIN_AVAILABLE_GIB $MEMGUARD_GIB $MEMGUARD_HARD_GIB"'],
+                    cwd=root, env=dict(PATH=os.environ['PATH'], HOME=os.environ['HOME'], **kwargs),
+                    capture_output=True, text=True)
+            q45 = 'q45 1 1048576 4 1 1 2048 117 5 2'
+            self.assertEqual(inspect().stdout.strip(), q45)
+            for invalid in (dict(PROFILE='standard'), dict(KV_SHARD='0'), dict(GROUP_KV='0'),
+                            dict(PREFILL_STAGE='0'), dict(CONTEXT='524288')):
+                self.assertNotEqual(inspect(**invalid).returncode, 0)
+            marker.write_text('p25')
+            self.assertEqual(inspect().stdout.strip(), 'p25 0 524288 4 0 0 1024 109 5 2')
+            self.assertNotEqual(inspect(ENGINE='q45').returncode, 0)
+            marker.write_text('q45')
+            self.assertEqual(inspect().stdout.strip(), q45)
+            self.assertNotEqual(inspect(ENGINE='p25').returncode, 0)
+            marker.write_text('unexpected')
+            self.assertNotEqual(inspect().returncode, 0)
+
+    def test_separate_q45_installation(self):
+        with tempfile.TemporaryDirectory(dir='/tmp') as tmp:
+            root = Path(tmp)
+            for file in ('config.sh', 'q45.sh', 'start.sh', 'check.sh', 'stop.sh'):
+                shutil.copy(ROOT/file, root/file)
+            (root/'q45').mkdir()
+            shutil.copy(ROOT/'q45/profile.sh', root/'q45/profile.sh')
+            (root/'runtime').mkdir()
+            (root/'runtime/ENGINE').write_text('p25')
+            target = root/'separate'
+            (target/'runtime').mkdir(parents=True)
+            (target/'runtime/q45.sha256').write_text('fixture')
+            script = target/'q45.sh'
+            script.write_text('#!/bin/bash\necho "forwarded $1"\n')
+            script.chmod(0o755)
+            (root/'local.sh').write_text((ROOT/'local.sh.example').read_text() +
+                                         f'Q45_DEPLOYMENT="{target}"\n')
+            env = dict(PATH=os.environ['PATH'], HOME=os.environ['HOME'])
+            for command in ('start', 'check', 'stop'):
+                result = subprocess.check_output(['bash', command+'.sh'], cwd=root, env=env, text=True)
+                self.assertEqual(result.strip(), 'forwarded '+command)
+            cmd = ['bash','-euc','source config.sh; echo "$ENGINE"']
+            self.assertEqual(subprocess.check_output(cmd, cwd=root, env=env | dict(ENGINE='p25'),
+                                                     text=True).strip(), 'p25')
+            (target/'runtime/q45.sha256').unlink()
+            self.assertNotEqual(subprocess.run(cmd, cwd=root, env=env, capture_output=True).returncode, 0)
+
+    def test_default_entry_points(self):
+        with tempfile.TemporaryDirectory(dir='/tmp') as tmp:
+            root = Path(tmp)
+            (root/'q45').mkdir()
+            shutil.copy(ROOT/'config.sh', root)
+            shutil.copy(ROOT/'local.sh.example', root/'local.sh')
+            for name in ('q45.sh', 'q45/build.sh', 'q45/prepare.sh'):
+                stub = root/name
+                stub.write_text('#!/bin/bash\necho "$ENGINE $0 $*"\n')
+                stub.chmod(0o755)
+            for task in ('build','prepare','start','check','stop'):
+                shutil.copy(ROOT/(task+'.sh'), root)
+                result = subprocess.check_output(['bash', task+'.sh'], cwd=root, text=True,
+                    env=dict(PATH=os.environ['PATH'], HOME=os.environ['HOME']))
+                expected = f'q45/{task}.sh' if task in ('build', 'prepare') else f'q45.sh {task}'
+                self.assertTrue(result.strip().startswith('q45 '))
+                self.assertTrue(result.strip().endswith(expected), result)
 
     def test_frozen_series(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -71,7 +143,7 @@ class RecipeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(dir='/tmp') as tmp:
             shutil.copy(ROOT/'config.sh', tmp)
             shutil.copy(ROOT/'local.sh.example', Path(tmp)/'local.sh')
-            env = dict(HOME=os.environ['HOME'], PATH=os.environ['PATH'], PROFILE='max-context')
+            env = dict(HOME=os.environ['HOME'], PATH=os.environ['PATH'], ENGINE='p25', PROFILE='max-context')
             for options, expected in [
                 ({}, '1 1 0'),
                 (dict(PROFILE='standard'), '1 0 0'),
@@ -211,7 +283,7 @@ class RecipeTests(unittest.TestCase):
                 proc = subprocess.run(['bash', '-euc', 'source ./config.sh; '
                     '[[ $MEMGUARD_GIB == 5 && $MEMGUARD_HARD_GIB == 2 && $PARALLEL == 4 '
                     '&& $CONTEXT == 524288 && $PREFILL_LATENCY == 0 ]]'],
-                    cwd=tmp, env=dict(os.environ, KV_SHARD='0', PREFILL_STAGE='0', PREFILL_LATENCY='0', CONTEXT='524288'), capture_output=True)
+                    cwd=tmp, env=dict(os.environ, ENGINE='p25', KV_SHARD='0', PREFILL_STAGE='0', PREFILL_LATENCY='0', CONTEXT='524288'), capture_output=True)
                 self.assertEqual(proc.returncode == 0, valid, proc.stderr)
 
     def test_saved_profile_and_overrides(self):
@@ -219,7 +291,7 @@ class RecipeTests(unittest.TestCase):
             shutil.copy(ROOT/'config.sh', tmp)
             config = (ROOT/'local.sh.example').read_text().replace('# PROFILE=', 'PROFILE=')
             (Path(tmp)/'local.sh').write_text(config)
-            env = {'PATH': os.environ['PATH'], 'HOME': os.environ['HOME']}
+            env = {'PATH': os.environ['PATH'], 'HOME': os.environ['HOME'], 'ENGINE': 'p25'}
             cases = [
                 ({}, '1 1048576 1 117 1 1024'),
                 (dict(PROFILE='standard'), '0 524288 0 109 0 1024'),
@@ -253,7 +325,7 @@ class RecipeTests(unittest.TestCase):
             shutil.copy(ROOT/'config.sh', tmp)
             shutil.copy(ROOT/'local.sh.example', Path(tmp)/'local.sh')
             for stage, shard, valid in [('1','0',False), ('2','1',False), ('0','1',True), ('1','1',True)]:
-                env = dict(os.environ, KV_SHARD=shard, PREFILL_STAGE=stage, CONTEXT='524288')
+                env = dict(os.environ, ENGINE='p25', KV_SHARD=shard, PREFILL_STAGE=stage, CONTEXT='524288')
                 proc = subprocess.run(['bash', '-euc', 'source ./config.sh; '
                     '[[ "$PREFILL_STAGE" != 1 || "$MIN_AVAILABLE_GIB" == 117 ]]'],
                     cwd=tmp, env=env, capture_output=True)
@@ -268,7 +340,7 @@ class RecipeTests(unittest.TestCase):
                         ('0','0',None), ('1','1048576',117), ('1','524288',117),
                         ('1','622592',117), ('2','1048576',None), ('1','2097152',None)]
             for shard, ctx, floor in profiles:
-                env = dict(os.environ, KV_SHARD=shard, PREFILL_STAGE='0', CONTEXT=ctx, PREFILL_LATENCY='0')
+                env = dict(os.environ, ENGINE='p25', KV_SHARD=shard, PREFILL_STAGE='0', CONTEXT=ctx, PREFILL_LATENCY='0')
                 proc = subprocess.run(['bash', '-euc', 'source ./config.sh; echo "$MIN_AVAILABLE_GIB"'],
                                       cwd=tmp, env=env, capture_output=True, text=True)
                 self.assertEqual(proc.returncode == 0, floor is not None)

@@ -2,6 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source q45/profile.sh
+[[ -z ${Q45_DEPLOYMENT:-} ]] || { echo 'Run this inside the Q45 deployment.' >&2; exit 1; }
 rank=$1
 [[ $rank =~ ^[01]$ ]]
 name=nemo-sharded-q45-rank$rank
@@ -20,9 +21,17 @@ stop)
     ;;
 check|run)
     sha256sum -c runtime/q45.sha256
+    if [[ -e runtime/ENGINE ]]; then
+        # Full weight hashes were checked at preparation. Check the smaller
+        # manifests at startup without paging the entire checkpoint back in.
+        (cd "$Q45_ROOT"; grep '  manifests/' "$OLDPWD/runtime/assets$rank.sha256" | sha256sum -c -)
+        python3 tools/verify.py "$HF_REPO/snapshots/$MODEL_REVISION"
+    fi
+    if [[ $rank == 0 ]]; then address=$HEAD_IP; else address=${WORKER#*@}; fi
+    ip -o -4 addr show dev "$iface" | awk '{print $4}' | cut -d/ -f1 | grep -Fx "$address"
     docker image inspect "$IMAGE" >/dev/null
     [[ -z "$(ss -ltnH "sport = :$PORT or sport = :$PEER_PORT")" ]] || { echo "Serving ports in use"; exit 1; }
-    ! docker inspect "$name" &>/dev/null || exit 1
+    if docker inspect "$name" &>/dev/null; then echo "$name already exists. Stop its owning deployment first." >&2; exit 1; fi
     IFS=, read -ra rails <<< "$hcas"
     [[ ${#rails[@]} == 2 && ${rails[0]} != "${rails[1]}" ]]
     for rail in "${rails[@]}"; do

@@ -3,10 +3,18 @@
 set -euo pipefail
 cd "$(dirname "$(readlink -f "$0")")"
 source q45/profile.sh
+if [[ -n ${Q45_DEPLOYMENT:-} ]]; then
+    [[ -z ${Q45_FORWARDED:-} ]] || { echo 'Nested Q45 deployments are unsupported.' >&2; exit 1; }
+    export Q45_FORWARDED=1
+    target=$Q45_DEPLOYMENT
+    # Let the target resolve its own engine, including pre-v0.3 launchers.
+    unset Q45_DEPLOYMENT ENGINE
+    exec "$target/q45.sh" "$@"
+fi
 exec 9>q45.lock
 flock -n 9
 remote() { ssh -o BatchMode=yes -n "$WORKER" "cd '$PWD' && $1"; }
-worker() { remote "Q45_CACHE_MIB=$Q45_CACHE_MIB Q45_CHUNK=$Q45_CHUNK bash q45/rank.sh 1 $1"; }
+worker() { remote "ENGINE=q45 Q45_ROOT='$Q45_ROOT' Q45_CACHE_MIB=$Q45_CACHE_MIB Q45_CHUNK=$Q45_CHUNK bash q45/rank.sh 1 $1"; }
 health() { curl --noproxy '*' --max-time 5 -fsS "http://$API_HOST:$PORT/health"; }
 pair_stop() {
     bash q45/rank.sh 0 stop & localpid=$!

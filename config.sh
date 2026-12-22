@@ -6,6 +6,41 @@ API_HOST=127.0.0.1
 GID_INDEX=3
 [[ -r ./local.sh ]] || { echo 'Copy local.sh.example to local.sh and configure your cluster first.' >&2; exit 1; }
 source ./local.sh
+# Never overwrite a previously prepared engine with the other ABI.
+# A P25 checkout can point its control commands at a separate, prepared
+# Q45 checkout on the head. ENGINE=p25 still selects its own runtime.
+runtime_dir=runtime
+if [[ -n ${Q45_DEPLOYMENT:-} && ${ENGINE:-q45} == q45 ]]; then
+    if [[ ! $Q45_DEPLOYMENT =~ ^/[a-zA-Z0-9_./-]+$ || ! -x $Q45_DEPLOYMENT/q45.sh ||
+          ! -s $Q45_DEPLOYMENT/runtime/q45.sha256 || $Q45_DEPLOYMENT -ef . ]]; then
+        echo 'Q45_DEPLOYMENT must point to a separate, prepared Q45 checkout.' >&2
+        return 1
+    fi
+    runtime_dir=$Q45_DEPLOYMENT/runtime
+    ENGINE=q45
+fi
+installed=
+if [[ -s $runtime_dir/ENGINE ]]; then
+    installed=$(<"$runtime_dir/ENGINE")
+    [[ $installed == p25 || $installed == q45 ]] || { echo 'Unknown runtime/ENGINE' >&2; return 1; }
+elif [[ -s $runtime_dir/q45.sha256 ]]; then
+    installed=q45
+fi
+ENGINE=${ENGINE:-${installed:-q45}}
+if [[ $ENGINE != p25 && $ENGINE != q45 ]] || [[ -n $installed && $installed != "$ENGINE" ]]; then
+    echo 'Choose q45 or p25 in a separate checkout for each engine.' >&2; return 1
+fi
+export ENGINE
+if [[ $ENGINE == q45 ]]; then
+    PROFILE=${PROFILE:-max-context}
+    if [[ $PROFILE != max-context || ${CONTEXT:-1048576} != 1048576 || ${KV_SHARD:-1} != 1 ||
+          ${PREFILL_STAGE:-1} != 1 || ${GROUP_KV:-1} != 1 || ${PREFILL_LATENCY:-1} != 1 ]]; then
+        echo 'Q45 requires sharded max-context. Use ENGINE=p25 for legacy profiles.' >&2; return 1
+    fi
+    if [[ -n ${PROJECTION_CACHE_MIB+x} && $PROJECTION_CACHE_MIB != "${Q45_CACHE_MIB:-2048}" ]]; then
+        echo 'Use Q45_CACHE_MIB for Q45 or ENGINE=p25 for legacy settings.' >&2; return 1
+    fi
+fi
 # Named profiles own the slot geometry. Keep old local.sh files working when
 # no profile is specified. Never expand an unsharded pool to 4M tokens.
 case "${PROFILE:-}" in
@@ -39,19 +74,23 @@ MEMGUARD_HARD_GIB=2
 MTP=1
 SHARED_MTP_DEPTH=2
 PREFILL_CHUNK=6144
-ENGINE=${ENGINE:-p25}
-if [[ "$ENGINE" != p25 || "${MTP_SINGLE_GRAPH:-0}" != 0 ]]; then
-    echo 'This recipe supports P25 only. Remove legacy ENGINE and MTP_SINGLE_GRAPH settings.' >&2
+if [[ "${MTP_SINGLE_GRAPH:-0}" != 0 ]]; then
+    echo 'Remove the retired MTP_SINGLE_GRAPH setting.' >&2
     return 1
 fi
 PREFILL_CACHE=1
-if [[ "${PROFILE:-}" == performance ]]; then
+if [[ $ENGINE == q45 ]]; then
+    SHARED_MTP_DEPTH=3
+    PROJECTION_CACHE_MIB=${Q45_CACHE_MIB:-2048}
+    PREFILL_CHUNK=${Q45_CHUNK:-6144}
+elif [[ "${PROFILE:-}" == performance ]]; then
     PROJECTION_CACHE_MIB=${PROJECTION_CACHE_MIB-2048}
 else
     PROJECTION_CACHE_MIB=${PROJECTION_CACHE_MIB-1024}
 fi
 case "$PROJECTION_CACHE_MIB" in
     1024|1536|2048) ;;
+    2560|3072|4096) [[ $ENGINE == q45 ]] || return 1 ;;
     6144) [[ "$KV_SHARD:$CONTEXT" == 1:524288 ]] || { echo '6 GiB requires the sharded 512K profile.' >&2; return 1; } ;;
     *) echo 'Invalid projection cache size.' >&2; return 1 ;;
 esac

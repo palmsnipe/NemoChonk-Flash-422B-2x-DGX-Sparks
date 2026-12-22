@@ -1,29 +1,52 @@
 #!/usr/bin/env bash
-# Compile the sharded v1.0 server from a pinned source tree. Reuse its verified sm_121a module.
+# Build from the pinned Q45 sources. No model or GPU access is needed.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-source config.sh
-src=${Q45_ROOT:-"$HOME/mistral-5-flash-nemochonk-422b-2x-spark"}
-commit=46f0bfc70d5faff733b2060b7492214d9a886881
-[[ $(git -C "$src" rev-parse HEAD) == "$commit" ]]
-zig=${ZIG:-"$src/.local/zig/zig"}
-[[ $("$zig" version) == 0.17.0 ]]
-mkdir -p build runtime
+source q45/profile.sh
+[[ -z ${Q45_DEPLOYMENT:-} ]] || { echo 'Run this inside the Q45 deployment.' >&2; exit 1; }
+if [[ $Q45_ROOT != "$PWD/engine/q45" ]]; then
+    echo 'Use a fresh checkout for automated Q45 builds. External Q45_ROOT is for prebuilt deployments.' >&2
+    exit 1
+fi
+if [[ $(docker inspect -f '{{index .Config.Labels "nemochonk.recipe"}}' nemo-sharded-q45-rank0 2>/dev/null || :) == "$PWD" ]]; then
+    echo 'Stop this deployment before building.' >&2; exit 1
+fi
+mkdir -p build runtime logs engine
+if [[ ! -e $Q45_ROOT ]]; then
+    temp=$(mktemp -d "$PWD/engine/source.XXXXXXXX")
+    git init -q "$temp"
+    git -C "$temp" fetch --depth=1 https://github.com/Alexbob0/mistral-5-flash-nemochonk-422b-2x-spark.git "$Q45_PIN"
+    git -C "$temp" checkout -q --detach FETCH_HEAD
+    mv -T "$temp" "$Q45_ROOT"
+fi
+[[ $(git -C "$Q45_ROOT" rev-parse HEAD) == "$Q45_PIN" ]]
+git -C "$Q45_ROOT" diff --exit-code "$Q45_PIN" -- tools q45/src q45/prepare.py
 dest=$(mktemp -d "$PWD/build/q45.XXXXXXXX")
-git -C "$src" archive "$commit" q45/src | tar -xC "$dest"
+git -C "$Q45_ROOT" archive "$Q45_PIN" q45/src | tar -xC "$dest"
 Z=$dest/q45/src/src/families/mistral5
-T=$dest/q45/src/src/core/tokenizer/tekken.zig
 cp q45/{plan,geometry}.zig "$Z/"
 patch --batch --fuzz=0 "$Z/server.zig" < q45/lan.patch
-export ZIG_GLOBAL_CACHE_DIR="$PWD/build/zig-global" ZIG_LOCAL_CACHE_DIR="$dest/cache"
-export Q45_TEST_MODEL="$HF_REPO/snapshots/$MODEL_REVISION"
-for f in geometry kv_pool sibling server cuda_prefix tp_plan; do
-    "$zig" test -j3 -lc --dep tekken -Mroot="$Z/$f.zig" -Mtekken="$T"
-done
-for f in server plan; do
-    "$zig" build-exe -j4 -O ReleaseFast -lc --dep tekken -Mroot="$Z/$f.zig" -Mtekken="$T" -femit-bin="$dest/$f"
-done
-echo "59104c612b44dcc35b18a129546f420dfa09a4dd8137114c1cab88bf923a8c39  $src/build/AllOpt.cubin" | sha256sum -c -
+nvcc=${NVCC:-/usr/local/cuda-13.0/bin/nvcc}
+"$nvcc" -V | grep -F 'V13.0.88' || { echo 'Set NVCC to the CUDA 13.0.88 compiler' >&2; exit 1; }
+# Alexbob0 v1.0 q45/rebuild.sh settings, with upstream executable-section verification.
+(
+    cd "$dest"
+    "$nvcc" -arch=sm_121a -O3 --use_fast_math -Xptxas=-v \
+        -DTF_M5_MQA_PAD -DTF_M5_DSA_SINGLE_PASS -DTF_M5_L2=4 -DTF_M5_GDP_SKIP_LAST -DTF_M5_TOPP_EARLY \
+        -cubin q45/src/kernels/cuda/mistral5_ops.cu -o AllOpt.cubin >ptxas.log 2>&1 || { tail -30 ptxas.log; exit 1; }
+    # nvcc embeds build-specific symbols in the string table.
+    PYTHONPATH="$Q45_ROOT/tools" python3 -B - <<'CHECK'
+from pathlib import Path
+from q26_elf import fingerprint
+if fingerprint(Path('AllOpt.cubin')) != (222, '6d57eb766d0b2f0f4607e3995c9662e84a24f8a8f0479909cce84e6ab78560f9'):
+    raise SystemExit('CUDA executable sections differ from Q45 v1.0')
+print('All 222 Q45 CUDA executable sections match')
+CHECK
+)
+docker run --rm --network none --user "$(id -u):$(id -g)" --memory 1536m --memory-swap 1536m \
+    --entrypoint /bin/bash -v "$dest:/src" -w /src -v "$PWD/q45/compile.sh:/compile.sh:ro" "$IMAGE" /compile.sh
 install -m 755 "$dest"/{server,plan} runtime/
-install -m 644 "$src/build/AllOpt.cubin" runtime/
-sha256sum runtime/{server,plan,AllOpt.cubin} >runtime/q45.sha256
+install -m 644 "$dest/AllOpt.cubin" runtime/
+cp "$Q45_ROOT/tools/checkpoint.json" runtime/
+printf 'q45\n' >runtime/ENGINE
+sha256sum runtime/{server,plan,AllOpt.cubin,checkpoint.json,ENGINE} >runtime/q45.sha256

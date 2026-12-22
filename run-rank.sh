@@ -2,6 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$(readlink -f "$0")")"
 source ./config.sh
+[[ $ENGINE == p25 ]] || { echo "Use ./start.sh for Q45" >&2; exit 1; }
 rank="${1:?rank required}"
 budget="${2:?RAM budget in GiB required}"
 [[ "$rank" == 0 || "$rank" == 1 ]]

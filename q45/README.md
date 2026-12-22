@@ -1,19 +1,19 @@
 # Q45 with four fixed 1M slots
 
-Q45 is an optional launcher for an existing two-Spark installation. It uses [Alexbob0 v1.0](https://github.com/Alexbob0/mistral-5-flash-nemochonk-422b-2x-spark/tree/v1.0/q45) at commit `46f0bfc70d5faff733b2060b7492214d9a886881`. Keep the P25 deployment in a separate checkout because both launchers use the runtime directory. Only one pair of ranks can run at a time.
+Q45 is the default for new installations. Start with the [installation guide](../README.md#install-on-the-head). It uses [Alexbob0 v1.0](https://github.com/Alexbob0/mistral-5-flash-nemochonk-422b-2x-spark/tree/v1.0/q45) at commit `46f0bfc70d5faff733b2060b7492214d9a886881`. Keep the P25 deployment in a separate checkout because both launchers use the runtime directory. Only one pair of ranks can run at a time.
 
 ## Operate from the head
 
 After another service releases both GPUs, run these from the root of the prepared sharded checkout.
 
 ```bash
-./q45.sh check
-./q45.sh start
+./check.sh
+./start.sh
 ./q45.sh status
 docker logs -f nemo-sharded-q45-rank0
 ```
 
-Run `./q45.sh stop` to stop both ranks. For worker logs, run `docker logs -f nemo-sharded-q45-rank1` on the worker. The default API uses port 8888, model `NemoChonk-Flash-422B-A24B-Preview`, alias `dgx-spark`. The LAN patch accepts a private IPv4 or loopback bind address. Keep both the API and fabric on trusted networks. The service has no authentication.
+Run `./stop.sh` to stop both ranks. For worker logs, run `docker logs -f nemo-sharded-q45-rank1` on the worker. The default API uses port 8888, model `NemoChonk-Flash-422B-A24B-Preview`, alias `dgx-spark`. The LAN patch accepts a private IPv4 or loopback bind address. Keep both the API and fabric on trusted networks. The service has no authentication.
 
 ## What changed
 
@@ -31,14 +31,28 @@ Both configurations run the same hybrid target and native MTP draft with 32,768 
 
 The engine already implements alternating KV ownership, grouped staging and fixed slots. Shared-pool relocation and the optional idle history banks are incompatible with this layout. Live prefix reuse and sibling checkpoint copying stay enabled. Sessions cannot borrow idle capacity. The limit includes input, reasoning and output. The additional idle histories and disk persistence are unavailable here.
 
-## Rebuild on a prepared cluster
+## Preparation and memory checks
 
-This is an integration with the local Q45 installation. It does not provision a fresh weight set. Keep the pinned Q45 checkout at `~/mistral-5-flash-nemochonk-422b-2x-spark` or set `Q45_ROOT` in local.sh. Each host needs its own prepared `manifests/native0` or `manifests/native1`, the referenced model files and the Docker image from this project. The manifest paths are absolute. The head uses the verified CUDA 13.0.88 module in `build/AllOpt.cubin` from that checkout and Zig 0.17.0 from `.local/zig/zig` or `ZIG`. Use matching absolute home directories and passwordless SSH.
+Run `./prepare.sh` from the root on the head with the GPUs free. Repeat after upgrades. Git clones the pinned source into `engine/q45`. The build uses the container’s Zig 0.17.0 and the head’s CUDA 13.0.88 compiler. The installer checks all 222 CUDA executable sections against the upstream fingerprint before installing the module. Host-specific compiler symbol names may differ. Full-file SHA-256 hashes verify the installed binaries during transfer and startup.
 
-1. On the head, use a separate checkout and copy your cluster's local.sh there. Set `PROFILE=max-context` and the appropriate private `API_HOST`. The P25 launcher uses its own runtime and settings.
-2. While both ranks are stopped, run `./q45/build.sh`, then `./q45/sync.sh`. The latter creates the worker directory or reuses one marked for this experiment.
-3. Run the checks and start commands above. The engine checks a 10 GiB reserve. The host scripts require 117 GiB available, enforce the engine's estimate on each rank, and run the existing watchdogs at 5 GiB for four seconds and 2 GiB for two samples. Lowering these guards is unsafe on GB10.
-4. For a controlled experiment, pass `Q45_CACHE_MIB` and `Q45_CHUNK` to the head launcher. The default combination is the tested profile. The planner rejects oversized combinations. Use the same settings when checking and starting.
+The head verifies the pinned Mia snapshot, the three TTGAI shards and the original Mistral draft. It packs the first 65,536 vocabulary rows from the pinned BF16 output shard into MXFP4 on CPU. Each rank gets alternating token IDs. The builder verifies both shortlist hashes, generates the hybrid manifests and transfers only the required files. Keep the configured paths in place because the manifests use absolute paths.
+
+The memory planner and engine include a 10 GiB reserve. The launcher checks 117 GiB available on each host, validates the projected footprint and starts both watchdogs. Keep the watchdogs enabled. The tested profile uses `Q45_CACHE_MIB=2048` and `Q45_CHUNK=6144`. Use only those defaults for the measured configuration.
+
+If the build fails, check the CUDA compiler version, build output and the log under `build/q45.*/ptxas.log`. If verification fails, inspect the named file and revision on the affected host. Existing weights are retained. If a launch fails, inspect `logs/plan`, `logs/guard.log` and both rank logs. A restart requires enough free memory for both ranks.
+
+## Upgrading the original launcher
+
+A checkout prepared before v0.3 with `runtime/q45.sha256` and no `runtime/ENGINE` keeps the original external model directory. The compatibility entry point is `./q45.sh`. To refresh its worker scripts, stop both ranks and run the following from the upgraded checkout.
+
+```bash
+source q45/profile.sh
+rsync -aR config.sh local.sh memguard.sh q45/{rank,serve,profile}.sh "$WORKER:$PWD/"
+./check.sh
+./start.sh
+```
+
+For managed preparation, use a new checkout instead. Keep the original external tree until all deployments using its model data have been retired.
 
 ## Validation
 
@@ -54,4 +68,4 @@ python3 -B q45/capacity.py "$Q45_ROOT" "http://$API_HOST:$PORT"
 python3 -B q45/report.py "$Q45_ROOT" "$out"
 ```
 
-The report reads local P25 and Q45 reference results under `$Q45_ROOT/runs`. See the [measurements and limitations](../benchmarks/q45-sharded/README.md).
+The optional report step needs previously measured P25 and Q45 reference JSONL files under `$Q45_ROOT/runs`. Skip that step on a fresh checkout. See the [measurements and limitations](../benchmarks/q45-sharded/README.md).

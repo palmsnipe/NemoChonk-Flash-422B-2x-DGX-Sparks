@@ -2,6 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$(readlink -f "$0")")"
 source ./config.sh
+if [[ $ENGINE == q45 ]]; then exec ./q45.sh start; fi
 exec 9>start.lock
 flock -n 9
 ./check.sh

@@ -2,6 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$(readlink -f "$0")")"
 source ./config.sh
+if [[ $ENGINE == q45 ]]; then exec ./q45.sh check; fi
 if [[ $# == 0 ]]; then
     # Compare image content. Docker's classic and containerd stores can
     # report different image IDs for the same runtime and layers.
@@ -9,7 +10,7 @@ if [[ $# == 0 ]]; then
     b=$(ssh -o BatchMode=yes "$WORKER" "set -e; cd '$PWD'; sha256sum config.sh local.sh run-rank.sh stop-rank.sh memguard.sh check.sh tools/verify.py runtime/SHA256SUMS mtp-native/SHA256SUMS; docker image inspect --format '{{.Os}} {{.Architecture}} {{json .RootFS.Layers}} {{json .Config}}' '$IMAGE'")
     [[ "$a" == "$b" ]] || { echo "Host artifacts differ. Check both installations." >&2; exit 1; }
     ./check.sh 0
-    ssh -o BatchMode=yes "$WORKER" "cd '$PWD' && ./check.sh 1"
+    ssh -o BatchMode=yes "$WORKER" "cd '$PWD' && ENGINE=p25 ./check.sh 1"
     exit
 fi
 rank=$1

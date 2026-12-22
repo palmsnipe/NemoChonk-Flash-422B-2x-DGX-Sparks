@@ -3,6 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$(readlink -f "$0")")"
 source ./config.sh
+if [[ $ENGINE == q45 ]]; then exec ./q45/build.sh; fi
 if [[ "$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/runtime"}}{{.Source}}{{end}}{{end}}' nemochonk-p24-rank0 2>/dev/null || true)" == "$PWD/runtime" ]]; then
     echo 'Build only with this deployment stopped.' >&2
     exit 1

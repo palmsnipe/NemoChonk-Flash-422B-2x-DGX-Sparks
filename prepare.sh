@@ -3,6 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$(readlink -f "$0")")"
 source ./config.sh
+if [[ $ENGINE == q45 ]]; then exec ./q45/prepare.sh; fi
 ssh -o BatchMode=yes "$WORKER" "test \$HOME = '$HOME' && { test ! -e '$PWD' || test -f '$PWD/.nemochonk-tp2'; } && ! docker inspect nemochonk-p24-rank1 >/dev/null 2>&1" || {
     echo "Need passwordless SSH, no existing worker rank and a matching home directory and a recipe directory at $PWD on worker." >&2; exit 1;
 }
