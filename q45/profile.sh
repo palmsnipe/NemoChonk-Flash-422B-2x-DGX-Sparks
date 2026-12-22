@@ -9,6 +9,12 @@ if [[ -f runtime/q45.sha256 && ! -f runtime/ENGINE && ! -d engine/q45 ]]; then
 fi
 Q45_ROOT=${Q45_ROOT:-"$PWD/engine/q45"}
 Q45_PIN=46f0bfc70d5faff733b2060b7492214d9a886881
+Q45_PERSIST=${Q45_PERSIST:-0}
+if [[ $Q45_PERSIST != 0 && ( $Q45_PERSIST != 1 || $PARALLEL != 8 || $CONTEXT != 524288 || ${Q45_VISION:-0} != 1 ) ]]; then
+    echo "Persistence requires Q45_VISION=1 and 8 x 524288" >&2
+    return 1
+fi
+export Q45_PERSIST
 Q45_CACHE_MIB=${Q45_CACHE_MIB:-2048}
 Q45_CHUNK=${Q45_CHUNK:-6144}
 [[ "$Q45_ROOT" =~ ^/[a-zA-Z0-9_./-]+$ && $Q45_CACHE_MIB =~ ^(1024|1536|2048|2560|3072|4096)$ && $Q45_CHUNK =~ ^(6144|8192|12256)$ ]] || {

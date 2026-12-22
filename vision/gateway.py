@@ -1,7 +1,9 @@
-"""LAN OpenAI front end. Only trusted local IDs reach the private Q45 listener."""
+# Adapted for Q45 eight-slot deployments from Alexbob0 v1.1 (Apache-2.0).
+"""Adapted from @palmsnipe for a private backend and a separately published relay.
+LAN OpenAI front end. Only trusted local IDs reach the private text listener."""
 import base64, collections, hashlib, http.client, http.server, io, json, os
 from pathlib import Path
-import struct, subprocess, sys, threading, time
+import shlex, struct, subprocess, sys, threading, time
 from PIL import Image, ImageOps
 
 ROOT = Path.cwd()
@@ -16,7 +18,11 @@ slots = threading.BoundedSemaphore(4)
 workers = []
 entries = collections.OrderedDict()
 refs = collections.Counter()
-hits = misses = 0
+# Multiple transports may carry precisely the same projected input.
+# This LRU is bounded independently. A stale alias is always revalidated.
+aliases = collections.OrderedDict()
+MAX_ALIASES = 4096
+hits = misses = pixel_hits = 0
 # Never recycle an ID with live prefix states, even after gateway restart.
 counter = CACHE / "counter"
 sequence = int(counter.read_text()) if counter.exists() else 0
@@ -26,10 +32,17 @@ def start_workers(worker):
         cmd = ["runtime/pixtral",str(rank),f"runtime/pixtral{rank}.bin"]
         if rank:
             cmd = ["ssh","-T","-oBatchMode=yes","-oServerAliveInterval=10",
-                   "-oServerAliveCountMax=3",worker,"cd "+str(ROOT)+" && exec "+" ".join(cmd)]
+                   "-oServerAliveCountMax=3",worker,"cd "+shlex.quote(str(ROOT))+" && exec "+shlex.join(cmd)]
         workers.append(subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE))
 
 def encode(pixels, w, h):
+    # Called under the image lock or at boot. Keep text and cached images
+    # available after a worker exits. The fresh process still enforces guard().
+    for rank,proc in enumerate(workers):
+        if proc.poll() is not None:
+            proc.stdin.close()
+            proc.stdout.close()
+            workers[rank] = subprocess.Popen(proc.args,stdin=subprocess.PIPE,stdout=subprocess.PIPE)
     header = struct.pack("<II",w,h)
     for rank,proc in enumerate(workers):
         if proc.poll() is not None:
@@ -47,14 +60,16 @@ def path(i):
     return CACHE / f"{i}.bf16"
 
 def image(url, held):
-    global hits, misses, sequence
+    global hits, misses, pixel_hits, sequence
     if not isinstance(url,str) or not url.startswith("data:image/") or ";base64," not in url[:100]:
         raise ValueError("Use an inline base64 PNG, JPEG or WebP")
     data = base64.b64decode(url.split(",",1)[1],validate=True)
-    key = hashlib.sha256(data).digest()
+    raw = hashlib.sha256(data).digest()
     with lock:
+        key = aliases.get(raw)
         if key in entries:
             hits += 1
+            aliases.move_to_end(raw)
             entries.move_to_end(key)
             item = entries[key]
         else:
@@ -74,27 +89,42 @@ def image(url, held):
                 ratio = max(1,max(img.size)/limit)
                 w,h = [2*((max(1,round(x/ratio))+27)//28) for x in img.size]
                 pixels = img.resize((w*14,h*14),Image.Resampling.BOX).tobytes()
-            size = w*h*2816
-            used = sum(v[3] for v in entries.values())
-            while used+size > MAX_CACHE:
-                victim = next((k for k,v in entries.items() if not refs[v[0]]),None)
-                if victim is None:
-                    raise ValueError("Image working set exceeds cache capacity")
-                old = entries.pop(victim)
-                path(old[0]).unlink()
-                used -= old[3]
-            if sequence >= 1048575:
-                raise RuntimeError("image ID range exhausted")
-            result = encode(pixels,w,h)
-            sequence += 1
-            tmp = counter.with_suffix(".tmp")
-            tmp.write_text(str(sequence))
-            tmp.replace(counter)
-            with path(sequence).open("xb") as out:
-                out.write(result)
-            item = entries[key] = (sequence,w//2,h//2,size)
-            misses += 1
-            print(f"vision id={sequence} grid={w//2}x{h//2} seconds={time.monotonic()-t:.3f}",flush=True)
+            # Width and height are encoder inputs too. No approximate matching.
+            key = (w, h, hashlib.sha256(pixels).digest())
+            if key in entries:
+                hits += 1
+                pixel_hits += 1
+                entries.move_to_end(key)
+                item = entries[key]
+            else:
+                size = w*h*2816
+                used = sum(v[3] for v in entries.values())
+                while used+size > MAX_CACHE:
+                    victim = next((k for k,v in entries.items() if not refs[v[0]]),None)
+                    if victim is None:
+                        raise ValueError("Image working set exceeds cache capacity")
+                    old = entries.pop(victim)
+                    path(old[0]).unlink()
+                    used -= old[3]
+                if sequence >= 1048575:
+                    raise RuntimeError("image ID range exhausted")
+                try:
+                    result = encode(pixels,w,h)
+                except (OSError, RuntimeError) as err:
+                    raise RuntimeError("Image encoder unavailable") from err
+                sequence += 1
+                tmp = counter.with_suffix(".tmp")
+                tmp.write_text(str(sequence))
+                tmp.replace(counter)
+                with path(sequence).open("xb") as out:
+                    out.write(result)
+                item = entries[key] = (sequence,w//2,h//2,size)
+                misses += 1
+                print(f"vision id={sequence} grid={w//2}x{h//2} seconds={time.monotonic()-t:.3f}",flush=True)
+            aliases[raw] = key
+            aliases.move_to_end(raw)
+            if len(aliases) > MAX_ALIASES:
+                aliases.popitem(last=False)
         i,cols,rows,_ = item
         refs[i] += 1
         held.append(i)
@@ -129,7 +159,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.wfile.write(body)
     def do_GET(self):
         if self.path=="/vision/status":
-            return self.reply(200,dict(hits=hits,misses=misses,entries=len(entries),
+            return self.reply(200,dict(hits=hits,misses=misses,entries=len(entries),pixel_hits=pixel_hits,
                 healthy=all(p.poll() is None for p in workers)))
         self.forward(False)
     def do_POST(self):
@@ -143,15 +173,36 @@ class Handler(http.server.BaseHTTPRequestHandler):
         try:
             if not self.path.startswith("/") or self.path.startswith("//"):
                 raise ValueError("Invalid path")
+            if self.path.startswith('/internal'):
+                return self.reply(404,{"error":"Unknown endpoint"})
             body = None
             if post:
                 size = int(self.headers.get("Content-Length","0"))
                 if not 0 < size <= MAX_BYTES or self.headers.get("Transfer-Encoding"):
                     raise ValueError("Expected Content-Length up to 64 MiB")
-                body = prepare(json.loads(self.rfile.read(size)),held)
+                raw = self.rfile.read(size)
+                if self.path.split("?",1)[0].rstrip("/") in ("/v1/chat/completions", "/chat/completions"):
+                    body = prepare(json.loads(raw),held)
+                else:
+                    # Only allow real text at non-chat endpoints.
+                    data = json.loads(raw)
+                    if isinstance(data,dict) and "messages" in data:
+                        body = prepare(data,held)
+                    else:
+                        body = raw
                 if len(body) > 15<<20: raise ValueError("Rendered request is too large")
             con.request(self.command,self.path,body,{"Content-Type":"application/json"})
             r = con.getresponse()
+            # Only the public gateway accepts images. Preserve native limits.
+            endpoint = self.path.partition("?")[0]
+            if not post and r.status == 200 and (endpoint == "/v1/models" or endpoint.startswith("/v1/models/")):
+                obj = json.load(r)
+                models = obj["data"] if endpoint == "/v1/models" else [obj]
+                for entry in models:
+                    entry["input_modalities"] = ["text","image"]
+                    entry["output_modalities"] = ["text"]
+                    entry.setdefault("capabilities", {})["vision"] = True
+                return self.reply(200,obj)
             self.send_response(r.status)
             for header in ("Content-Type","Content-Length","Cache-Control"):
                 if r.getheader(header): self.send_header(header,r.getheader(header))

@@ -5,7 +5,7 @@ zig=/opt/zig/zig
 Z=q45/src/src/families/mistral5
 T=q45/src/src/core/tokenizer/tekken.zig
 export ZIG_GLOBAL_CACHE_DIR="$PWD/global" ZIG_LOCAL_CACHE_DIR="$PWD/cache"
-for f in geometry kv_pool sibling server cuda_prefix tp_plan; do
+for f in geometry kv_pool sibling retire scheduler server cuda_prefix tp_plan; do
     "$zig" test -j2 -lc --dep tekken -Mroot="$Z/$f.zig" -Mtekken="$T"
 done
 for f in server plan; do

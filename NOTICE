@@ -23,3 +23,11 @@ The experimental eight-slot recipe patches Q45's Zig scheduler and engine.
 It builds two additional CUDA kernels from modified sampling routines in
 Alexbob0's pinned q45/src/kernels/cuda/mistral5_prefill.cuh. See
 q45/sampling.patch and q45/sampling-engine.patch for the modifications.
+
+The eight-slot branch adapts Alexbob0's Mistral 5 Flash v1.1 (2331872),
+Copyright 2026 Alexbob0, palmsnipe and contributors, Apache-2.0.
+q45/paired.patch ports the paired NVMe protocol and safety tests, with
+different slot, checkpoint and buffer sizing. The vision gateway and
+probes, checkpoint command and prediction example adapt recipe/ sources.
+See attribution/Q45-v11-NOTICE and the original repository at
+https://github.com/Alexbob0/mistral-5-flash-nemochonk-422b-2x-spark/tree/v1.1

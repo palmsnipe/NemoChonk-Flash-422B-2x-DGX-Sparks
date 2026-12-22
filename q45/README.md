@@ -69,3 +69,40 @@ python3 -B q45/report.py "$Q45_ROOT" "$out"
 ```
 
 The optional report step needs previously measured P25 and Q45 reference JSONL files under `$Q45_ROOT/runs`. Skip that step on a fresh checkout. See the [measurements and limitations](../benchmarks/q45-sharded/README.md).
+
+### Alexbob0 v1.1 features on eight slots
+
+The port keeps our Q45 CUDA and sampled verification kernels. It brings in
+[Alexbob0’s v1.1](https://github.com/Alexbob0/mistral-5-flash-nemochonk-422b-2x-spark/releases/tag/v1.1)
+pixel cache, optional prediction example and paired text snapshots. Rebuild
+and deploy matching server, planner and launch scripts on both hosts before
+using these features. Never mix ranks from different builds.
+
+* With vision enabled, the gateway reuses a projection when the grid and
+  normalized RGB input match exactly. Lossless WebP and PNG can share it.
+  Inspect `pixel_hits` at `/vision/status`. The raw file alias index holds
+  at most 4,096 hashes and the projection cache remains capped at 1 GiB.
+* For targeted greedy edits, [with_prediction](edit.py) can send the original file
+  as a draft. It requires temperature zero and thinking off, skips tool
+  requests and leaves the model’s verification in charge. Clients have to
+  supply this field explicitly.
+* Text snapshots are **off by default**. Set `Q45_PERSIST=1` in both
+  copies of `local.sh` or on the head for one launch with
+  `Q45_PERSIST=1 ./q45.sh start`. Use only with eight 524,288-token slots
+  and vision. Each rank writes its half of eligible text prefixes under
+  `runtime/sessions/<build-and-manifest-hash>/rankN`. These files contain
+  sensitive conversation data and are unencrypted. Use private local disks.
+  Each build directory has an 8 GiB quota per rank. A fresh build or
+  changed manifest uses a separate directory. Never reuse files with
+  replaced weights. Image-bearing prefixes are excluded.
+* For this profile the eligible prefix range is 16,384 to 86,016 tokens.
+  Two staging banks and scratch use about 975 MiB per rank. The optional
+  mode uses two extra recurrent checkpoints per slot in place of five.
+  Editing earlier text may require more prefill. KV capacity, projections,
+  startup reserve and guards stay unchanged.
+* Drain clients and run `./q45.sh stop`. With persistence active, the
+  scheduler blocks new admissions during the paired checkpoint. Both
+  writers must finish and validate before teardown. If the command fails,
+  check both logs and retry once idle. If a stop is interrupted after the
+  seal, use `./q45.sh resume` while both ranks are still running.
+  An abrupt shutdown cannot guarantee a recent snapshot.

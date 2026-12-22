@@ -14,7 +14,7 @@ fi
 exec 9>q45.lock
 flock -n 9
 remote() { ssh -o BatchMode=yes -n "$WORKER" "cd '$PWD' && $1"; }
-worker() { remote "ENGINE=q45 Q45_ROOT='$Q45_ROOT' Q45_CACHE_MIB=$Q45_CACHE_MIB Q45_CHUNK=$Q45_CHUNK bash q45/rank.sh 1 $1"; }
+worker() { remote "ENGINE=q45 Q45_ROOT='$Q45_ROOT' Q45_CACHE_MIB=$Q45_CACHE_MIB Q45_CHUNK=$Q45_CHUNK Q45_PERSIST=$Q45_PERSIST bash q45/rank.sh 1 $1"; }
 health() { curl --noproxy '*' --max-time 5 -fsS "http://$API_HOST:$PORT/health"; }
 unit=nemo-q45-vision-$(printf '%s' "$PWD" | sha256sum | cut -c1-12)
 pair_stop() {
@@ -27,7 +27,15 @@ pair_stop() {
 }
 case "${1:-status}" in
     status) health; echo ;;
-    stop) pair_stop ;;
+    stop)
+        head=nemo-sharded-q45-rank0
+        if [[ $(docker inspect -f '{{.State.Running}}/{{index .Config.Labels "nemochonk.persist"}}/{{index .Config.Labels "nemochonk.recipe"}}' "$head" 2>/dev/null || :) == "true/1/$PWD" ]]; then
+            # Seal admissions under the scheduler mutex before tearing down either rank.
+            # A busy engine or failed flush leaves both ranks and gateway available.
+            bash q45/checkpoint.sh checkpoint
+        fi
+        pair_stop ;;
+    resume) bash q45/checkpoint.sh resume ;;
     check|start)
         mkdir -p logs
         remote 'mkdir -p logs'
@@ -80,5 +88,5 @@ case "${1:-status}" in
             sleep 4
         done
         echo 'Q45 warmup timed out' >&2; exit 1 ;;
-    *) echo 'Usage: ./q45.sh check|start|status|stop' >&2; exit 2 ;;
+    *) echo 'Usage: ./q45.sh check|start|status|stop|resume' >&2; exit 2 ;;
 esac

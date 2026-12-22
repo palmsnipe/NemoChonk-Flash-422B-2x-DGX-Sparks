@@ -39,6 +39,7 @@ patch --batch --fuzz=0 -d "$Z" -p1 < q45/wide-mtp.patch
 patch --batch --fuzz=0 -d "$Z" -p1 < q45/sampled-graph.patch
 patch --batch --fuzz=0 -d "$Z" -p1 < q45/draft-tiles.patch
 patch --batch --fuzz=0 -d "$Z" -p1 < q45/sampling-engine.patch
+patch --batch --fuzz=0 -d "$Z" -p1 < q45/paired.patch
 "$nvcc" -V | grep -F 'V13.0.88' || { echo 'Set NVCC to the CUDA 13.0.88 compiler' >&2; exit 1; }
 bash q45/build-sampling.sh "$dest/q45/src/kernels/cuda/mistral5_prefill.cuh" "$dest"
 cp "$dest/sampling.cubin" "$Z/"

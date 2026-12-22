@@ -40,7 +40,15 @@ assert ctx in (393216, 524288, 1048576)
 lanes = 4 if ctx == 1048576 else 8
 assert (h['lanes'], h['context_length'], h['pool_tokens']) == (lanes, ctx, lanes * ctx)
 assert get('/vision/status')['healthy']
-assert model in [m['id'] for m in get('/v1/models')['data']]
+entry = next(m for m in get('/v1/models')['data'] if m['id'] == model)
+assert 'image' in entry['input_modalities'] and entry['capabilities']['vision']
+for action in ('checkpoint', 'resume'):
+    try:
+        urlopen(Request(base + '/internal/' + action, data=b'{}'), timeout=5)
+    except HTTPError as exc:
+        assert exc.code == 404
+    else:
+        raise AssertionError('Private maintenance endpoint reachable through gateway')
 send(url('https://example.invalid/image.png'), expect=400)
 send(url('data:image/png;base64,AA=='), expect=400)
 send(dict(type='q45_pixels', entry=1, rows=8, cols=8), expect=400)

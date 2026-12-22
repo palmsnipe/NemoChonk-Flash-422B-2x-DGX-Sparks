@@ -11,6 +11,9 @@ GID_INDEX=3
 # New installations use Q45 with four fixed 1M slots and 2 GiB of projections.
 # Optional split Pixtral encoder. Set before preparation. See vision/README.md.
 # Q45_VISION=1
+# Optional private text snapshots on local NVMe for 8 x 524288 with vision.
+# See q45/README.md for the memory tradeoff, privacy and shutdown procedure.
+# Q45_PERSIST=1
 # For the original P25 launcher, use a separate checkout and uncomment:
 # ENGINE=p25
 # PROFILE=${PROFILE:-max-context}

@@ -44,7 +44,7 @@ check|run)
         API_HOST=127.0.0.1
         PORT=18888
     fi
-    ./runtime/plan "$model" "$model/manifest.json" "$rank" "$PARALLEL" 2>logs/plan
+    ./runtime/plan "$model" "$model/manifest.json" "$rank" "$PARALLEL" "$Q45_PERSIST" 2>logs/plan
     need=$(awk -v c="$Q45_CHUNK" -v m="$Q45_CACHE_MIB" -v ctx="$CONTEXT" '$1==ctx && $2==c && $3==m {print $4}' logs/plan)
     free=$(awk '/^MemAvailable:/{print $2}' /proc/meminfo)
     [[ $need =~ ^[0-9]+$ && $free =~ ^[0-9]+$ ]]
@@ -67,8 +67,21 @@ check|run)
     [[ $2 == run ]] || exit 0
     budget=$((free/1048576))
     (( budget*1048576 >= need )) || { echo 'Insufficient whole GiB for engine guard' >&2; exit 1; }
+    volumes=()
+    if [[ $Q45_PERSIST == 1 ]]; then
+        # Only mount a private, versioned directory, never the entire cache.
+        version=$(sha256sum runtime/{server,AllOpt.cubin} "$model/manifest.json" | sha256sum | cut -c1-32)
+        session_dir="$PWD/runtime/sessions/$version/rank$rank"
+        umask 077
+        mkdir -p "$session_dir"
+        [[ $(realpath "$session_dir") == "$session_dir" && -O "$session_dir" && $(stat -c %a "$session_dir") == 700 ]]
+        [[ $(findmnt -no FSTYPE -T "$session_dir") =~ ^(ext4|xfs|btrfs)$ ]]
+        (( $(df -Pk "$session_dir" | awk 'END{print $4}') >= 9*1048576 ))
+        volumes=(-v "$session_dir:/sessions:rw")
+    fi
     ./memguard.sh start "$name" "$MEMGUARD_GIB" "$PWD/logs/guard.log" "$pidfile" 4 "$MEMGUARD_HARD_GIB"
     docker run -d --name "$name" --label "nemochonk.recipe=$PWD" \
+      --label "nemochonk.persist=$Q45_PERSIST" -e Q45_PERSIST "${volumes[@]}" \
       --network host --gpus all --device /dev/infiniband --cap-add IPC_LOCK \
       --ulimit memlock=-1 --ulimit stack=67108864 --user "$(id -u):$(id -g)" \
       --read-only --tmpfs /tmp:rw,size=256m --shm-size 512m -e HOME=/tmp \
