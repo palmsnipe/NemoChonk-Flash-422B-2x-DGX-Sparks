@@ -10,6 +10,8 @@ Thanks to [@Alexbob0](https://github.com/Alexbob0) for the [Q45 TensorFold engin
 
 **Experimental eight-slot profiles** · [384K and 512K setup, tradeoffs and measurements](benchmarks/q45-eight/README.md) · [Eight-stream speculative decoding](benchmarks/q45-eight/wide-mtp.md)
 
+[Experimental long-context decode and matched benchmarks](q45/long/README.md)
+
 ## Performance on two DGX Sparks
 
 | Concurrent clients | P25 4M | Local Q45 1M | Sharded Q45 4M | Gain over P25 |
