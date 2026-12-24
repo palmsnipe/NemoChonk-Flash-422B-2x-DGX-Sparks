@@ -5,6 +5,7 @@
 #include <random>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #define CHECK(x) do { auto err=(x); if(err!=cudaSuccess){fprintf(stderr,"%s:%d %s\n",__FILE__,__LINE__,cudaGetErrorString(err));exit(1);} } while(0)
 
 constexpr int stride=524288;
@@ -56,8 +57,50 @@ struct Test {
     }
 };
 
-int main(int argc,char**) {
+// Probe the actual 64K follow-up positions without model weights. Use
+// concentrated scores to exercise the exact reservoir-overflow path too.
+static void boundary(Test& t) {
+    std::mt19937 rng(15);
+    std::vector<int> p(64), a(64*k), b(64*k);
+    std::vector<float> x(24*stride);
+    for (int mode=0; mode<3; ++mode) {
+        std::normal_distribution<float> normal(2.0f, 0.25f);
+        for (int row=0; row<24; ++row) {
+            for (int j=0; j<65696; ++j) {
+                float u=float(rng()%100000)/100000.0f;
+                x[row*stride+j]=mode==0 ? 10*u-5 : mode==1 ? normal(rng) : 2+u*0.0001f;
+            }
+        }
+        CHECK(cudaMemcpy(t.scores+40*stride,x.data(),x.size()*sizeof(float),cudaMemcpyHostToDevice));
+        for (int size : {65588,65680}) for (int rows : {1,4,8,16,24}) {
+            CHECK(cudaMemcpy(t.scores,t.scores+40*stride,rows*stride*sizeof(float),cudaMemcpyDeviceToDevice));
+            for (int i=0; i<rows; ++i) p[offset+i]=size-1+i%3;
+            CHECK(cudaMemcpy(t.pos,p.data(),p.size()*sizeof(int),cudaMemcpyHostToDevice));
+            CHECK(cudaMemset(t.ref,0xff,a.size()*sizeof(int)));
+            CHECK(cudaMemset(t.out,0xff,b.size()*sizeof(int)));
+            t.run(rows,false);
+            t.run(rows,true);
+            CHECK(cudaGetLastError());
+            CHECK(cudaMemcpy(a.data(),t.ref,a.size()*sizeof(int),cudaMemcpyDeviceToHost));
+            CHECK(cudaMemcpy(b.data(),t.out,b.size()*sizeof(int),cudaMemcpyDeviceToHost));
+            if (a!=b) {
+                fprintf(stderr,"boundary mismatch: mode %d size %d rows %d\n",mode,size,rows);
+                exit(1);
+            }
+            for(int rep=0;rep<5;rep++) {
+                bool first=(rep&1)!=0;
+                float us[2];
+                us[first]=t.measure(rows,first);
+                us[!first]=t.measure(rows,!first);
+                printf("%d %d %d %d %.3f %.3f\n",mode,size,rows,rep,us[0],us[1]);
+            }
+        }
+    }
+}
+
+int main(int argc,char** argv) {
     Test t;
+    if (argc==2 && std::strcmp(argv[1],"--boundary")==0) { boundary(t); return 0; }
     std::vector<int> p(64), a(64*k), b(64*k);
     std::mt19937 rng(15);
     std::vector<float> x(24*stride);

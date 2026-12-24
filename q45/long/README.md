@@ -7,6 +7,8 @@ unchanged. It uses the pinned Q45 source and two ideas from TensorFold
 and [grid sizing](https://github.com/ashhart/TensorFold/pull/11449)).
 The implementation is specific to Q45.
 
+[Separate 64K Top-K and graph benchmarks](ablation/README.md)
+
 ## Configuration
 
 Use the [eight-slot setup](../README.md#eight-slot-tuning) with vision, then

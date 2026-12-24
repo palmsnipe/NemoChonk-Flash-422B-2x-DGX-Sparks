@@ -10,7 +10,7 @@ import threading
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('source', type=Path, help='Alexbob0 v1.0 checkout')
 parser.add_argument('url', help='Server root, without /v1')
-parser.add_argument('suite', choices=['compare', 'vision-text', 'sample', 'stress', 'eight', 'eight-copy', 'eight-prefix', 'eight-mixed', 'eight-long', 'eight-drafts', 'eight-sampling', 'eight-sampled-sweep', 'eight-prefill', 'eight-context', 'eight-context-copy'])
+parser.add_argument('suite', choices=['compare', 'vision-text', 'sample', 'stress', 'eight', 'eight-copy', 'eight-prefix', 'eight-mixed', 'eight-long', 'eight-drafts', 'eight-sampling', 'eight-sampled-sweep', 'eight-prefill', 'eight-context', 'eight-context-copy', 'eight-ablation', 'eight-ablation-copy'])
 parser.add_argument('--context', type=int, choices=(393216, 524288))
 parser.add_argument('--prefix-stride', type=int, choices=(6144, 7168), default=6144,
                     help='Prefill checkpoint spacing for eight-prefix')
@@ -71,10 +71,10 @@ def wave(name, bodies, expected=None):
     first = statistics.median(r['first'] for r in rows)
     cached = int(after['prompt_tokens_cached_total'] - before['prompt_tokens_cached_total'])
     timings = {}
-    if args.suite in ('eight', 'eight-sampled-sweep', 'eight-context'):
+    if args.suite in ('eight', 'eight-sampled-sweep', 'eight-context', 'eight-ablation', 'eight-ablation-copy'):
         counters = ('decode_rounds_total', 'mtp_drafted_total', 'mtp_accepted_total')
         timings['speculation'] = {k: int(after[k] - before[k]) for k in counters if k in before and k in after}
-    if args.suite in ('eight-prefill', 'eight-context'):
+    if args.suite in ('eight-prefill', 'eight-context', 'eight-ablation', 'eight-ablation-copy'):
         prompt = sum(r['prompt'] for r in rows)
         uncached = prompt - cached
         if name.startswith('repeat-') and uncached:
@@ -92,7 +92,24 @@ def wave(name, bodies, expected=None):
         raise RuntimeError('Cold case unexpectedly reused a prefix')
 
 
-if args.suite == 'eight-context':
+if args.suite == 'eight-ablation':
+    # Reuse the 64K archive and the exact follow-up requests from eight-context.
+    # Test the other side of the 65,536-position boundary on the same slots.
+    for target in (65536, 64768):
+        messages = [bench.history(i, target - 38) for i in range(8)]
+        if target == 65536:
+            wave(f'retrieve-{target}', [bench.chat(h, 16) for h in messages], bench.tickets)
+        for i, h in enumerate(messages):
+            h.extend([dict(role="assistant", content=bench.tickets[i]),
+                      dict(role="user", content=bench.job("code", i % 4, i // 4))])
+        wave(f'prime-{target}', [bench.chat(h, 4) for h in messages])
+        widths = ((1, 2, 4, 8), (8, 4, 2, 1), (2, 1, 8, 4), (8, 1), (1, 8))
+        if target < 65536:
+            widths = ((1, 8), (8, 1), (1, 8))
+        for rep, order in enumerate(widths):
+            for n in order:
+                wave(f'repeat-{target}-{n}-{rep}', [bench.chat(h, 96) for h in messages[:n]])
+elif args.suite == 'eight-context':
     # Grow the same eight distinct archives across sizes. Only uncached rows
     # count toward prefill, then all widths decode identical warmed prompts.
     for target in ((4096,) if args.quick_control else (4096, 65536, 131072)):
@@ -126,15 +143,16 @@ elif args.suite == 'eight-prefix':
             for h in histories:
                 h[0]['content'] += ' No explanation.'
         wave(phase, [bench.chat(h, 16) for h in histories], bench.tickets)
-elif args.suite in ('eight-copy', 'eight-mixed', 'eight-long', 'eight-context-copy'):
+elif args.suite in ('eight-copy', 'eight-mixed', 'eight-long', 'eight-context-copy', 'eight-ablation-copy'):
     # Ensure every lane generates an independently checkable sequence even
     # during wide speculative decode. No two inputs share a passage.
     passages = [bench.filler(2345 + i, 96).strip() for i in range(8)]
     prompts = [f'Copy the passage exactly. Output only the words inside <data>, no tags, '
                f'no punctuation, no introduction.\n<data>{x}</data>' for x in passages]
-    if args.suite == 'eight-context-copy':
-        # Immediately follow eight-context while all 128K archives are hot.
-        histories = [bench.history(i, 131072 - 38) for i in range(8)]
+    if args.suite in ('eight-context-copy', 'eight-ablation-copy'):
+        # Reuse the archives from the corresponding context benchmark.
+        target = 65536 if args.suite == 'eight-ablation-copy' else 131072
+        histories = [bench.history(i, target - 38) for i in range(8)]
         for i, h in enumerate(histories):
             h.extend([dict(role='assistant', content=bench.tickets[i]),
                       dict(role='user', content=prompts[i])])
@@ -146,7 +164,11 @@ elif args.suite in ('eight-copy', 'eight-mixed', 'eight-long', 'eight-context-co
                    for i, p in enumerate(prompts)]
         wave('warm-long', [bench.chat(p, 1) for p in prompts])
     bodies = [bench.chat(p, 144) for p in prompts]
-    if args.suite in ('eight-long', 'eight-context-copy'):
+    if args.suite == 'eight-ablation-copy':
+        for rep, order in enumerate(((1, 2, 4, 8), (8, 4, 2, 1), (2, 1, 8, 4), (8, 1), (1, 8))):
+            for n in order:
+                wave(f'repeat-copy-{n}-{rep}', bodies[:n], passages[:n])
+    elif args.suite in ('eight-long', 'eight-context-copy'):
         wave('exact-copy', bodies, passages)
         # Replay the normal-attention graph with fresh per-lane sampler inputs.
         for i, body in enumerate(bodies):
