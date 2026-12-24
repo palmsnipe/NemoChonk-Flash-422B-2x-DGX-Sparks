@@ -1,0 +1,275 @@
+--- a/cuda_types.zig
++++ b/cuda_types.zig
+@@ -45,6 +45,11 @@
+ pub const Kernels = struct {
+     mod: cuda_api.CUmodule,
+     sampler_mod: cuda_api.CUmodule,
++    lc_mod: cuda_api.CUmodule,
++    lc_count: CUfunction,
++    lc_cut: CUfunction,
++    lc_pack: CUfunction,
++    lc_final: CUfunction,
+     propose8: CUfunction,
+     verify8: CUfunction,
+     embed_init_batch: CUfunction,
+@@ -241,6 +246,8 @@
+         const mod = try c.loadModule(cubin);
+         const sampler = try c.loadModule(@embedFile("sampling.cubin"));
+         errdefer _ = c.cuModuleUnload(sampler);
++        const lc = try c.loadModule(@embedFile("parallel.cubin"));
++        errdefer _ = c.cuModuleUnload(lc);
+         const gdp_wy_stage2 = try c.getFn(mod, "tf_ml5_gdp_wy_stage2");
+         try c.setFuncMaxDynSmem(gdp_wy_stage2, 77824);
+         const gdp_wy_stage2_mark = try c.getFn(mod, "tf_ml5_gdp_wy_stage2_mark");
+@@ -248,6 +255,11 @@
+         return .{
+             .mod = mod,
+             .sampler_mod = sampler,
++            .lc_mod = lc,
++            .lc_count = try c.getFn(lc, "lc_count"),
++            .lc_cut = try c.getFn(lc, "lc_cut"),
++            .lc_pack = try c.getFn(lc, "lc_pack"),
++            .lc_final = try c.getFn(lc, "lc_final"),
+             .propose8 = try c.getFn(sampler, "q45_propose"),
+             .verify8 = try c.getFn(sampler, "q45_verify"),
+             .embed_init_batch = try c.getFn(mod, "tf_ml5_embed_init_batch"),
+@@ -3442,7 +3454,18 @@
+             var pms = ms;
+             var ptk = topk;
+             var args = [_]?*anyopaque{ &psc, &ppos, &ptk_out, &pro, &prc, &pms, &ptk };
+-            try eng.cuda.launchOn(eng.stream, eng.k.dsa_topk_select, .{ @intCast(rc), 1, 1 }, .{ 512, 1, 1 }, 0, &args);
++            // Scratch occupies only unused rows after the input scores.
++            // Each 512K row provides 2 MiB, versus <512 KiB per partitioned row.
++            const split = eng.replay.capturing and eng.replay.mode & 1 != 0 and
++                eng.max_seq == 524288 and topk == 2048 and tile == 64 and rc <= 24;
++            const nr: u32 = @intCast(rc);
++            if (split) {
++                try eng.cuda.launchOn(eng.stream, eng.k.lc_count, .{ 16, nr, 1 }, .{ 256, 1, 1 }, 0, &args);
++                try eng.cuda.launchOn(eng.stream, eng.k.lc_cut, .{ nr, 1, 1 }, .{ 512, 1, 1 }, 0, &args);
++                try eng.cuda.launchOn(eng.stream, eng.k.lc_pack, .{ 16, nr, 1 }, .{ 256, 1, 1 }, 0, &args);
++            }
++            const select = if (split) eng.k.lc_final else eng.k.dsa_topk_select;
++            try eng.cuda.launchOn(eng.stream, select, .{ nr, 1, 1 }, .{ 512, 1, 1 }, 0, &args);
+         }
+     }
+     if (plan.half != 0) {
+--- a/cuda_engine.zig
++++ b/cuda_engine.zig
+@@ -130,6 +130,8 @@
+ }
+
+ pub const Engine = struct {
++    const Replay = @import("replay.zig").Replay;
++    replay: Replay = .{},
+     a: Allocator,
+     cuda: Cuda,
+     stream: CUstream,
+@@ -480,7 +482,10 @@
+         const cubin = try std.Io.Dir.cwd().readFileAlloc(io, cubin_path, a, .limited(16 << 20));
+         defer a.free(cubin);
+         // Reject different sampler builds before either rank captures its graphs.
+-        const cubin_hash_lo = std.hash.Wyhash.hash(std.hash.Wyhash.hash(0x51353801, cubin), @embedFile("sampling.cubin"));
++        const long_mode = try envChoice("TF_M5_LONG_MODE", 0);
++        if (long_mode > 3 or (long_mode != 0 and (max_seq != 524288 or clamped_slots != 8 or options.tile != 64))) return error.BadExperimentFlag;
++        const combined = std.hash.Wyhash.hash(std.hash.Wyhash.hash(0x51353801, cubin), @embedFile("sampling.cubin"));
++        const cubin_hash_lo = std.hash.Wyhash.hash(combined ^ @as(u64, long_mode), @embedFile("parallel.cubin"));
+
+         const effective_fp8 = ar_fp8 != 0 and comm.supportsP2p();
+         const startup = try envChoice("TF_M5_VALIDATE_STARTUP", 0);
+@@ -842,7 +847,11 @@
+         // Finish default-stream uploads and counter initialization before replay on the non-blocking stream.
+         try self.cuda.sync();
+         if (self.comm.supportsGraphCapture()) {
++            try Replay.init(&self, long_mode);
++            self.replay.capturing = true;
+             try self.captureGraphs();
++            self.replay.capturing = false;
++            std.debug.print("[long] mode={d} retained_graphs={d}\n", .{ long_mode, self.replay.items.items.len });
+         }
+         return self;
+     }
+@@ -992,6 +1001,8 @@
+         self.a.free(self.mqa_pools);
+         if (self.stream != null) _ = self.cuda.cuStreamDestroy_v2(self.stream);
+         for (self.allocs.items) |ptr| self.cuda.free(ptr);
++        Replay.deinit(self);
++        _ = self.cuda.cuModuleUnload(self.k.lc_mod);
+         _ = self.cuda.cuModuleUnload(self.k.sampler_mod);
+         self.allocs.deinit(self.a);
+         self.a.free(self.layers);
+@@ -1069,9 +1080,7 @@
+         try self.runVerifyStepEagerDepth(ns, depth, true);
+         var graph: cuda_api.CUgraph = undefined;
+         try cuda_api.check(self.cuda.cuStreamEndCapture(self.stream, &graph));
+-        defer _ = self.cuda.cuGraphDestroy(graph);
+-        var exec: cuda_api.CUgraphExec = undefined;
+-        try cuda_api.check(self.cuda.cuGraphInstantiateWithFlags(&exec, graph, 0));
++        const exec = try Replay.instantiate(self, graph);
+         return exec;
+     }
+
+@@ -1083,9 +1092,7 @@
+         try self.recordBatch(@intCast(ns), @intCast(depth + 1), true, true, greedy);
+         var graph: cuda_api.CUgraph = undefined;
+         try cuda_api.check(self.cuda.cuStreamEndCapture(self.stream, &graph));
+-        defer _ = self.cuda.cuGraphDestroy(graph);
+-        var exec: cuda_api.CUgraphExec = undefined;
+-        try cuda_api.check(self.cuda.cuGraphInstantiateWithFlags(&exec, graph, 0));
++        const exec = try Replay.instantiate(self, graph);
+         return exec;
+     }
+
+@@ -1096,9 +1103,7 @@
+         try self.recordBatch(@intCast(n), @intCast(k), true, true, true);
+         var graph: cuda_api.CUgraph = undefined;
+         try cuda_api.check(self.cuda.cuStreamEndCapture(self.stream, &graph));
+-        defer _ = self.cuda.cuGraphDestroy(graph);
+-        var exec: cuda_api.CUgraphExec = undefined;
+-        try cuda_api.check(self.cuda.cuGraphInstantiateWithFlags(&exec, graph, 0));
++        const exec = try Replay.instantiate(self, graph);
+         return exec;
+     }
+
+@@ -1136,9 +1141,7 @@
+             try self.recordBatch(@intCast(bs), 1, false, true, false);
+             var graph: cuda_api.CUgraph = undefined;
+             try cuda_api.check(self.cuda.cuStreamEndCapture(self.stream, &graph));
+-            defer _ = self.cuda.cuGraphDestroy(graph);
+-            var exec: cuda_api.CUgraphExec = undefined;
+-            try cuda_api.check(self.cuda.cuGraphInstantiateWithFlags(&exec, graph, 0));
++            const exec = try Replay.instantiate(self, graph);
+             self.decode_graphs[bs - 1] = exec;
+
+             // Greedy decode graph (fused_argmax=true: exchanges only 8 bytes/row/rank in TP=2!)
+@@ -1146,9 +1149,7 @@
+             try self.recordBatch(@intCast(bs), 1, false, true, true);
+             var ggraph: cuda_api.CUgraph = undefined;
+             try cuda_api.check(self.cuda.cuStreamEndCapture(self.stream, &ggraph));
+-            defer _ = self.cuda.cuGraphDestroy(ggraph);
+-            var gexec: cuda_api.CUgraphExec = undefined;
+-            try cuda_api.check(self.cuda.cuGraphInstantiateWithFlags(&gexec, ggraph, 0));
++            const gexec = try Replay.instantiate(self, ggraph);
+             self.decode_greedy_graphs[bs - 1] = gexec;
+         }
+         if (!self.mtp_enabled) return;
+@@ -1204,9 +1205,7 @@
+             try self.recordBatch(@intCast(ns), @intCast(VERIFY_K), true, true, true);
+             var graph: cuda_api.CUgraph = undefined;
+             try cuda_api.check(self.cuda.cuStreamEndCapture(self.stream, &graph));
+-            defer _ = self.cuda.cuGraphDestroy(graph);
+-            var exec: cuda_api.CUgraphExec = undefined;
+-            try cuda_api.check(self.cuda.cuGraphInstantiateWithFlags(&exec, graph, 0));
++            const exec = try Replay.instantiate(self, graph);
+             self.verify_graphs[ns - 1] = exec;
+         }
+         // Four-slot builds reuse the variable-width shared graphs, including at B=2.
+@@ -1223,9 +1222,7 @@
+         try self.recordBatch(1, @intCast(VERIFY_K), true, true, false);
+         var sg: cuda_api.CUgraph = undefined;
+         try cuda_api.check(self.cuda.cuStreamEndCapture(self.stream, &sg));
+-        defer _ = self.cuda.cuGraphDestroy(sg);
+-        var sexec: cuda_api.CUgraphExec = undefined;
+-        try cuda_api.check(self.cuda.cuGraphInstantiateWithFlags(&sexec, sg, 0));
++        const sexec = try Replay.instantiate(self, sg);
+         self.verify_sampled_graph = sexec;
+         if (self.num_slots == 2 and 8 <= tp_plan.max_verify_rows) {
+             try cuda_api.check(self.cuda.cuStreamBeginCapture_v2(self.stream, 0));
+@@ -1244,9 +1241,7 @@
+             try self.recordBatch(1, @intCast(k), true, true, true);
+             var kg: cuda_api.CUgraph = undefined;
+             try cuda_api.check(self.cuda.cuStreamEndCapture(self.stream, &kg));
+-            defer _ = self.cuda.cuGraphDestroy(kg);
+-            var kexec: cuda_api.CUgraphExec = undefined;
+-            try cuda_api.check(self.cuda.cuGraphInstantiateWithFlags(&kexec, kg, 0));
++            const kexec = try Replay.instantiate(self, kg);
+             self.verify_k_graphs[k - 1] = kexec;
+         }
+         if (self.comm.roce != null and self.draft_lm_rows > 0) {
+@@ -1303,9 +1298,7 @@
+                 try self.recordBatch(@intCast(ns), @intCast(VERIFY_K), true, true, true);
+                 var graph: cuda_api.CUgraph = undefined;
+                 try cuda_api.check(self.cuda.cuStreamEndCapture(self.stream, &graph));
+-                defer _ = self.cuda.cuGraphDestroy(graph);
+-                var exec: cuda_api.CUgraphExec = undefined;
+-                try cuda_api.check(self.cuda.cuGraphInstantiateWithFlags(&exec, graph, 0));
++                const exec = try Replay.instantiate(self, graph);
+                 self.verify_graphs_short[ns - 1] = exec;
+             }
+             if (self.num_slots == 2) {
+@@ -2932,7 +2925,7 @@
+             null;
+         const target_graph = short_graph orelse if (any_sampled) self.decode_graphs[B - 1] else self.decode_greedy_graphs[B - 1];
+         if (target_graph) |g| {
+-            try cuda_api.check(self.cuda.cuGraphLaunch(g, self.stream));
++            try Replay.launch(self, g, @intCast(std.mem.max(i32, positions[0..B]) + 1));
+         } else {
+             try self.recordBatch(@intCast(B), 1, false, true, !any_sampled);
+         }
+--- a/cuda_mtp.zig
++++ b/cuda_mtp.zig
+@@ -974,7 +974,7 @@
+     else
+         null;
+     if (vgraph) |g| {
+-        try cuda_api.check(self.cuda.cuGraphLaunch(g, self.stream));
++        try @import("replay.zig").Replay.launch(self, g, @intCast(max_vpos + 1));
+     } else {
+         try self.runVerifyStepEagerDepth(@intCast(S), depth, true);
+     }
+@@ -1223,7 +1223,7 @@
+     if (graph == null or (!greedy and self.num_slots != 8))
+         try recordSharedChain(self, n, depth, greedy);
+     if (graph) |g| {
+-        try cuda_api.check(self.cuda.cuGraphLaunch(g, self.stream));
++        try @import("replay.zig").Replay.launch(self, g, @intCast(std.mem.max(i32, v_pos[0..rows]) + 1));
+     } else {
+         try self.recordBatch(@intCast(n), @intCast(k), true, true, greedy);
+     }
+@@ -1543,7 +1543,7 @@
+         else
+             self.verify_k_graphs[K - 1];
+         if (vg) |g| {
+-            try cuda_api.check(self.cuda.cuGraphLaunch(g, self.stream));
++            try @import("replay.zig").Replay.launch(self, g, @intCast(pos + @as(i32, @intCast(K))));
+         } else {
+             try self.recordBatch(1, @intCast(K), true, true, true);
+         }
+@@ -1638,7 +1638,7 @@
+     else
+         self.verify_k_graphs[K - 1];
+     if (ngraph) |ng| {
+-        try cuda_api.check(self.cuda.cuGraphLaunch(ng, self.stream));
++        try @import("replay.zig").Replay.launch(self, ng, @intCast(pos + @as(i32, @intCast(K))));
+     } else {
+         try self.recordBatch(1, @intCast(K), true, true, true);
+     }
+@@ -1762,7 +1762,7 @@
+     else
+         self.shared_target_graphs[0][depth - 1][1];
+     if (sampled_g) |sg| {
+-        try cuda_api.check(self.cuda.cuGraphLaunch(sg, self.stream));
++        try @import("replay.zig").Replay.launch(self, sg, @intCast(pos + @as(i32, @intCast(vk))));
+     } else {
+         try self.recordBatch(1, @intCast(vk), true, true, false);
+     }
+@@ -2037,7 +2037,7 @@
+     try self.cuda.htodAsync(self.d_positions, std.mem.sliceAsBytes(positions[0..total]), self.stream);
+     const short = self.short_decode and self.dsa_indexer_enabled and sharedShort(batch.pos[0..n], k - 1, self.cfg.dsa.topk);
+     const graph = self.copy_targets[n - 1][@intFromBool(short)] orelse return error.InvalidDraft;
+-    try cuda_api.check(self.cuda.cuGraphLaunch(graph, self.stream));
++    try @import("replay.zig").Replay.launch(self, graph, @intCast(std.mem.max(i32, positions[0..total]) + 1));
+     var preds: [copy.rows]i32 = undefined;
+     try self.cuda.dtohAsync(std.mem.sliceAsBytes(preds[0..total]), self.argmax_buf, self.stream);
+     try self.cuda.syncStream(self.stream);
+--- a/tp_plan.zig
++++ b/tp_plan.zig
+@@ -363,6 +363,9 @@
+         const route_k = @max(cols, latent * cfg.moe.num_experts_per_tok);
+         rt += 128 * 1024 * 1024 + mb * (3 * route_k + 4);
+     }
++    // Extra module, graph nodes and retained launch descriptors. The
++    // partitioned selector itself aliases unused rows of the score tile.
++    if (ns == 8 and ms == 524288) rt += 32 << 20;
+     const total = w + kv + rt + reserve_bytes;
+     return .{
+         .weight_bytes = w,

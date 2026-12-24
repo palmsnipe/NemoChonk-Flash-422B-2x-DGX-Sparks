@@ -40,7 +40,12 @@ class RecipeTests(unittest.TestCase):
             self.assertEqual(inspect(524288, persist=1).returncode, 0)
             tuned = "Q45_IDLE=1\nQ45_DYNAMIC=1\nQ45_CHUNK=7168"
             self.assertEqual(inspect(524288, opts=tuned).stdout.strip(), '8 524288 117 5 2')
-            for r in (inspect(524288, opts=tuned, persist=1), inspect(393216, opts=tuned),
+            for mode in range(4):
+                active = inspect(524288, opts=f'{tuned}\nQ45_LONG_MODE={mode}')
+                self.assertEqual(active.stdout.strip(), '8 524288 117 5 2', active.stderr)
+            for r in (inspect(524288, opts='Q45_LONG_MODE=4'), inspect(524288, opts='Q45_LONG_MODE=-1'),
+                      inspect(393216, opts='Q45_LONG_MODE=1'), inspect(1048576, 4, opts='Q45_LONG_MODE=2'),
+                      inspect(524288, opts=tuned, persist=1), inspect(393216, opts=tuned),
                       inspect(524288, opts='Q45_CHUNK=7168'), inspect(524288, opts='Q45_IDLE=2'),
                       inspect(524288, opts='Q45_DYNAMIC=2'), inspect(524288, persist=1, opts='Q45_IDLE=0'),
                       inspect(524288, persist=2), inspect(393216, persist=1),
@@ -61,7 +66,7 @@ class RecipeTests(unittest.TestCase):
                 bench.validate(status | dict(context_length=1048576, pool_tokens=8388608), slots=8)
 
     def test_scripts(self):
-        for script in [*ROOT.glob('*.sh'), *(ROOT/'q45').glob('*.sh')]:
+        for script in [*ROOT.glob('*.sh'), *(ROOT/'q45').rglob('*.sh')]:
             subprocess.run(['bash', '-n', str(script)], check=True)
 
     def test_default_and_installed_engines(self):

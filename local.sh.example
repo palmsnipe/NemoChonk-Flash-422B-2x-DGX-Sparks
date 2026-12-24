@@ -19,6 +19,8 @@ GID_INDEX=3
 # Q45_IDLE=1
 # Q45_DYNAMIC=1
 # Q45_CHUNK=7168
+# Optional 8 x 512K experiment. 1 = parallel Top-K, 2 = score grids, 3 = both.
+# Q45_LONG_MODE=0
 # For the original P25 launcher, use a separate checkout and uncomment:
 # ENGINE=p25
 # PROFILE=${PROFILE:-max-context}

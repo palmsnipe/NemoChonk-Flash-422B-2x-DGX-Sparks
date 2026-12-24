@@ -1,0 +1,39 @@
+--- a/finish.cuh
++++ b/finish.cuh
+@@ -2,7 +2,7 @@
+ // and most recent first on ties. The compact path never assumes a distribution.
+ // If the winning coarse bucket is too full, the original dense scans are used.
+ template<int V,int H,int LIMIT,bool MATCH,bool SHRINK,int PAD>
+-__device__ __forceinline__ void q14_select(
++__device__ __forceinline__ void finish_select(
+     const float* __restrict__ scores_in, const int32_t* __restrict__ positions, int32_t* __restrict__ topk_out,
+     int row_offset, int row_cnt, int max_seq, int topk){
+     const int r_local=blockIdx.x;
+@@ -51,8 +51,26 @@
+             if(lane==__ffs(eq)-1)atomicAdd(hist+bucket,__popc(eq));
+         }else atomicAdd(hist+bucket,1u);
+     };
++    int first_pass=0;
++    if(pos+1>=start){
++        const Row &part=scratch(scores_in,row_cnt,max_seq,r_local);
++        if(part.size<=capacity){
++            prefix=part.prefix;
++            mask=0xffff0000u;
++            rem=part.remaining;
++            compact=true;
++            end=int(part.size)-1;
++            first_pass=1;
++            for(int i=tid;i<=end;i+=512){
++                uint2 entry=part.entries[i];
++                keys[i]=entry.x;
++                ids[i]=int(entry.y);
++            }
++            __syncthreads();
++        }
++    }
+ #pragma unroll 1
+-    for(int pass=0;pass<3;++pass){
++    for(int pass=first_pass;pass<3;++pass){
+         const int stop=pass==0?32-H:pass==1?10:0;
+         const int start=pass==0?32:pass==1?32-H:10;
+         const uint32_t bins=1u<<(start-stop), digit=bins-1;
