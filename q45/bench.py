@@ -10,13 +10,17 @@ import threading
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('source', type=Path, help='Alexbob0 v1.0 checkout')
 parser.add_argument('url', help='Server root, without /v1')
-parser.add_argument('suite', choices=['compare', 'vision-text', 'sample', 'stress', 'eight', 'eight-copy', 'eight-prefix', 'eight-mixed', 'eight-long', 'eight-drafts', 'eight-sampling', 'eight-sampled-sweep', 'eight-prefill', 'eight-context', 'eight-context-copy', 'eight-ablation', 'eight-ablation-copy'])
+parser.add_argument('suite', choices=['compare', 'vision-text', 'sample', 'stress', 'eight', 'eight-copy', 'eight-prefix', 'eight-mixed', 'eight-long', 'eight-drafts', 'eight-sampling', 'eight-sampled-sweep', 'eight-prefill', 'eight-context', 'eight-context-copy', 'eight-ablation', 'eight-ablation-copy', 'eight-extended'])
 parser.add_argument('--context', type=int, choices=(393216, 524288))
 parser.add_argument('--prefix-stride', type=int, choices=(6144, 7168), default=6144,
                     help='Prefill checkpoint spacing for eight-prefix')
 parser.add_argument('--quick-control', action='store_true',
                     help='Only the 4K group of eight-context, for repeatability checks')
+parser.add_argument('--resume-128k', action='store_true',
+                    help='Resume eight-extended on the loaded 128K archives, after retrieval')
 args = parser.parse_args()
+if args.resume_128k and args.suite != 'eight-extended':
+    parser.error('--resume-128k requires eight-extended')
 if args.quick_control and args.suite != 'eight-context':
     parser.error('--quick-control requires eight-context')
 sys.path.insert(0, str(args.source / 'q45'))
@@ -37,7 +41,7 @@ elif (state['warming'] or state['lanes'] != 4 or state['pool_tokens'] != 4194304
     sys.exit('Expected four ready 1M slots')
 
 
-def wave(name, bodies, expected=None):
+def wave(name, bodies, expected=None, *, record=True):
     before = bench.metrics()
     if before['requests_running'] or before['requests_waiting']:
         sys.exit('Another request is running')
@@ -71,10 +75,10 @@ def wave(name, bodies, expected=None):
     first = statistics.median(r['first'] for r in rows)
     cached = int(after['prompt_tokens_cached_total'] - before['prompt_tokens_cached_total'])
     timings = {}
-    if args.suite in ('eight', 'eight-sampled-sweep', 'eight-context', 'eight-ablation', 'eight-ablation-copy'):
+    if args.suite in ('eight', 'eight-sampled-sweep', 'eight-context', 'eight-ablation', 'eight-ablation-copy', 'eight-extended'):
         counters = ('decode_rounds_total', 'mtp_drafted_total', 'mtp_accepted_total')
         timings['speculation'] = {k: int(after[k] - before[k]) for k in counters if k in before and k in after}
-    if args.suite in ('eight-prefill', 'eight-context', 'eight-ablation', 'eight-ablation-copy'):
+    if args.suite in ('eight-prefill', 'eight-context', 'eight-ablation', 'eight-ablation-copy', 'eight-extended'):
         prompt = sum(r['prompt'] for r in rows)
         uncached = prompt - cached
         if name.startswith('repeat-') and uncached:
@@ -84,15 +88,56 @@ def wave(name, bodies, expected=None):
         first = statistics.median(firsts)
         timings.update(prompt=prompt, last_first=max(firsts),
                        engine_pf=uncached / busy if uncached and busy > 0 else None)
-    print(json.dumps(dict(name=name, **timings, peak_decoding=peak, wide=wide, tps=round(tps, 3), ttft=first, cached=cached,
-                          ok=True if expected else None, rows=rows)), flush=True)
+    if name == 'prime-code-131072' and args.suite == 'eight-extended':
+        if any(row['cached'] != 129024 for row in rows):
+            raise RuntimeError('Expected the 129024-token checkpoint for every 128K code prompt')
+    if record:
+        print(json.dumps(dict(name=name, **timings, peak_decoding=peak, wide=wide,
+                              tps=round(tps, 3), ttft=first, cached=cached,
+                              ok=True if expected else None, rows=rows)), flush=True)
     print(name, round(tps, 2), 'TTFT', round(first, 4), 'cached', cached,
           'out', [r['output'] for r in rows], file=sys.stderr, flush=True)
     if name.startswith('cold-') and cached:
         raise RuntimeError('Cold case unexpectedly reused a prefix')
 
 
-if args.suite == 'eight-ablation':
+if args.suite == 'eight-extended':
+    # Reuse the 64K follow-up from eight-context with twice the coding budget.
+    # Rotate the order to sample every width in each round.
+    orders = ((1, 2, 4, 8), (8, 4, 2, 1), (2, 8, 1, 4), (4, 1, 8, 2), (8, 1, 4, 2))
+    passages = [bench.filler(2345 + i, 96).strip() for i in range(8)]
+    for target in ((131072,) if args.resume_128k else (65536, 131072)):
+        histories = [bench.history(i, target - 38) for i in range(8)]
+        if not args.resume_128k:
+            wave(f'retrieve-{target}', [bench.chat(h, 16) for h in histories], bench.tickets)
+        if target == 131072:
+            # Stop just past the 18th full prefill chunk. This makes the next
+            # prompt diverge two tokens past that checkpoint on all eight slots.
+            boundary = [bench.chat(bench.history(i, 129040 - 38), 4) for i in range(8)]
+            wave('align-129024', boundary, bench.tickets, record=False)
+        for kind, rounds in (('code', 5), ('copy', 3)):
+            bodies = []
+            for i, h in enumerate(histories):
+                if kind == 'code':
+                    prompt = bench.job('code', i % 4, i // 4)
+                else:
+                    prompt = ('Copy the passage exactly. Output only the words inside <data>, no tags, '
+                              f'no punctuation, no introduction.\n<data>{passages[i]}</data>')
+                if target == 131072:
+                    # At 128K an earlier ticket-only instruction sometimes wins over
+                    # the follow-up. Replace that instruction after the archive.
+                    archive = h[0]['content'].rsplit('\n', 1)[0]
+                    messages = [dict(role='user', content=archive + '\n' + prompt)]
+                else:
+                    messages = h + [dict(role='assistant', content=bench.tickets[i]),
+                                    dict(role='user', content=prompt)]
+                bodies.append(bench.chat(messages, 192 if kind == 'code' else 144))
+            wave(f'prime-{kind}-{target}', [dict(body, max_tokens=4) for body in bodies])
+            for rep, order in enumerate(orders[:rounds]):
+                for n in order:
+                    wave(f'repeat-{kind}-{target}-{n}-{rep}', bodies[:n],
+                         passages[:n] if kind == 'copy' else None)
+elif args.suite == 'eight-ablation':
     # Reuse the 64K archive and the exact follow-up requests from eight-context.
     # Test the other side of the 65,536-position boundary on the same slots.
     for target in (65536, 64768):
