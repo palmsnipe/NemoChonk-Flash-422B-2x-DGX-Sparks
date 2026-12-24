@@ -4,10 +4,23 @@ const std = @import("std");
 const api = @import("cuda_api.zig");
 const Ptr = api.CUdeviceptr;
 const Fn = api.CUfunction;
-pub const scratch_bytes = 96 << 20;
+// Up to 512 tokens x 10 expert routes. Keep products, quantized
+// activations, weighted outputs and the work list in separate ranges.
+const input_end = 48 << 20;
+const product_end = input_end + (144 << 20);
+const routes_at = product_end + (16 << 20);
+pub const scratch_bytes = routes_at + (1 << 20);
+const group_threshold = 48;
+const expert_chunk = 512;
 
 pub const Module = struct {
     mod: api.CUmodule,
+    routes: Fn,
+    m35: Fn,
+    m5: Fn,
+    m6: Fn,
+    s5: Fn,
+    s6: Fn,
     input: Fn,
     w35: Fn,
     w5: Fn,
@@ -23,6 +36,12 @@ pub const Module = struct {
         errdefer _ = c.cuModuleUnload(m);
         return .{
             .mod = m,
+            .routes = try c.getFn(m, "fitq_routes"),
+            .m35 = try c.getFn(m, "fitq_m35"),
+            .m5 = try c.getFn(m, "fitq_m5"),
+            .m6 = try c.getFn(m, "fitq_m6"),
+            .s5 = try c.getFn(m, "fitq_s5"),
+            .s6 = try c.getFn(m, "fitq_s6"),
             .input = try c.getFn(m, "fitq_input"),
             .w35 = try c.getFn(m, "fitq_35"),
             .w5 = try c.getFn(m, "fitq_5"),
@@ -44,13 +63,16 @@ pub fn metaBytes(n: usize, k: usize) usize {
 
 fn mat(eng: anytype, codes: Ptr, scales: Ptr, ids: Ptr, src: Ptr, dst: Ptr, rows: usize, n: usize, k: usize, mode: i32, words: u8) !void {
     const m = &eng.k.fitq;
-    if (rows == 0 or n % 128 != 0 or k % 128 != 0 or rows * k / 128 * 132 > 16 << 20 or rows * n * 4 > 64 << 20 or m.scratch == 0)
+    if (rows == 0 or n % 128 != 0 or k % 128 != 0 or rows * k / 128 * 132 > input_end or rows * n * 4 > product_end - input_end or m.scratch == 0)
         return error.BadFitqShape;
-    const four = rows >= 4 and words != 28;
+    const grouped = words == 28 and rows >= group_threshold * 10;
+    const dense = words == 40 or words == 48;
+    const tensor = grouped or (dense and (rows >= 4 or words == 40));
+    const split = tensor and dense and n <= 11264;
     const op = switch (words) {
-        28 => m.w35,
-        40 => if (four) m.w5x4 else m.w5,
-        48 => if (four) m.w6x4 else m.w6,
+        28 => if (grouped) m.m35 else m.w35,
+        40 => if (split) m.s5 else m.m5,
+        48 => if (split) m.s6 else if (tensor) m.m6 else m.w6,
         else => return error.BadFitqCode,
     };
     var w = codes;
@@ -59,16 +81,24 @@ fn mat(eng: anytype, codes: Ptr, scales: Ptr, ids: Ptr, src: Ptr, dst: Ptr, rows
     var x = src;
     var y = dst;
     var quant = m.scratch;
-    var z = quant + (16 << 20);
+    var z = quant + input_end;
+    var group_map = if (grouped) quant + routes_at else ids;
+    const tiles = if (grouped) (rows + 7) / 8 + 256 else if (tensor) (rows + 7) / 8 else rows;
+    const threads: u32 = if (tensor and !split) 32 else 128;
     var nn: i32 = @intCast(n);
     var kk: i32 = @intCast(k);
     var b: i32 = @intCast(rows);
     var kind = mode;
     var a = [_]?*anyopaque{ &x, &meta, &sel, &quant, &nn, &kk, &kind };
-    var d = [_]?*anyopaque{ &w, &meta, &sel, &quant, &z, &nn, &kk, &b };
+    var d = [_]?*anyopaque{ &w, &meta, &group_map, &quant, &z, &nn, &kk, &b };
     var o = [_]?*anyopaque{ &z, &meta, &sel, &y, &nn, &kk, &kind };
+    if (grouped and mode == 1) {
+        // W2 consumes the same map immediately after W1 on the engine stream.
+        var args = [_]?*anyopaque{ &sel, &group_map, &b };
+        try eng.cuda.launchOn(eng.stream, m.routes, .{ 1, 1, 1 }, .{ 256, 1, 1 }, 0, &args);
+    }
     try eng.cuda.launchOn(eng.stream, m.input, .{ @intCast(k / 128), @intCast(rows), 1 }, .{ 128, 1, 1 }, 0, &a);
-    try eng.cuda.launchOn(eng.stream, op, .{ @intCast(n / 16), @intCast(if (four) (rows + 3) / 4 else rows), 1 }, .{ 128, 1, 1 }, 0, &d);
+    try eng.cuda.launchOn(eng.stream, op, .{ @intCast(n / 16), @intCast(tiles), 1 }, .{ threads, 1, 1 }, 0, &d);
     try eng.cuda.launchOn(eng.stream, m.output, .{ @intCast(n / 128), @intCast(rows), 1 }, .{ 128, 1, 1 }, 0, &o);
 }
 
@@ -90,11 +120,11 @@ pub fn experts(eng: anytype, m: anytype, output: Ptr, b: i32, width: i32) !void 
     if (h > 7168 or eng.cfg.moe.num_experts_per_tok != 10 or eng.cfg.moe.expert_latent_dim != 1536)
         return error.BadFitqExperts;
     var i: usize = 0;
-    while (i < count) : (i += 128) {
-        // Widen before multiplying by ten routes. @min(..., 128) alone infers u8.
-        const rows: usize = @min(count - i, 128);
+    while (i < count) : (i += expert_chunk) {
+        // Widen before multiplying by ten routes. Avoid narrowing the route count to the tile size.
+        const rows: usize = @min(count - i, expert_chunk);
         const ids = eng.top_ids + i * 10 * 4;
-        var partial = f.scratch + (80 << 20);
+        var partial = f.scratch + product_end;
         var weights = eng.top_weights + i * 10 * 4;
         var y = output + i * 1536 * 2;
         try mat(eng, m.w1_codes, m.w1_scales, ids, eng.latent_in + i * 1536 * 2, eng.moe_inter, rows * 10, h, 1536, 1, 28);

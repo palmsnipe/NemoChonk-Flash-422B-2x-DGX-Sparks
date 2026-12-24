@@ -149,3 +149,4 @@ extern "C" __global__ void fitq_merge(const bf *partial, const float *weights, b
     for(int j=0;j<10;j++) v+=weights[row*10+j]*float(partial[(row*10+j)*1536+i]);
     y[row*1536+i]=bf(v);
 }
+#include "mma.cuh"

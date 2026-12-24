@@ -1,0 +1,257 @@
+--- a/verified_copy.zig
++++ b/verified_copy.zig
+@@ -1,12 +1,12 @@
+ // Modified for Q6 on 2026-12-20.
+ // Every candidate is evaluated by the same target graph as a generated draft.
+-// Rows include the previously emitted token. No prediction bypasses argmax.
++// Rows include the previously emitted token. No prediction bypasses target sampling.
+ const std = @import("std");
+ const chat = @import("chat.zig");
+ const plan = @import("tp_plan.zig");
+ pub const rows = plan.max_verify_rows;
+-pub const lanes = 4;
+-pub const widths = [_]usize{ 24, 12, 8, 6 };
++pub const lanes = 8;
++pub const widths = [_]usize{ 8, 6, 5, 4, 3, 3, 3, 3 };
+ comptime {
+     for (widths, 1..) |width, n| if (n * width > rows) @compileError("invalid verification width");
+ }
+@@ -15,6 +15,10 @@
+     slots: [lanes]i32 = @splat(-1),
+     pos: [lanes]i32 = @splat(0),
+     ids: [rows]i32 = @splat(0),
++    temps: [rows]f32 = @splat(0),
++    top_ps: [rows]f32 = @splat(1),
++    min_ps: [rows]f32 = @splat(0),
++    seeds: [rows]u64 = @splat(0),
+
+     pub fn validate(self: *const Batch, n: usize, k: usize, slot_count: usize, max_seq: usize, vocab: usize) !void {
+         if (n == 0 or n > lanes or k != widths[n - 1]) return error.VerifyBatchTooLarge;
+@@ -69,20 +73,20 @@
+
+ test "all widths fit, reject a duplicate, bad position, invalid token or shape" {
+     const t = std.testing;
+-    var b = Batch{ .slots = .{ 3, 2, 1, 0 }, .pos = .{ 100, 140, 200, 50 } };
+-    for (widths, 1..) |k, n| try b.validate(n, k, 4, 256, 512);
+-    try t.expectError(error.VerifyBatchTooLarge, b.validate(5, 3, 4, 256, 512));
+-    try t.expectError(error.VerifyBatchTooLarge, b.validate(3, 6, 4, 256, 512));
+-    try t.expectError(error.VerifyBatchTooLarge, b.validate(0, 0, 4, 256, 512));
++    var b = Batch{ .slots = .{ 3, 2, 1, 0, 4, 5, 6, 7 }, .pos = @splat(100) };
++    for (widths, 1..) |k, n| try b.validate(n, k, 8, 256, 512);
++    try t.expectError(error.VerifyBatchTooLarge, b.validate(9, 3, 8, 256, 512));
++    try t.expectError(error.VerifyBatchTooLarge, b.validate(3, 6, 8, 256, 512));
++    try t.expectError(error.VerifyBatchTooLarge, b.validate(0, 0, 8, 256, 512));
+     b.slots[2] = 3;
+-    try t.expectError(error.InvalidDraft, b.validate(4, 6, 4, 256, 512));
++    try t.expectError(error.InvalidDraft, b.validate(4, 4, 8, 256, 512));
+     b.slots[2] = 1;
+-    b.pos[1] = 245;
+-    try t.expectError(error.InvalidDraft, b.validate(2, 12, 4, 256, 512));
+-    b.pos[1] = 244;
+-    try b.validate(2, 12, 4, 256, 512);
++    b.pos[1] = 251;
++    try t.expectError(error.InvalidDraft, b.validate(2, 6, 8, 256, 512));
++    b.pos[1] = 250;
++    try b.validate(2, 6, 8, 256, 512);
+     b.ids[23] = 512;
+-    try t.expectError(error.InvalidDraft, b.validate(2, 12, 4, 256, 512));
++    try t.expectError(error.InvalidDraft, b.validate(8, 3, 8, 256, 512));
+ }
+
+ test "verify every rejection location independently and never emit past EOS" {
+--- a/cuda_engine.zig
++++ b/cuda_engine.zig
+@@ -750,6 +750,8 @@
+         if (self.mtp_enabled) {
+             try mtp_mod.allocRuntime(&self);
+         } else {
++            // Reserve rollback snapshots only, without draft weights or another KV pool.
++            try mtp_mod.allocVerifier(&self);
+             // Base greedy argmax (`launchFusedLmHeadArgmax`) only needs the tiny 16 KiB partial argmax buffers.
+             const max_b: usize = @max(@as(usize, clamped_slots), mtp_mod.MAX_VERIFY_SEQS * mtp_mod.VERIFY_K);
+             self.mtp.part_vals = try self.trackAlloc(max_b * @as(usize, @intCast(mtp_mod.LM_ARGMAX_PARTS)) * 4);
+@@ -1098,7 +1100,7 @@
+         self.prefill_skip_dsa_topk = short;
+         defer self.prefill_skip_dsa_topk = false;
+         try cuda_api.check(self.cuda.cuStreamBeginCapture_v2(self.stream, 0));
+-        try self.recordBatch(@intCast(n), @intCast(k), true, true, true);
++        try self.recordBatch(@intCast(n), @intCast(k), true, true, false);
+         var graph: cuda_api.CUgraph = undefined;
+         try cuda_api.check(self.cuda.cuStreamEndCapture(self.stream, &graph));
+         defer _ = self.cuda.cuGraphDestroy(graph);
+@@ -1156,12 +1158,12 @@
+             try cuda_api.check(self.cuda.cuGraphInstantiateWithFlags(&gexec, ggraph, 0));
+             self.decode_greedy_graphs[bs - 1] = gexec;
+         }
+-        if (!self.mtp_enabled) return;
+         for (copy.widths, 1..) |k, n| {
+             self.copy_targets[n - 1][0] = try self.captureCopy(n, k, false);
+             if (self.short_decode and self.dsa_indexer_enabled)
+                 self.copy_targets[n - 1][1] = try self.captureCopy(n, k, true);
+         }
++        if (!self.mtp_enabled) return;
+         // C1 already ran the sampled draft. Capture only verification here.
+         if (self.num_slots == 8 and self.shared_mtp_cap == 4) {
+             for (2..MTP_DEPTH) |depth| {
+--- a/cuda_types.zig
++++ b/cuda_types.zig
+@@ -832,7 +832,7 @@
+     self.moe_tile_start = try self.trackAlloc(max_tiles * 4);
+     self.moe_tile_cnt = try self.trackAlloc(max_tiles * 4);
+     self.moe_num_tiles = try self.trackAlloc(4);
+-    const logits_rows = @max(ns, if (self.mtp_enabled) tp_plan.max_verify_rows else tp_plan.solo_verify_rows);
++    const logits_rows = @max(ns, tp_plan.max_verify_rows);
+     self.logits_buf = try self.trackAlloc(logits_rows * @as(usize, cfg.vocab_size) * 2);
+     self.argmax_buf = try self.trackAlloc(mb * 4);
+     if (tp.isDistributed()) {
+@@ -843,12 +843,12 @@
+         self.tp_argmax_all_vals = try self.trackAlloc(@as(usize, tp.size) * mb * 4);
+         self.tp_argmax_all_ids = try self.trackAlloc(@as(usize, tp.size) * mb * 4);
+     }
+-    self.d_temps = try self.trackAlloc(MAX_DECODE_SLOTS * 4);
+-    self.d_top_ps = try self.trackAlloc(MAX_DECODE_SLOTS * 4);
+-    self.d_min_ps = try self.trackAlloc(MAX_DECODE_SLOTS * 4);
++    self.d_temps = try self.trackAlloc(tp_plan.max_verify_rows * 4);
++    self.d_top_ps = try self.trackAlloc(tp_plan.max_verify_rows * 4);
++    self.d_min_ps = try self.trackAlloc(tp_plan.max_verify_rows * 4);
+     // Each captured draft step reads a different seed row. Normal
+     // decode and single-step sampling continue to use the first row.
+-    self.d_seeds = try self.trackAlloc(MAX_DECODE_SLOTS * @sizeOf(u64) * @import("cuda_mtp.zig").MAX_SHARED_DRAFTS);
++    self.d_seeds = try self.trackAlloc(@as(usize, @max(tp_plan.max_verify_rows, MAX_DECODE_SLOTS * @import("cuda_mtp.zig").MAX_SHARED_DRAFTS)) * @sizeOf(u64));
+     if (self.has_exl3) {
+         const max_exl3_k: usize = @max(@max(2 * dim, loc_dense_h), @max(@max(loc_shared_h, loc_mqa_h * cfg.head_dim), hidden_e));
+         const xh_elems: usize = @max(mb * max_exl3_k, mb * @as(usize, cfg.moe.num_experts_per_tok) * latent);
+--- a/tp_plan.zig
++++ b/tp_plan.zig
+@@ -332,7 +332,7 @@
+         const split_rows = if (mtp_enabled) max_verify_rows else solo_verify_rows;
+         rt += 8 * split_rows * 8192 * 4 + 4096 * 4; // split-K partials and counters
+     }
+-    const logits_rows = @max(ns, if (mtp_enabled) max_verify_rows else solo_verify_rows);
++    const logits_rows = @max(ns, if (mtp_enabled or profile.fitq2) max_verify_rows else solo_verify_rows);
+     rt += logits_rows * @as(u64, cfg.vocab_size) * 2 * (if (tp.isDistributed()) @as(u64, 3) else 1);
+     if (mtp_enabled) {
+         rt += n_gdp * (max_verify_rows * (s_bytes + conv_bytes) + 64) + max_verify_rows * @as(u64, cfg.vocab_size) * 2 + MAX_SHARED_MTP_BYTES + mb * dim * 12;
+@@ -369,6 +369,9 @@
+         // Charge an additional GiB for allocation granularity and plain decode graphs.
+         w = 81 * (@as(u64,1) << 30);
+         rt += @import("fitq.zig").scratch_bytes + (1 << 30);
++        // Unaliased recurrent snapshots, sampling rows, verifier graph budget.
++        rt += n_gdp * (max_verify_rows * (s_bytes + conv_bytes) + 64);
++        rt += max_verify_rows * (dim * 2 + 32) + (768 << 20);
+     }
+     const total = w + kv + rt + reserve_bytes;
+     return .{
+--- a/cuda_mtp.zig
++++ b/cuda_mtp.zig
+@@ -287,6 +287,27 @@
+         eng.mtp.w.moe.w2_codes = try eng.trackAlloc(E * latent * (hidden_e / 2));
+         eng.mtp.w.moe.w2_scales = try eng.trackAlloc(E * latent * (hidden_e / 32));
+     }
++}
++
++pub fn allocVerifier(eng: anytype) !void {
++    const cfg = &eng.cfg;
++    const tp = eng.tp;
++    const max_b = tp_plan.max_verify_rows;
++    const loc_gdp_qk: usize = tp.localGdpQkHeads(cfg);
++    const loc_gdp_v: usize = tp.localGdpVHeads(cfg);
++    eng.mtp.verify_base_h = try eng.trackAlloc(max_b * @as(usize, cfg.dim) * 2);
++    eng.mtp.snaps = try eng.a.alloc(GdpSnaps, eng.gdp_pools.len);
++    const q_dim: usize = loc_gdp_qk * cfg.gdp.qk_head_dim;
++    const k_dim: usize = q_dim * cfg.gdp.num_householder;
++    const v_dim: usize = loc_gdp_v * cfg.gdp.v_head_dim * cfg.gdp.num_householder;
++    const s_elems: usize = loc_gdp_qk * cfg.gdp.qk_head_dim * cfg.gdp.v_head_dim;
++    for (eng.mtp.snaps) |*sn| {
++        sn.s_snaps = try eng.trackAlloc(max_b * s_elems * 4);
++        sn.q_conv_snaps = try eng.trackAlloc(max_b * q_dim * 3 * 2);
++        sn.k_conv_snaps = try eng.trackAlloc(max_b * k_dim * 3 * 2);
++        sn.v_conv_snaps = try eng.trackAlloc(max_b * v_dim * 3 * 2);
++    }
++
+ }
+
+ pub fn allocRuntime(eng: anytype) !void {
+@@ -2038,6 +2059,9 @@
+     const short = self.short_decode and self.dsa_indexer_enabled and sharedShort(batch.pos[0..n], k - 1, self.cfg.dsa.topk);
+     const graph = self.copy_targets[n - 1][@intFromBool(short)] orelse return error.InvalidDraft;
+     try cuda_api.check(self.cuda.cuGraphLaunch(graph, self.stream));
++    // Verify with the same sampler as ordinary decode, including the temperature-zero path.
++    try types.launchSampleTopp(self, self.logits_buf, &batch.temps, &batch.top_ps,
++        &batch.min_ps, &batch.seeds, self.argmax_buf, @intCast(total));
+     var preds: [copy.rows]i32 = undefined;
+     try self.cuda.dtohAsync(std.mem.sliceAsBytes(preds[0..total]), self.argmax_buf, self.stream);
+     try self.cuda.syncStream(self.stream);
+@@ -2045,6 +2069,10 @@
+     try self.comm.confirmRoce();
+     if (self.tp.isDistributed()) try self.comm.broadcastDecision(std.mem.sliceAsBytes(preds[0..total]));
+     const out = try copy.accept(batch, preds[0..total], n, k, self.cfg.vocab_size);
++    if (!self.mtp_enabled) {
++        for (0..n) |i| try rollbackSlotSteps(self, @intCast(batch.slots[i]), i, out.len[i] - 1, k);
++        return out;
++    }
+     var ct: [copy.rows]i32 = undefined;
+     var cs: [copy.rows]i32 = undefined;
+     var cp: [copy.rows]i32 = undefined;
+--- a/scheduler.zig
++++ b/scheduler.zig
+@@ -805,7 +805,7 @@
+             self.partial_copy_credit = 0;
+             return true;
+         }
+-        if (reqs.len < 2 or reqs.len > copy.lanes or !self.ngram_enabled or !self.eng.mtp_enabled or !self.eng.mtp.w.loaded) return false;
++        if (reqs.len < 2 or reqs.len > copy.lanes or !self.ngram_enabled) return false;
+         if (self.partial_copy_credit != 0) {
+             self.partial_copy_credit -= 1;
+             return false;
+@@ -816,7 +816,7 @@
+         for (reqs) |r| {
+             if (r.partial_copy_gap == 0) return false;
+             gap = @max(gap, r.partial_copy_gap);
+-            if (r.temperature > 0 or r.no_copy or !r.wide_copy or r.pos < 1) continue;
++            if (r.no_copy or !r.wide_copy or r.pos < 1) continue;
+             const gen = r.tokens.items;
+             var tmp: [copy.rows]i32 = undefined;
+             const explicit = r.wide_prediction and r.prediction.wide(gen, tmp[0..5]) != null;
+@@ -835,12 +835,12 @@
+
+     fn copyRound(self: *Scheduler, reqs: []*ReqState) !bool {
+         const n = reqs.len;
+-        if (!self.ngram_enabled or !self.eng.mtp_enabled or !self.eng.mtp.w.loaded or n == 0 or n > copy.lanes) return false;
++        if (!self.ngram_enabled or n == 0 or n > copy.lanes) return false;
+         const k = copy.widths[n - 1];
+         var batch = copy.Batch{};
+         var cursors: [copy.lanes]?usize = @splat(null);
+         for (reqs, 0..) |r, i| {
+-            if (r.temperature > 0 or r.no_copy or !r.wide_copy or r.pos < 1 or r.outputBudget(@intCast(@min(self.eng.max_seq, self.eng.kvSlotCap(r.slot)))) < k) return false;
++            if (r.no_copy or !r.wide_copy or r.pos < 1 or r.outputBudget(@intCast(@min(self.eng.max_seq, self.eng.kvSlotCap(r.slot)))) < k) return false;
+             batch.slots[i] = @intCast(r.slot);
+             batch.pos[i] = @intCast(r.pos);
+             batch.ids[i * k] = @intCast(r.next_tok);
+@@ -853,6 +853,16 @@
+             for (dest) |id| if (id < 0 or id >= self.eng.cfg.vocab_size) return false;
+         }
+         const start = std.Io.Clock.awake.now(self.io);
++        // Preview independent per-request RNG streams. Commit draws only for emitted tokens.
++        for (reqs, 0..) |r, i| {
++            var preview = r.rng;
++            for (i * k .. (i + 1) * k) |j| {
++                batch.temps[j] = r.temperature;
++                batch.top_ps[j] = r.top_p;
++                batch.min_ps[j] = r.min_p;
++                batch.seeds[j] = preview.random().int(u64);
++            }
++        }
+         const out = try self.eng.execCopy(&batch, n, k);
+         const end = std.Io.Clock.awake.now(self.io);
+         self.mu.lockUncancelable(self.io);
+@@ -869,6 +879,9 @@
+             if (cursors[i]) |cur| {
+                 r.prediction.cursor = cur;
+                 r.prediction.previous_len = r.tokens.items.len;
++            }
++            if (r.temperature > 0) {
++                for (0..out.len[i]) |_| _ = r.rng.random().int(u64);
+             }
+             self.accepted_total += out.len[i] - 1;
+             self.deliverLocked(r, out.tokens[i * k ..][0..out.len[i]], false, end.nanoseconds);

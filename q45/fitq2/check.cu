@@ -53,6 +53,30 @@ template<int W> void test(int mode) {
     if(W==48)fitq_6x4<<<dim3(N/16,(B+3)/4),128>>>(weights,meta,sel,a8,z,N,K,B);
     fitq_output<<<dim3(N/128,B),128>>>(z,meta,sel,y,N,K,mode);
     CUDA(cudaDeviceSynchronize());
+    std::vector<bf> reference(y,y+B*N);
+    auto map=buf<int>(1+9*(256+(B+7)/8));
+    for(int split : {1,4}) {
+        if(W==28) {
+            if(split==4) continue;
+            fitq_routes<<<1,256>>>(sel,map,B);
+            fitq_m35<<<dim3(N/16,257),32>>>(weights,meta,map,a8,z,N,K,B);
+        } else if(W==40) {
+            if(split==4) fitq_s5<<<dim3(N/16,(B+7)/8),128>>>(weights,meta,nullptr,a8,z,N,K,B);
+            else fitq_m5<<<dim3(N/16,(B+7)/8),32>>>(weights,meta,nullptr,a8,z,N,K,B);
+        } else {
+            if(split==4) fitq_s6<<<dim3(N/16,(B+7)/8),128>>>(weights,meta,nullptr,a8,z,N,K,B);
+            else fitq_m6<<<dim3(N/16,(B+7)/8),32>>>(weights,meta,nullptr,a8,z,N,K,B);
+        }
+        fitq_output<<<dim3(N/128,B),128>>>(z,meta,sel,y,N,K,mode);
+        CUDA(cudaDeviceSynchronize());
+        double delta=0, magnitude=0;
+        for(int j=0;j<B*N;j++){
+            double v=float(reference[j]),d=float(y[j])-v;
+            delta+=d*d;magnitude+=v*v;
+        }
+        fprintf(stderr,"MMA W=%d mode=%d split=%d delta RMS %.6f\n",W,mode,split,sqrt(delta/magnitude));
+        if(!(sqrt(delta/magnitude)<0.001)) exit(2);
+    }
     double err=0, norm=0;
     for(int row=0;row<B;row++){
         int e=sel?ids[row]:0;
@@ -90,4 +114,51 @@ template<int W> void test(int mode) {
     fprintf(stderr,"W=%d mode=%d relative RMS = %.6f\n",W,mode,sqrt(err/norm));
     if(!(sqrt(err/norm)<0.005)) exit(1);
 }
-int main(){test<28>(1);test<28>(2);test<40>(0);test<48>(3);}
+// Non-uniform routing, remote experts, a partial tile and a full 512-token chunk.
+void routing(int rows) {
+    constexpr int N=128,K=1536,E=256;
+    auto p=buf<u32>(E*N*K/256*28);
+    auto m=buf<u32>(E*(N+(N+K)/32));
+    auto x=buf<Block>(rows*K/128);
+    auto ids=buf<int>(rows);
+    auto map=buf<int>(1+9*(E+(rows+7)/8));
+    auto z=buf<float>(rows*N), ref=buf<float>(rows*N);
+    u32 seed=30887;
+    for(int i=0;i<E*N*K/256*28;i++)p[i]=next(seed);
+    for(int i=0;i<E*(N+(N+K)/32);i++)((float*)m)[i]=1.f;
+    for(int i=0;i<rows;i++){
+        ids[i]=(i%7==0)?255:int(next(seed)%512)-256;
+        for(int j=0;j<K/128;j++){
+            Block &a=x[i*(K/128)+j];
+            for(int &v:a.q) v=next(seed);
+            a.scale=float((next(seed)&4095)+1)*0.000001f;
+        }
+    }
+    fitq_routes<<<1,256>>>(ids,map,rows);
+    fitq_35<<<dim3(N/16,rows),128>>>(p,m,ids,x,ref,N,K,rows);
+    fitq_m35<<<dim3(N/16,E+(rows+7)/8),32>>>(p,m,map,x,z,N,K,rows);
+    CUDA(cudaDeviceSynchronize());
+    double err=0,norm=0;
+    std::vector<int> seen(rows);
+    if (map[0]<0 || map[0]>E+(rows+7)/8) exit(3);
+    for(int t=0;t<map[0];t++)for(int j=0;j<8;j++){
+        int id=map[2+9*t+j];
+        if(id<0)continue;
+        if(id>=rows || ids[id]!=map[1+9*t] || ++seen[id]!=1) exit(4);
+    }
+    for(int i=0;i<rows;i++){
+        if(seen[i]!=int(ids[i]>=0))exit(5);
+        if(ids[i]<0)continue;
+        for(int j=0;j<N;j++){
+            double r=ref[i*N+j],v=z[i*N+j]-r;
+            err+=v*v;norm+=r*r;
+        }
+    }
+    fprintf(stderr,"Routed %d rows, reference delta RMS %.8f\n",rows,sqrt(err/norm));
+    if(!(sqrt(err/norm)<0.00001))exit(6);
+    for(void *v:std::vector<void*>{p,m,x,ids,map,z,ref}) CUDA(cudaFree(v));
+}
+int main(){
+    test<28>(1);test<28>(2);test<40>(0);test<48>(3);
+    routing(490);routing(5120);
+}

@@ -67,7 +67,7 @@ def wave(name, bodies, expected=None):
     first = statistics.median(r['first'] for r in rows)
     cached = int(after['prompt_tokens_cached_total'] - before['prompt_tokens_cached_total'])
     timings = {}
-    if args.suite in ('eight', 'eight-sampled-sweep'):
+    if args.suite in ('eight', 'eight-sampled-sweep', 'eight-fitq2', 'eight-long'):
         counters = ('decode_rounds_total', 'mtp_drafted_total', 'mtp_accepted_total')
         timings['speculation'] = {k: int(after[k] - before[k]) for k in counters if k in before and k in after}
     if args.suite == 'eight-prefill':
@@ -89,7 +89,7 @@ def wave(name, bodies, expected=None):
 
 
 if args.suite == 'eight-fitq2-long':
-    # Cross the 128-row expert tile, 2K DSA threshold and 4096-row prefill boundary.
+    # Cross the 512-token expert chunk, 2K DSA threshold and 4096-row prefill boundary.
     ticket = [bench.chat(bench.history(3, 4352), 16)]
     wave('cold-cross-chunk', ticket, [bench.tickets[3]])
     wave('repeat-cross-chunk', ticket, [bench.tickets[3]])

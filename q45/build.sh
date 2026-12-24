@@ -56,6 +56,7 @@ bash q45/build-sampling.sh "$dest/q45/src/kernels/cuda/mistral5_prefill.cuh" "$d
 cp "$dest/sampling.cubin" "$Z/"
 if [[ $Q45_FITQ2 == 1 ]]; then
     patch --batch --fuzz=0 -d "$Z" -p1 < q45/fitq2/engine.patch
+    patch --batch --fuzz=0 -d "$Z" -p1 < q45/fitq2/verify.patch
     cp q45/fitq2/{fitq,plan}.zig "$Z/"
     "$nvcc" -O3 -arch=sm_121a -cubin q45/fitq2/kernels.cu -o "$Z/fitq.cubin"
 fi
