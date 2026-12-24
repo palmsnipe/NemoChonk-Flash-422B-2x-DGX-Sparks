@@ -2,6 +2,8 @@
 from pathlib import Path
 import hashlib, json, os, struct, sys
 SOURCE_SHA = "97b9152b6ad1a3af80d43fbc2bc3923c4afa15f07c0d80a2ba64942b3b213f37"
+if os.environ.get("Q45_FITQ2") == "1":
+    SOURCE_SHA = "56e2150ab43c0b1490d53ac74ba1c947b80ac903656d64b4c30245b0a66440fa"
 root=Path('runtime')
 def tensors(rank):
     if rank==0:

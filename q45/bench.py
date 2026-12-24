@@ -10,7 +10,7 @@ import threading
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('source', type=Path, help='Alexbob0 v1.0 checkout')
 parser.add_argument('url', help='Server root, without /v1')
-parser.add_argument('suite', choices=['compare', 'vision-text', 'sample', 'stress', 'eight', 'eight-copy', 'eight-prefix', 'eight-mixed', 'eight-long', 'eight-drafts', 'eight-sampling', 'eight-sampled-sweep', 'eight-prefill'])
+parser.add_argument('suite', choices=['compare', 'vision-text', 'sample', 'stress', 'eight', 'eight-copy', 'eight-prefix', 'eight-mixed', 'eight-long', 'eight-drafts', 'eight-sampling', 'eight-sampled-sweep', 'eight-prefill', 'eight-fitq2', 'eight-fitq2-long'])
 parser.add_argument('--context', type=int, choices=(393216, 524288))
 parser.add_argument('--prefix-stride', type=int, choices=(6144, 7168), default=6144,
                     help='Prefill checkpoint spacing for eight-prefix')
@@ -88,7 +88,27 @@ def wave(name, bodies, expected=None):
         raise RuntimeError('Cold case unexpectedly reused a prefix')
 
 
-if args.suite == 'eight-prefill':
+if args.suite == 'eight-fitq2-long':
+    # Cross the 128-row expert tile, 2K DSA threshold and 4096-row prefill boundary.
+    ticket = [bench.chat(bench.history(3, 4352), 16)]
+    wave('cold-cross-chunk', ticket, [bench.tickets[3]])
+    wave('repeat-cross-chunk', ticket, [bench.tickets[3]])
+elif args.suite == 'eight-fitq2':
+    # Run unchanged on both servers. Decode excludes each wave's first token.
+    wave('math', [bench.chat('Give the result of 17 * 23 in digits only.', 16)], ['391'])
+    tickets = [bench.chat(bench.history(i, 256 + i * 8), 16) for i in range(8)]
+    wave('distinct', tickets, bench.tickets)
+    wave('repeat', tickets, bench.tickets)
+    for task in ('code', 'prose'):
+        for n in (1, 2, 4, 8):
+            bodies = [bench.chat(bench.job(task, i % 4, i // 4), 128) for i in range(n)]
+            wave(f'warm-{task}-{n}', [dict(body, max_tokens=4) for body in bodies])
+            for mode in ('greedy', 'sample'):
+                wave(f'{mode}-{task}-{n}', [
+                    dict(body, temperature=0.6 if mode == 'sample' else 0,
+                         top_p=0.95 if mode == 'sample' else 1.0, seed=423+i)
+                    for i, body in enumerate(bodies)])
+elif args.suite == 'eight-prefill':
     # Reproduce the two cold/replay workloads from the v1.1 comparison.
     # Distinct archives at each width prevent overlap with earlier runs.
     for rep, target in [(0, 16384), (2, 81920)]:

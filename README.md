@@ -1,5 +1,7 @@
 # NemoChonk Flash 422B on two DGX Sparks
 
+For the optional 3.5 bpw checkpoint, see the [experimental FITQ2 setup](q45/fitq2/README.md).
+
 Serve **NemoChonk-Flash-422B-A24B-Preview** through an OpenAI-compatible API on two headless NVIDIA GB10 systems. New installations use **Q45 with four fixed 1,048,576-token sessions**. The two GPUs split the FP8 KV cache, giving 4,194,304 tokens in total. Input, reasoning and output share each slot. An idle slot cannot lend space to another session.
 
 Thanks to [@Alexbob0](https://github.com/Alexbob0) for the [Q45 TensorFold engine and benchmark suite](https://github.com/Alexbob0/mistral-5-flash-nemochonk-422b-2x-spark/releases/tag/v1.0) and the [v1.1 improvements](https://github.com/Alexbob0/mistral-5-flash-nemochonk-422b-2x-spark/releases/tag/v1.1). His v1.1 release builds on our split Pixtral encoder and sharded serving work. Our eight-session profile adapts his idle cache and adaptive draft depth alongside the pixel cache, paired text snapshots and predictive edit example.

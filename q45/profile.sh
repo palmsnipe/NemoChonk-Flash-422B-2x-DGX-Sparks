@@ -4,7 +4,7 @@ source ./config.sh
     echo "Q45 requires PROFILE=max-context in local.sh" >&2; return 1;
 }
 # Pre-v0.3 sharded checkouts use an external prepared tree.
-if [[ -f runtime/q45.sha256 && ! -f runtime/ENGINE && ! -d engine/q45 ]]; then
+if [[ $Q45_FITQ2 == 0 && -f runtime/q45.sha256 && ! -f runtime/ENGINE && ! -d engine/q45 ]]; then
     Q45_ROOT=${Q45_ROOT:-"$HOME/mistral-5-flash-nemochonk-422b-2x-spark"}
 fi
 Q45_ROOT=${Q45_ROOT:-"$PWD/engine/q45"}
@@ -29,6 +29,10 @@ if [[ $Q45_DYNAMIC == 1 ]]; then SHARED_MTP_DEPTH=4; fi
 export Q45_PERSIST Q45_IDLE Q45_DYNAMIC
 Q45_CACHE_MIB=${Q45_CACHE_MIB:-2048}
 Q45_CHUNK=${Q45_CHUNK:-6144}
+if [[ $Q45_FITQ2 == 1 ]]; then
+    [[ "$Q45_ROOT" == "$PWD/engine/q45" && $Q45_PERSIST:$Q45_IDLE:$Q45_DYNAMIC == 0:0:0 ]] || return 1
+    return 0
+fi
 [[ "$Q45_ROOT" =~ ^/[a-zA-Z0-9_./-]+$ && $Q45_CACHE_MIB =~ ^(1024|1536|2048|2560|3072|4096)$ && $Q45_CHUNK =~ ^(6144|7168|8192|12256)$ ]] || {
     echo 'Invalid Q45 input directory, projection cache or prefill chunk' >&2; return 1;
 }

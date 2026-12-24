@@ -11,7 +11,12 @@ test ! -e '$PWD' || test -f '$PWD/.nemochonk-sharded-q45'
 if docker inspect nemo-sharded-q45-rank1 >/dev/null 2>&1; then
     test \"\$(docker inspect -f '{{index .Config.Labels \"nemochonk.recipe\"}}' nemo-sharded-q45-rank1)\" != '$PWD'
 fi"
-if [[ ${1:-} == preflight ]]; then exit 0; fi
+if [[ ${1:-} == preflight ]]; then
+    if [[ $Q45_FITQ2 == 1 ]]; then
+        remote "mkdir -p '$PWD/logs'; touch '$PWD/.nemochonk-sharded-q45'"
+    fi
+    exit 0
+fi
 if [[ $(docker inspect -f '{{index .Config.Labels "nemochonk.recipe"}}' nemo-sharded-q45-rank0 2>/dev/null || :) == "$PWD" ]]; then
     echo 'Stop this Q45 deployment before syncing.' >&2; exit 1
 fi
@@ -24,6 +29,21 @@ if [[ -z $other ]]; then
 fi
 [[ $image == "$other" ]] || { echo "Different image on worker. Use a separate IMAGE tag." >&2; exit 1; }
 sha256sum -c runtime/q45.sha256
+if [[ $Q45_FITQ2 == 1 ]]; then
+    [[ $(<runtime/FORMAT) == fitq2 ]]
+    remote "mkdir -p '$PWD/logs' '$PWD/runtime'"
+    # The worker received its own weight set directly from pack.py.
+    rsync -aR config.sh local.sh memguard.sh q45/{rank,serve,profile}.sh \
+        runtime/{server,plan,AllOpt.cubin,FORMAT,q45.sha256,pixtral,pixtral1.bin,pixtral1.sha256} "$WORKER:$PWD/"
+    (cd engine/q45/manifests/native0 && sha256sum -c weights.sha256)
+    sha256sum engine/q45/manifests/native0/weights.sha256 >runtime/assets0.sha256
+    remote "cd '$PWD'
+    sha256sum -c runtime/q45.sha256
+    sha256sum -c runtime/pixtral1.sha256
+    (cd engine/q45/manifests/native1 && sha256sum -c weights.sha256)
+    sha256sum engine/q45/manifests/native1/weights.sha256 > runtime/assets1.sha256"
+    exit 0
+fi
 remote "mkdir -p '$PWD/logs' '$HF_REPO'; touch '$PWD/.nemochonk-sharded-q45'"
 python3 tools/snapshot-files.py "$HF_REPO" >build/files.txt
 rsync -a --partial-dir=.rsync-partial --ignore-existing --files-from=build/files.txt "$HF_REPO/" "$WORKER:$HF_REPO/"

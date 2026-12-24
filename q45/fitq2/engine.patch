@@ -1,0 +1,255 @@
+--- a/expert_scan.zig
++++ b/expert_scan.zig
+@@ -53,8 +53,8 @@
+             .suh => &.{x},
+             .svh => &.{y},
+             .mul1 => &.{},
+-            .weight => &.{ y, x / 2 },
+-            .weight_scale => &.{ y, x / 32 },
++            .weight => &.{ @import("fitq.zig").streamBytes(y, x, 28) },
++            .weight_scale => &.{ @import("fitq.zig").metaBytes(y, x) },
+         };
+         if (entry != .object) return error.BadExpertHeader;
+         const ty = entry.object.get("dtype") orelse return error.BadExpertHeader;
+@@ -162,6 +162,7 @@
+         const group = seen[i * count ..][0..count];
+         const ex1 = try group[0][0].complete();
+         const ex2 = try group[0][1].complete();
++        if (ex1 or ex2) return error.UnexpectedExpertFormat;
+         for (group) |p| if (try p[0].complete() != ex1 or try p[1].complete() != ex2) return error.MixedExpertFormat;
+         if ((!ex1 and bits[i] != 0) or (!ex2 and w2_declared[i])) return error.BadExpertK;
+         const k: u8 = if (!ex1) 0 else if (bits[i] == 0) 3 else bits[i];
+--- a/cuda_mtp.zig
++++ b/cuda_mtp.zig
+@@ -381,7 +381,7 @@
+ pub fn launchFusedLmHeadArgmax(eng: anytype, x_ptr: CUdeviceptr, out_ids_ptr: CUdeviceptr, B: i32) !void {
+     const dim: i32 = @intCast(eng.cfg.dim);
+     const loc_vocab: i32 = @intCast(eng.tp.localVocab(&eng.cfg));
+-    if (eng.lm_head.kind == .exl3 or eng.lm_head.kind == .mxfp8) {
++    if (eng.lm_head.fq_words != 0 or eng.lm_head.kind == .exl3 or eng.lm_head.kind == .mxfp8) {
+         if (!eng.tp.isDistributed()) {
+             try types.gemmFp8(eng, eng.lm_head, x_ptr, eng.logits_buf, B, loc_vocab, dim);
+             var pl = eng.logits_buf;
+--- a/cuda_engine.zig
++++ b/cuda_engine.zig
+@@ -453,7 +453,8 @@
+         const eight = num_slots == 8 and shard == 1 and stage == 1 and shared_kv == 0 and
+             (max_seq == 393216 or max_seq == 524288);
+         if ((tp.size != 2 or comm.backend != .nccl or !dsa_indexer_enabled or
+-            !mtp_dsa_indexer_enabled or !mtp_enabled or !opts.check_memory_budget or
++            mtp_enabled or !opts.check_memory_budget or !eight or max_seq != 524288 or
++            group_kv != 1 or idle_cache != 0 or has_exl3 or
+             max_seq > cfg.max_position_embeddings or (num_slots != 4 and !eight) or cfg.countKind(.sparse_mqa) != 12))
+             return error.UnsupportedShardProfile;
+         const rebalance = try envChoice("TF_M5_REBALANCE", 0);
+@@ -474,13 +475,14 @@
+         };
+         try options.validate(exl3_prefill_mode, tp.size, comm.backend == .nccl, profile_prefill == 1);
+         if (shared_kv != 0 and options.tile != 64) return error.BadDsaTile;
+-        if (options.overlap != 0 and std.c.getenv("TF_M5_HESSIAN_DIR") != null) return error.BadOverlapConfig;
++        if (options.overlap != 0 or options.cache != 0 or chunk != 4096 or rebalance != 0 or
++            exl3_prefill_mode != 0 or std.c.getenv("TF_M5_HESSIAN_DIR") != null) return error.BadFitqProfile;
+
+         // Read cubin on CPU BEFORE peer handshake so both ranks verify identical cubin + P5 options before GPU alloc!
+         const cubin = try std.Io.Dir.cwd().readFileAlloc(io, cubin_path, a, .limited(16 << 20));
+         defer a.free(cubin);
+         // Reject different sampler builds before either rank captures its graphs.
+-        const cubin_hash_lo = std.hash.Wyhash.hash(std.hash.Wyhash.hash(0x51353801, cubin), @embedFile("sampling.cubin"));
++        const cubin_hash_lo = std.hash.Wyhash.hash(std.hash.Wyhash.hash(std.hash.Wyhash.hash(0, @embedFile("fitq.cubin")), cubin), @embedFile("sampling.cubin"));
+
+         const effective_fp8 = ar_fp8 != 0 and comm.supportsP2p();
+         const startup = try envChoice("TF_M5_VALIDATE_STARTUP", 0);
+@@ -528,6 +530,7 @@
+                 opts.host_ram_bytes,
+                 opts.ram_reserve_bytes,
+                 .{
++                    .fitq2 = true,
+                     .fp8_reduce = effective_fp8,
+                     .idle_cache = idle_cache != 0,
+                     .kv_shard = shard != 0,
+@@ -652,8 +655,8 @@
+                     l.moe.w1_suh = try self.trackAlloc(E * latent * 2);
+                     l.moe.w1_svh = try self.trackAlloc(E * hidden_e * 2);
+                 } else {
+-                    l.moe.w1_codes = try self.trackAlloc(E * hidden_e * (latent / 2));
+-                    l.moe.w1_scales = try self.trackAlloc(E * hidden_e * (latent / 32));
++                    l.moe.w1_codes = try self.trackAlloc(E * @import("fitq.zig").streamBytes(hidden_e, latent, 28));
++                    l.moe.w1_scales = try self.trackAlloc(E * @import("fitq.zig").metaBytes(hidden_e, latent));
+                 }
+                 if (scan.layer_w2_exl3[li]) {
+                     l.moe.w2_is_exl3 = true;
+@@ -662,8 +665,8 @@
+                     l.moe.w2_suh = try self.trackAlloc(E * hidden_e * 2);
+                     l.moe.w2_svh = try self.trackAlloc(E * latent * 2);
+                 } else {
+-                    l.moe.w2_codes = try self.trackAlloc(E * latent * (hidden_e / 2));
+-                    l.moe.w2_scales = try self.trackAlloc(E * latent * (hidden_e / 32));
++                    l.moe.w2_codes = try self.trackAlloc(E * @import("fitq.zig").streamBytes(latent, hidden_e, 28));
++                    l.moe.w2_scales = try self.trackAlloc(E * @import("fitq.zig").metaBytes(latent, hidden_e));
+                 }
+             }
+         }
+@@ -728,6 +731,7 @@
+                 self.draft_lm_rows, MTP_DEPTH, NGRAM_VERIFY_K,
+             });
+         }
++        self.k.fitq.scratch = try self.trackAlloc(@import("fitq.zig").scratch_bytes);
+         try types.allocRuntimeBuffers(&self);
+         if (self.tp.rank == 0) {
+             if (std.c.getenv("TF_M5_HESSIAN_DIR")) |hdir_ptr| {
+@@ -992,6 +996,7 @@
+         self.a.free(self.mqa_pools);
+         if (self.stream != null) _ = self.cuda.cuStreamDestroy_v2(self.stream);
+         for (self.allocs.items) |ptr| self.cuda.free(ptr);
++        _ = self.cuda.cuModuleUnload(self.k.fitq.mod);
+         _ = self.cuda.cuModuleUnload(self.k.sampler_mod);
+         self.allocs.deinit(self.a);
+         self.a.free(self.layers);
+@@ -1386,7 +1391,7 @@
+     }
+
+     pub fn resolveTarget(self: *Engine, name: []const u8) ?types.Target {
+-        if (std.mem.eql(u8, name, "tok_embeddings.weight")) return .{ .alloc_into = .{ .ptr = &self.tok_embeddings, .rule = .row_slice } };
++        if (std.mem.eql(u8, name, "tok_embeddings.weight")) return .{ .alloc_into = .{ .ptr = &self.tok_embeddings, .rule = .replicated } };
+         if (std.mem.eql(u8, name, "tok_embeddings.weight_scale")) return .{ .alloc_into = .{ .ptr = &self.embed_mxfp8_scale, .rule = .row_slice } };
+         if (self.resolveSlicedExl3Target(&self.embed_exl3, "tok_embeddings.slice.", name)) |t| return t;
+         if (std.mem.eql(u8, name, "wide_residual_readout.read_logit")) return .{ .alloc_into = .{ .ptr = &self.readout_logit } };
+--- a/cuda_types.zig
++++ b/cuda_types.zig
+@@ -7,6 +7,7 @@
+ const cublas_mod = @import("cuda_cublas.zig");
+ const tp_plan = @import("tp_plan.zig");
+ const Cuda = cuda_api.Cuda;
++const fitq2 = @import("fitq.zig");
+ const CUdeviceptr = cuda_api.CUdeviceptr;
+ const CUfunction = cuda_api.CUfunction;
+
+@@ -22,6 +23,9 @@
+ };
+
+ pub const Fp8Linear = struct {
++    fq_words: u8 = 0,
++    fq_n: usize = 0,
++    fq_k: usize = 0,
+     kind: LinearKind = .none,
+     w: CUdeviceptr = 0,
+     scale: CUdeviceptr = 0,
+@@ -45,6 +49,7 @@
+ pub const Kernels = struct {
+     mod: cuda_api.CUmodule,
+     sampler_mod: cuda_api.CUmodule,
++    fitq: fitq2.Module,
+     propose8: CUfunction,
+     verify8: CUfunction,
+     embed_init_batch: CUfunction,
+@@ -248,6 +253,7 @@
+         return .{
+             .mod = mod,
+             .sampler_mod = sampler,
++            .fitq = try fitq2.Module.load(c),
+             .propose8 = try c.getFn(sampler, "q45_propose"),
+             .verify8 = try c.getFn(sampler, "q45_verify"),
+             .embed_init_batch = try c.getFn(mod, "tf_ml5_embed_init_batch"),
+@@ -651,8 +657,8 @@
+             if (std.mem.eql(u8, esub, "w1.svh")) return .{ .checked_copy = .{ .dst = l.moe.w1_svh + e * hidden_e * 2, .expected_bytes = hidden_e * 2, .expected_dtype = "F16", .counter = &l.moe.w1_svh_count } };
+             if (std.mem.eql(u8, esub, "w1.mul1")) return .{ .exl3_w2_mul1 = &l.moe.w1_mul1_count };
+         } else {
+-            if (std.mem.eql(u8, esub, "w1.weight")) return .{ .copy_at = l.moe.w1_codes + e * hidden_e * (latent / 2) };
+-            if (std.mem.eql(u8, esub, "w1.weight_scale")) return .{ .copy_at = l.moe.w1_scales + e * hidden_e * (latent / 32) };
++            if (std.mem.eql(u8, esub, "w1.weight")) return .{ .copy_at = l.moe.w1_codes + e * fitq2.streamBytes(hidden_e, latent, 28) };
++            if (std.mem.eql(u8, esub, "w1.weight_scale")) return .{ .copy_at = l.moe.w1_scales + e * fitq2.metaBytes(hidden_e, latent) };
+         }
+         if (l.moe.w2_is_exl3) {
+             const w2_trellis_bytes: usize = (hidden_e / 16) * (latent / 16) * (3 * 16) * 2;
+@@ -662,8 +668,8 @@
+             if (std.mem.eql(u8, esub, "w2.mul1")) return .{ .exl3_w2_mul1 = &l.moe.w2_mul1_count };
+             return null;
+         } else {
+-            if (std.mem.eql(u8, esub, "w2.weight")) return .{ .copy_at = l.moe.w2_codes + e * latent * (hidden_e / 2) };
+-            if (std.mem.eql(u8, esub, "w2.weight_scale")) return .{ .copy_at = l.moe.w2_scales + e * latent * (hidden_e / 32) };
++            if (std.mem.eql(u8, esub, "w2.weight")) return .{ .copy_at = l.moe.w2_codes + e * fitq2.streamBytes(latent, hidden_e, 28) };
++            if (std.mem.eql(u8, esub, "w2.weight_scale")) return .{ .copy_at = l.moe.w2_scales + e * fitq2.metaBytes(latent, hidden_e) };
+             return null;
+         }
+     }
+@@ -944,10 +950,13 @@
+     defer parsed.deinit();
+     if (parsed.value != .object) return error.BadManifestJson;
+     const root_obj = parsed.value.object;
++    const schema = root_obj.get("schema") orelse return error.BadFitqSchema;
++    if (schema != .string or !std.mem.eql(u8, schema.string, "q45.fitq2.v1")) return error.BadFitqSchema;
+     const wm_val = root_obj.get("weight_map") orelse return error.MissingWeightMap;
+     if (wm_val != .object) return error.BadWeightMap;
+     const wm = wm_val.object;
+
++    if (wm.count() != 38220) return error.BadFitqCount;
+     var res = ManifestScan{
+         .index_hash = expert_scan.digest(idx_text),
+         .index_path = index_path,
+@@ -1189,7 +1198,7 @@
+             const mapped = wm.get(name) orelse continue;
+             if (mapped != .string or !std.mem.eql(u8, mapped.string, shard_name)) continue;
+
+-            const dest = eng.resolveTarget(name) orelse continue;
++            const dest = eng.resolveTarget(name) orelse { std.debug.print("Unknown FITQ key {s}\n", .{name}); return error.BadFitqKey; };
+
+             const obj = entry.value_ptr.object;
+             const offs = obj.get("data_offsets").?.array.items;
+@@ -1251,6 +1260,18 @@
+                     ct.counter.* += 1;
+                 },
+                 .quant_fp8 => |ft| {
++                    if (std.mem.eql(u8, dtype_str, "U8")) {
++                        const head = std.mem.eql(u8, name, "output.weight");
++                        const words: u8 = if (head or std.mem.endsWith(u8, name, ".indexer.wq_b.weight")) 48 else 40;
++                        const n = try fitq2.rowCount(nbytes, words);
++                        const k = try fitq2.columns(n, nbytes, words);
++                        if (rank_n != 1 or n == 0 or n > 131072 or k == 0 or k > 11264 or n%128 != 0 or k%128 != 0 or
++                            fitq2.streamBytes(n, k, words)+fitq2.metaBytes(n, k) != nbytes) return error.BadFitqSize;
++                        const buf = try eng.trackAlloc(nbytes);
++                        try eng.cuda.htod(buf, stage[0..nbytes]);
++                        ft.ptr.* = .{ .w = buf, .scale = buf + fitq2.streamBytes(n,k,words), .fq_words = words, .fq_n = n, .fq_k = k };
++                        continue;
++                    }
+                     const sliced = try tp_plan.sliceTensorBytes(
+                         eng.a,
+                         &slice_scratch,
+@@ -1908,6 +1929,7 @@
+ }
+
+ fn gemmFp8Opt(eng: anytype, lin: Fp8Linear, x: CUdeviceptr, y: CUdeviceptr, B: i32, N: i32, K: i32, reuse_x: bool) !void {
++    if (lin.fq_words != 0) return fitq2.linear(eng, lin, x, y, B, N, K);
+     if (lin.kind == .exl3) {
+         if (lin.n_slices <= 1) {
+             return launchExl3Mat(eng, lin.trellis, lin.suh, lin.svh, lin.k_bits, x, y, B, N, K, N, false, reuse_x, false);
+@@ -2494,6 +2516,7 @@
+         try self.cuda.launchOn(self.stream, self.k.tp_remap_experts, .{ @intCast(@divTrunc(pn + 255, 256)), 1, 1 }, .{ 256, 1, 1 }, 0, &rargs);
+     }
+     try gemmFp8(self, m.down_proj, self.shortcut_buf, self.latent_in, B, latent, dim);
++    if (m.down_proj.fq_words != 0) return fitq2.experts(self, m, latent_out_ptr, B, hidden_e);
+     if (self.w1_hessians != 0 and B >= 8 and self.cur_moe_idx >= 0) {
+         const h_stride: usize = @as(usize, @intCast(latent)) * @as(usize, @intCast(latent)) * 4;
+         var px = self.latent_in;
+--- a/tp_plan.zig
++++ b/tp_plan.zig
+@@ -185,6 +185,7 @@
+ }
+
+ pub const WeightProfile = struct {
++    fitq2: bool = false,
+     idle_cache: bool = false,
+     fp8_reduce: bool = false,
+     prefill_stage: bool = false,
+@@ -363,6 +364,12 @@
+         const route_k = @max(cols, latent * cfg.moe.num_experts_per_tok);
+         rt += 128 * 1024 * 1024 + mb * (3 * route_k + 4);
+     }
++    if (profile.fitq2) {
++        // Both TP2 maps contain 80.710 GiB or less, before slicing exact tensors.
++        // Charge an additional GiB for allocation granularity and plain decode graphs.
++        w = 81 * (@as(u64,1) << 30);
++        rt += @import("fitq.zig").scratch_bytes + (1 << 30);
++    }
+     const total = w + kv + rt + reserve_bytes;
+     return .{
+         .weight_bytes = w,

@@ -27,6 +27,15 @@ if [[ ${Q45_PERSIST:-0} == 1 ]]; then
     umask 077
     export TF_M5_SESSION_DIR=/sessions TF_M5_SESSION_MAX_GIB=8 TF_M5_NVME_ASYNC=1
 fi
+extra=()
+if [[ ${Q45_FITQ2:-0} == 1 ]]; then
+    # Native FITQ2 A8 stream kernels, no EXL3 projections or speculative weights.
+    export TF_M5_B1_CACHE=0 TF_M5_REBALANCE=0 TF_M5_EXL3_PREFILL=0
+    export TF_M5_MOE_PREFILL=0 TF_M5_MOE_MXFP8=0 TF_M5_EXPERT_PIPELINE=0
+    export TF_M5_B1_UNROT=0 TF_M5_B1_FUSED_ACT=0 TF_M5_B1_FUSED_AMAX=0 TF_M5_B1_AUTOTUNE=0
+    export TF_M5_SHORTCUT_OVERLAP=0 TF_M5_SHARED_MTP_DEPTH=0 TF_M5_FUSED_ROLLBACK=0
+    extra+=(--no-mtp)
+fi
 exec /runtime/server "$MODEL" /runtime/AllOpt.cubin "$PORT" "$CONTEXT" "$PARALLEL" \
     --tp 2 --rank "$RANK" --peer "$PEER" --tp-backend nccl \
-    --manifest "$MODEL/manifest.json" --ram-budget-gib "$BUDGET"
+    --manifest "$MODEL/manifest.json" --ram-budget-gib "$BUDGET" "${extra[@]}"

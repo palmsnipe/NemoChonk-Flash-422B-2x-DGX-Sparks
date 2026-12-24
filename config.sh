@@ -6,6 +6,9 @@ API_HOST=127.0.0.1
 GID_INDEX=3
 [[ -r ./local.sh ]] || { echo 'Copy local.sh.example to local.sh and configure your cluster first.' >&2; exit 1; }
 source ./local.sh
+Q45_FITQ2=${Q45_FITQ2:-0}
+[[ $Q45_FITQ2 =~ ^[01]$ ]] || return 1
+export Q45_FITQ2
 # Never overwrite a previously prepared engine with the other ABI.
 # A P25 checkout can point its control commands at a separate, prepared
 # Q45 checkout on the head. ENGINE=p25 still selects its own runtime.
@@ -87,9 +90,13 @@ if [[ $ENGINE == q45 ]]; then
     case "${Q45_SLOTS:-4}:${Q45_CONTEXT:-1048576}" in
         4:1048576) ;;
         8:393216|8:524288)
+            if [[ $Q45_FITQ2 == 1 ]]; then
+                [[ ${Q45_VISION:-0} == 1 && $Q45_CONTEXT == 524288 && $PROJECTION_CACHE_MIB == 0 && $PREFILL_CHUNK == 4096 ]] || return 1
+            else
             [[ ${Q45_VISION:-0} == 1 && $PROJECTION_CACHE_MIB == 2048 && ( $PREFILL_CHUNK == 6144 || $PREFILL_CHUNK == 7168 ) ]] || {
                 echo "Eight slots require vision, 2048 MiB projections and 6144 or 7168 prefill." >&2; return 1;
             }
+            fi
             PARALLEL=8
             CONTEXT=$Q45_CONTEXT
             ;;
@@ -100,7 +107,11 @@ elif [[ "${PROFILE:-}" == performance ]]; then
 else
     PROJECTION_CACHE_MIB=${PROJECTION_CACHE_MIB-1024}
 fi
+if [[ $Q45_FITQ2 == 1 ]]; then
+    [[ $ENGINE == q45 && $PARALLEL == 8 && $CONTEXT == 524288 && -z ${Q45_DEPLOYMENT:-} ]] || return 1
+fi
 case "$PROJECTION_CACHE_MIB" in
+    0) [[ $Q45_FITQ2 == 1 ]] || return 1 ;;
     1024|1536|2048) ;;
     2560|3072|4096) [[ $ENGINE == q45 ]] || return 1 ;;
     6144) [[ "$KV_SHARD:$CONTEXT" == 1:524288 ]] || { echo '6 GiB requires the sharded 512K profile.' >&2; return 1; } ;;

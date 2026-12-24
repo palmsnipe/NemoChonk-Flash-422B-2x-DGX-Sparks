@@ -12,6 +12,16 @@ if [[ $(docker inspect -f '{{index .Config.Labels "nemochonk.recipe"}}' nemo-sha
     echo 'Stop this deployment before building.' >&2; exit 1
 fi
 mkdir -p build runtime logs engine
+if [[ $Q45_FITQ2 == 1 ]]; then
+    if [[ -e runtime/ENGINE || -e engine/q45/.git || ( -e runtime/q45.sha256 && ! -f runtime/FORMAT ) ]]; then
+        echo "Use a separate checkout for FITQ2. Existing Q45 artifacts found." >&2
+        exit 1
+    fi
+    Q45_ROOT="$PWD/engine/fitq-source"
+elif [[ -e runtime/FORMAT ]]; then
+    echo "Build the original Q45 engine in a separate checkout." >&2
+    exit 1
+fi
 if [[ ! -e $Q45_ROOT ]]; then
     temp=$(mktemp -d "$PWD/engine/source.XXXXXXXX")
     git init -q "$temp"
@@ -44,6 +54,11 @@ patch --batch --fuzz=0 -d "$Z" -p1 < q45/adaptive.patch
 "$nvcc" -V | grep -F 'V13.0.88' || { echo 'Set NVCC to the CUDA 13.0.88 compiler' >&2; exit 1; }
 bash q45/build-sampling.sh "$dest/q45/src/kernels/cuda/mistral5_prefill.cuh" "$dest"
 cp "$dest/sampling.cubin" "$Z/"
+if [[ $Q45_FITQ2 == 1 ]]; then
+    patch --batch --fuzz=0 -d "$Z" -p1 < q45/fitq2/engine.patch
+    cp q45/fitq2/{fitq,plan}.zig "$Z/"
+    "$nvcc" -O3 -arch=sm_121a -cubin q45/fitq2/kernels.cu -o "$Z/fitq.cubin"
+fi
 # Alexbob0 v1.0 q45/rebuild.sh settings, with upstream executable-section verification.
 (
     cd "$dest"
@@ -66,6 +81,11 @@ docker run --rm --network none --user "$(id -u):$(id -g)" --memory 1536m --memor
     --entrypoint /bin/bash -v "$dest:/src" -w /src -v "$PWD/q45/compile.sh:/compile.sh:ro" "$IMAGE" /compile.sh
 install -m 755 "$dest"/{server,plan} runtime/
 install -m 644 "$dest/AllOpt.cubin" runtime/
+if [[ $Q45_FITQ2 == 1 ]]; then
+    printf 'fitq2\n' >runtime/FORMAT
+    sha256sum runtime/{server,plan,AllOpt.cubin,pixtral,FORMAT} >runtime/q45.sha256
+    exit 0
+fi
 cp "$Q45_ROOT/tools/checkpoint.json" runtime/
 printf 'q45\n' >runtime/ENGINE
 sha256sum runtime/{server,plan,AllOpt.cubin,checkpoint.json,ENGINE} >runtime/q45.sha256
