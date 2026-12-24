@@ -27,13 +27,22 @@ if [[ ! $Q45_IDLE =~ ^[01]$ || ! $Q45_DYNAMIC =~ ^[01]$ ||
 fi
 if [[ $Q45_DYNAMIC == 1 ]]; then SHARED_MTP_DEPTH=4; fi
 export Q45_PERSIST Q45_IDLE Q45_DYNAMIC
-# Experimental Q45 replay options. Bit 0 partitions selection, bit 1 resizes score grids.
-Q45_LONG_MODE=${Q45_LONG_MODE:-0}
-if [[ ! $Q45_LONG_MODE =~ ^[0-3]$ || ( $Q45_LONG_MODE != 0 && ( $PARALLEL != 8 || $CONTEXT != 524288 ) ) ]]; then
-    echo "Q45_LONG_MODE requires 0..3 and eight 512K slots when enabled" >&2
-    return 1
+# The deployment owns its slot geometry. A forwarding checkout must not
+# export its own default into the target launcher.
+if [[ -z ${Q45_DEPLOYMENT:-} ]]; then
+    # Bit 0 partitions Top-K. Bit 1 resizes CUDA score grids and stays opt-in.
+    if [[ $PARALLEL == 8 && $CONTEXT == 524288 ]]; then
+        Q45_LONG_MODE=${Q45_LONG_MODE:-1}
+    else
+        Q45_LONG_MODE=${Q45_LONG_MODE:-0}
+        if [[ $Q45_LONG_MODE != 0 ]]; then
+            echo "Long-context optimizations require eight 512K slots" >&2
+            return 1
+        fi
+    fi
+    [[ $Q45_LONG_MODE =~ ^[0-3]$ ]] || { echo "Q45_LONG_MODE must be 0..3" >&2; return 1; }
+    export Q45_LONG_MODE
 fi
-export Q45_LONG_MODE
 Q45_CACHE_MIB=${Q45_CACHE_MIB:-2048}
 Q45_CHUNK=${Q45_CHUNK:-6144}
 [[ "$Q45_ROOT" =~ ^/[a-zA-Z0-9_./-]+$ && $Q45_CACHE_MIB =~ ^(1024|1536|2048|2560|3072|4096)$ && $Q45_CHUNK =~ ^(6144|7168|8192|12256)$ ]] || {

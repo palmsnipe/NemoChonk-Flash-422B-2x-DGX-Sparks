@@ -1,6 +1,6 @@
-# Experimental Q45 long-context decode
+# Q45 long-context decode
 
-This experiment targets sparse attention during CUDA graph replay. It leaves
+Parallel Top-K targets sparse attention during CUDA graph replay. It leaves
 prefill, the weights, the vision encoder and the speculative acceptance policy
 unchanged. It uses the pinned Q45 source and two ideas from TensorFold
 ([parallel selection](https://github.com/ashhart/TensorFold/issues/11642)
@@ -12,19 +12,22 @@ The implementation is specific to Q45.
 
 ## Configuration
 
-Use the [eight-slot setup](../README.md#eight-slot-tuning) with vision, then
-set `Q45_LONG_MODE` in `local.sh` on the head before preparing a fresh build.
-Keep the same settings on both nodes. The new module is embedded in the server.
-Changing modes requires a restart and invalidates incompatible saved state.
+In v0.8.0 the [eight-slot 512K setup](../README.md#eight-slot-tuning) with vision
+defaults to mode 1. All other profiles use mode 0 and reject nonzero modes.
+CUDA grid resizing stays off unless explicitly selected. To override the
+default, set `Q45_LONG_MODE` in `local.sh` on both nodes. Rebuild and sync
+once when upgrading from v0.7.0. After that, changing modes requires a
+restart and invalidates incompatible saved state. Check `[long] mode=1`
+in both rank logs to confirm that only parallel selection is active.
 
 | Mode | Selection | FP8 score grid |
 | --- | --- | --- |
-| 0 (default) | Original Q17 | Original |
-| 1 | Partitioned | Original |
+| 0 | Original Q17 | Original |
+| 1 (default for 8 × 512K) | Partitioned | Original |
 | 2 | Original Q17 | Bounded |
 | 3 | Partitioned | Bounded |
 
-The experimental modes require eight 524,288-token slots (4,194,304 total
+Modes 1–3 require eight 524,288-token slots (4,194,304 total
 KV positions) and a 64-row score tile. The test used 2,048 MiB of projection
 cache per Spark, 7,168-token prefill chunks, dynamic draft depth, idle-cache
 handling and vision. The planner adds a 32 MiB allowance per Spark for the
@@ -91,7 +94,7 @@ any output hashes differ. Use `--quick-control` with `eight-context` to rerun
 only the 4K group. These are generation tests, not an evaluation of code
 quality. The ticket and passage tasks check exact answers independently.
 
-## Measurements on two GB10s
+## Earlier combined-mode measurements on two GB10s
 
 [All 18 matched waves](results.csv) compare stable v0.7.0 at `8da8c60`
 with mode 3. Each cell below shows stable → experimental aggregate decode
@@ -141,7 +144,6 @@ vision validation, `repeat-base` is the first retest after restoring stable,
 and `control-base` follows stable vision validation.
 
 The three stable eight-client 4K rates ranged from 122.88 to 128.76 tok/s.
-The two experimental runs reached 128.67 and 134.31 tok/s. Given this
-variation, the 64K regression and the limited number of long-context trials,
-keep mode 0 as the default. Before considering promotion, isolate modes
-1 and 2 on repeated 64K and 128K workloads with matched outputs.
+The two experimental runs reached 128.67 and 134.31 tok/s. Follow-up
+[isolated tests](ablation/README.md) and [longer matched trials](extended/README.md)
+supported enabling mode 1 for eight 512K slots. Grid resizing remains opt-in.

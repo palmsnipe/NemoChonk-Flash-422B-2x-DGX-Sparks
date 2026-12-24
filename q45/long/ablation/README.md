@@ -47,8 +47,8 @@ All 63 copy responses per mode matched their requested passages and the
 fresh stable output hashes. At eight clients, stable, Top-K, grid and both
 reached 155.86, 159.70, 159.29 and 161.24 tok/s. At two clients the combined
 mode fell to 169.01 from 182.73 tok/s. Top-K alone stayed close to stable
-on the copy test at one, two and four clients. Keep both switches opt-in.
-For 64K coding, mode 1 is the best candidate for a longer trial.
+on the copy test at one, two and four clients. The [extended trial](../extended/README.md)
+tested mode 1 at 64K and 128K before its promotion in v0.8.0.
 
 Both ranks logged the requested mode and 2,048 MiB projection cache at
 each experimental start. The lowest available memory sampled at roughly

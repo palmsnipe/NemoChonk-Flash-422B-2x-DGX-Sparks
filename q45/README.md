@@ -109,6 +109,8 @@ using these features. Never mix ranks from different builds.
 
 ## Eight-slot tuning
 
+With v0.8.0, eight 524,288-token slots default to parallel Top-K and the original CUDA score grid. The switch applies independently of the idle banks, draft depth and chunk size. See [selector modes](long/README.md#configuration) and [long-context results](long/extended/README.md).
+
 These experimental options adapt [@Alexbob0’s v1.1 scheduler](https://github.com/Alexbob0/mistral-5-flash-nemochonk-422b-2x-spark/tree/2331872a8f05f3af0e312a3f9e3917907e7df13e/recipe) to the eight-slot engine. Rebuild and sync both ranks before use. Start from the eight-slot configuration with vision enabled and 2,048 MiB of projections. For a single launch on an idle cluster, run this on the head.
 
 ```bash

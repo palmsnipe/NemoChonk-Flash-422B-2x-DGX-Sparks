@@ -10,7 +10,7 @@ Thanks to [@Alexbob0](https://github.com/Alexbob0) for the [Q45 TensorFold engin
 
 **Experimental eight-slot profiles** · [384K and 512K setup, tradeoffs and measurements](benchmarks/q45-eight/README.md) · [Eight-stream speculative decoding](benchmarks/q45-eight/wide-mtp.md)
 
-[Experimental long-context decode and matched benchmarks](q45/long/README.md)
+[Parallel Top-K](q45/long/README.md) · [64K and 128K benchmarks](q45/long/extended/README.md)
 
 ## Performance on two DGX Sparks
 
@@ -27,6 +27,23 @@ The largest simultaneous test used four 270,382-token prompts with a common pref
 [Methods, correctness and other workloads](benchmarks/q45-sharded/README.md) · [135 measured batches](benchmarks/q45-sharded/waves.csv) · [Earlier experiments](benchmarks/README.md)
 
 ### Experimental eight-slot Q45 with vision
+
+#### v0.8.0 · Parallel Top-K for long contexts
+
+The **eight-session 512K profile** now uses parallel Top-K by default. At 65,536 positions and above, eligible decode rows split selection across 16 CUDA blocks. Shorter rows keep the original selector. CUDA score-grid resizing stays off. The four-session 1M and eight-session 384K profiles keep their original selection path.
+
+| Clients | 64K v0.7 → Top-K (tok/s) | Change | 128K v0.7 → Top-K (tok/s) | Change |
+|---:|---:|---:|---:|---:|
+| 1 | 42.08 → 42.58 | +1.2% | 42.04 → 42.74 | +1.7% |
+| 2 | 51.59 → 52.49 | +1.8% | 58.01 → 60.95 | **+5.1%** |
+| 4 | 77.50 → 78.37 | +1.1% | 88.86 → 91.56 | +3.0% |
+| 8 | 107.72 → 111.79 | **+3.8%** | 124.22 → 124.71 | +0.4% |
+
+Median aggregate decode across five fully cached coding batches per row and length, 192 output tokens per client, greedy sampling and thinking off. Compare builds within a column because the two archive lengths use different follow-up prompts. At eight clients and 128K, the throughput ranges overlap and median cached TTFT rose from 94 to 108 ms. Cold 64K prefill was essentially unchanged. All 240 timed coding and copy responses matched across builds after aligning the warm-up checkpoint.
+
+[Setup and fallback](q45/long/README.md#configuration) · [Measurements, TTFT and method](q45/long/extended/README.md) · [Raw batches](q45/long/extended/waves.csv) · [Top-K and grid comparison](q45/long/ablation/README.md)
+
+#### v0.7.0 · Adaptive decoding and idle histories
 
 **v0.7.0** adds opt-in idle history banks, adaptive speculative decoding and larger prefill chunks. With eight clients, median time to first token (TTFT) on fully cached sampled prompts fell from **292.3 to 20.0 ms**. Aggregate decode rose **8.9% greedy** and **4.9% sampled**.
 
@@ -87,13 +104,26 @@ Sampling used temperature 0.6 and top-p 0.95 with thinking off. Rates are aggreg
 Choose a new directory on both machines. Only the head needs a Git checkout.
 
 ```bash
-git clone --branch experimental/eight-slots https://github.com/palmsnipe/NemoChonk-Flash-422B-2x-DGX-Sparks.git NemoChonk-Q45-eight
+git clone --branch main https://github.com/palmsnipe/NemoChonk-Flash-422B-2x-DGX-Sparks.git NemoChonk-Q45-eight
 cd NemoChonk-Q45-eight
 cp local.sh.example local.sh
 ${EDITOR:-vi} local.sh
 ```
 
-For the v0.6.0 eight-session baseline, follow the [vision prerequisites](vision/README.md) and set `Q45_VISION=1`, `Q45_SLOTS=8`, `Q45_CONTEXT=524288`, `Q45_CACHE_MIB=2048` and `Q45_CHUNK=6144` in `local.sh` before preparation. The default remains four 1M sessions. See the [eight-slot experiment](benchmarks/q45-eight/adaptive.md) for the larger chunk size, idle-cache behavior and decode measurements.
+For the measured v0.8.0 configuration, follow the [vision prerequisites](vision/README.md) and add these settings to `local.sh` before preparation. Without this profile a new installation uses four 1M sessions.
+
+```bash
+Q45_VISION=1
+Q45_SLOTS=8
+Q45_CONTEXT=524288
+Q45_CACHE_MIB=2048
+Q45_IDLE=1
+Q45_DYNAMIC=1
+Q45_CHUNK=7168
+Q45_PERSIST=0
+```
+
+Leave `Q45_LONG_MODE` unset for automatic selection. Use `Q45_LONG_MODE=0` to opt out of parallel Top-K. See [eight-slot tuning](q45/README.md#eight-slot-tuning) for disk persistence and cache tradeoffs.
 
 Set `WORKER`, `HEAD_IP`, both interfaces, both HCA lists and the GID index to match the direct link. Keep secrets out of `local.sh` because it is copied to the worker. Authenticate with the HF CLI on the head if needed.
 
@@ -132,6 +162,8 @@ curl -fsS "$base/v1/chat/completions" \
 Q45 reuses live prefixes and can copy checkpoints between sessions. By default, restarting clears the cache. The eight-slot build supports [optional RAM banks, adaptive drafts and larger chunks](q45/README.md#eight-slot-tuning). Disk persistence is a separate opt-in setting. If a rank stops unexpectedly, check `logs/guard.log` on each host.
 
 ## Upgrades and P25
+
+**Upgrading Q45 to v0.8.0** requires the new server and planner on both Sparks. For a managed checkout, stop the pair, update the recipe, rerun `./prepare.sh` on the head and then run `./start.sh`. Verify `[long] mode=1` in both rank logs for the eight-session 512K profile. Existing explicit overrides take precedence. A change of engine or mode can invalidate saved snapshots.
 
 Already prepared P25 installations keep P25. The launcher reads `runtime/ENGINE` to avoid mixing binaries. To migrate, clone into a **separate directory** and configure the network with a fresh `local.sh`. Stop the old service before preparing and starting Q45. Retain the previous directory for rollback. Only one pair can serve at a time.
 

@@ -19,7 +19,9 @@ GID_INDEX=3
 # Q45_IDLE=1
 # Q45_DYNAMIC=1
 # Q45_CHUNK=7168
-# Optional 8 x 512K experiment. 1 = parallel Top-K, 2 = score grids, 3 = both.
+# Eight 512K slots use parallel Top-K (1). Other profiles use Q17 (0).
+# To opt out, set Q45_LONG_MODE=0. CUDA grid resizing is experimental
+# and disabled unless explicitly selected (2 = grid only, 3 = both).
 # Q45_LONG_MODE=0
 # For the original P25 launcher, use a separate checkout and uncomment:
 # ENGINE=p25
