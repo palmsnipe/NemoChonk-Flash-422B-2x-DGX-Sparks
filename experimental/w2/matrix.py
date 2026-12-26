@@ -10,7 +10,13 @@ import probe
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("root", type=Path)
 parser.add_argument("url")
-parser.add_argument("--extra", action="store_true")
+block = parser.add_mutually_exclusive_group()
+block.add_argument("--extra", action="store_true")
+block.add_argument(
+    "--reverse",
+    action="store_true",
+    help="New seeds for the candidate-first confirmation block",
+)
 args = parser.parse_args()
 sys.path.insert(0, str(args.root / "q26/bench"))
 import bench
@@ -34,13 +40,16 @@ prompts = [
         "Include type hints and six unit tests. Return only Python source.",
         256,
     )
-    for i, job in enumerate(jobs)
+    for i, job in enumerate(jobs, 8 if args.reverse else 0)
 ]
-probe.wave(
-    "prime-extra" if args.extra else "prime", [dict(p, max_tokens=16) for p in prompts]
-)
-orders = [(8, 4), (4, 8)] if args.extra else [(1, 2, 4, 8), (8, 4, 2, 1), (4, 1, 8, 2)]
-for j, order in enumerate(orders, 3 if args.extra else 0):
+if args.reverse:
+    prime, start, orders = "prime-reverse", 5, [(8, 4, 2, 1), (1, 2, 4, 8), (8, 4)]
+elif args.extra:
+    prime, start, orders = "prime-extra", 3, [(8, 4), (4, 8)]
+else:
+    prime, start, orders = "prime", 0, [(1, 2, 4, 8), (8, 4, 2, 1), (4, 1, 8, 2)]
+probe.wave(prime, [dict(p, max_tokens=16) for p in prompts])
+for j, order in enumerate(orders, start):
     for n in order:
         probe.wave(
             f"code-{n}-{j}",

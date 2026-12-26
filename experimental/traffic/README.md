@@ -1,5 +1,7 @@
 # Grouped EXL3 weight reuse on two GB10s
 
+This report covers the original row-count experiment at `a7ab570`. The [current adaptive policy and benchmarks](ADAPTIVE.md) use the scheduled sequence count as well.
+
 Build-time experiment on top of v0.11.0 and the [W2 investigation](../w2/README.md). Default builds keep the release path. Set `Q45_TRAFFIC=1` during preparation to try this experiment, with `Q45_W2` unset. The two experiments replace the same call sites.
 
 ## What changed

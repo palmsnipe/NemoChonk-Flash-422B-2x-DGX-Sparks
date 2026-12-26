@@ -7,7 +7,10 @@ from pathlib import Path
 
 parser = argparse.ArgumentParser()
 parser.add_argument("root", type=Path)
-parser.add_argument("--candidate", choices=["w2", "traffic"], default="w2")
+parser.add_argument("--candidate", choices=["w2", "traffic", "adaptive"], default="w2")
+parser.add_argument(
+    "--reverse", action="store_true", help="Include a second, candidate-first block"
+)
 args = parser.parse_args()
 root = args.root.resolve()
 candidate = args.candidate
@@ -15,7 +18,14 @@ candidate = args.candidate
 
 def load(d):
     data = {}
-    for f in ("matrix", "extra", "boundary"):
+    blocks = (
+        ["matrix", "boundary", "extra"]
+        if candidate == "adaptive"
+        else ["matrix", "extra", "boundary"]
+    )
+    if args.reverse:
+        blocks.append("reverse")
+    for f in blocks:
         for line in (root / d / (f + ".jsonl")).read_text().splitlines():
             w = json.loads(line)
             assert w["name"] not in data
@@ -101,7 +111,10 @@ for key, c in comp.items():
     print(key, c)
 for n, w in sorted(groups.items()):
     x, y = map(st.median, zip(*w))
-    assert len(w) == (5 if n in (4, 8) else 3)
+    expected = 5 if n in (4, 8) else 3
+    if args.reverse:
+        expected += 3 if n in (4, 8) else 2
+    assert len(w) == expected
     print(
         n,
         x,
