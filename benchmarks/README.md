@@ -1,5 +1,7 @@
 # Benchmarks on two DGX Sparks
 
+[v0.12.0 adaptive grouped EXL3 dispatch](../experimental/traffic/ADAPTIVE.md) compares 26 paired coding waves with v0.11.0 on the tuned eight-slot profile. [Download the measurements](../experimental/traffic/adaptive.csv).
+
 See the [P25 and Q45 comparison](q45-sharded/README.md) for the four-slot sharded profile and the [batch measurements](q45-sharded/waves.csv) for the underlying timings.
 
 See the [final P25 benchmark](p25-final/README.md) for the frozen four-slot build, or see the [GPU clock comparison](p25-clocks/README.md) for performance and power at 2,200 MHz and default clocks.

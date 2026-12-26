@@ -14,6 +14,25 @@ Thanks to [@Alexbob0](https://github.com/Alexbob0) for the [Q45 TensorFold engin
 
 [Seeded replay](q45/replay/README.md) · [Coding throughput and sampler tests](q45/code/README.md) · [Captured target verification](q45/verify/README.md)
 
+## New in v0.12.0
+
+**Adaptive dispatch is now the default for the [tuned eight-session 512K profile](#install-on-the-head).** Q45 chooses grouped EXL3 kernels using the number of active sequences and the number of token positions under verification. Two and eight active sequences can reuse packed weights. Four active sequences keep the original kernels, even when their draft tokens fill the same number of rows as an eight-session batch.
+
+### Coding decode on two Sparks
+
+Median aggregate tokens/s on fully cached short prompts, with paired seeds and up to 256 generated tokens per response.
+
+| Concurrent requests | v0.11.0 | Adaptive | Change | Faster runs |
+|---:|---:|---:|---:|---:|
+| 1 | 37.26 | 36.82 | −1.18% | 2/5 |
+| 2 | 52.80 | 53.75 | +1.80% | 4/5 |
+| 4 | 83.03 | 83.13 | +0.12% | 5/8 |
+| 8 | 116.845 | **119.22** | **+2.03%** | **8/8** |
+
+The eight-request gain held when we reversed the run order. Four-request throughput was essentially flat. One-request throughput dipped despite using the original kernels. All 156 responses matched on output hashes and metadata, and both ranks agreed on 22 observed verification shapes. These measurements cover warm decode. They do not measure cold prefill or full-window speed.
+
+[Benchmark method and accuracy checks](experimental/traffic/ADAPTIVE.md) · [Paired measurements](experimental/traffic/adaptive.csv) · [Dispatch records](experimental/traffic/adaptive.dispatch) · [Upgrade and rollback](#upgrades-and-p25)
+
 ## New in v0.11.0
 
 The tuned eight-session profile now uses seeded speculative sampling, entropy-based draft depth, completed prompt checkpoints and queue-aware idle slot selection. The scheduler can keep a shared checkpoint closer to the end of a common prompt without allocating more KV memory.
@@ -161,7 +180,7 @@ cp local.sh.example local.sh
 ${EDITOR:-vi} local.sh
 ```
 
-For the tuned v0.11.0 configuration, follow the [vision prerequisites](vision/README.md) and add these settings to `local.sh` before preparation. Without this profile a new installation uses four 1M sessions.
+For the tuned v0.12.0 configuration, follow the [vision prerequisites](vision/README.md) and add these settings to `local.sh` before preparation. Without this profile a new installation uses four 1M sessions.
 
 ```bash
 Q45_VISION=1
@@ -174,7 +193,7 @@ Q45_CHUNK=7168
 Q45_PERSIST=0
 ```
 
-Leave `Q45_LONG_MODE`, `Q45_TRIAL` and `Q45_REPLAY` unset for parallel Top-K, expert overlap, shared checkpoints (trial 34) and deterministic sampling with slot affinity (mode 51). Set `Q45_REPLAY=0` for the v0.10.0 sampling and checkpoint policy. Set `Q45_TRIAL=2` for the previous overlap-only policy or `Q45_TRIAL=0` to disable both overlap and shared checkpoint retention. Setting `Q45_LONG_MODE=0` with no trial override disables all three. See [eight-slot tuning](q45/README.md#eight-slot-tuning) for disk persistence and cache tradeoffs.
+Leave `Q45_LONG_MODE`, `Q45_TRIAL`, `Q45_REPLAY`, `Q45_W2` and `Q45_TRAFFIC` unset for parallel Top-K, expert overlap, shared checkpoints (trial 34), deterministic sampling with slot affinity (mode 51) and adaptive dispatch. Set `Q45_REPLAY=0` for the v0.10.0 sampling and checkpoint policy. Set `Q45_TRIAL=2` for the previous overlap-only policy or `Q45_TRIAL=0` to disable both overlap and shared checkpoint retention. Setting `Q45_LONG_MODE=0` with no trial override disables all three. See [eight-slot tuning](q45/README.md#eight-slot-tuning) for disk persistence and cache tradeoffs.
 
 Set `WORKER`, `HEAD_IP`, both interfaces, both HCA lists and the GID index to match the direct link. Keep secrets out of `local.sh` because it is copied to the worker. Authenticate with the HF CLI on the head if needed.
 
@@ -214,7 +233,9 @@ Q45 reuses live prefixes and can copy checkpoints between sessions. By default, 
 
 ## Upgrades and P25
 
-**Upgrading Q45 to v0.11.0** requires the new server and planner on both Sparks. For a managed checkout, stop the pair, update the recipe, rerun `./prepare.sh` on the head and then run `./start.sh`. For the tuned eight-session 512K configuration, verify `[long] mode=1`, `[coupled] mode=51` and `[v09] trial=34 experts=10` in both rank logs. The engine retains the `[v09]` log prefix. Remove explicit trial and replay overrides from your shell and `local.sh` to follow the default. A change of engine or mode can invalidate saved snapshots.
+**Upgrading Q45 to v0.12.0** requires deploying a new server and planner to both Sparks. For a managed checkout, stop the pair, update the recipe, rerun `./prepare.sh` on the head and then run `./start.sh`. For the tuned eight-session 512K configuration, verify `[long] mode=1`, `[coupled] mode=51` and `[v09] trial=34 experts=10` in both rank logs. Also check for `[Traffic] adaptive widths 2,8 enabled` on both ranks.
+
+To rebuild with the original grouped kernels, leave `Q45_W2` unset and run `Q45_TRAFFIC=0 ./prepare.sh` on the stopped pair before starting it again. The selection happens at build time. A restart alone keeps the existing binary. Remove explicit trial and replay overrides from your shell and `local.sh` to follow the default. A change of engine or mode can invalidate saved snapshots.
 
 Already prepared P25 installations keep P25. The launcher reads `runtime/ENGINE` to avoid mixing binaries. To migrate, clone into a **separate directory** and configure the network with a fresh `local.sh`. Stop the old service before preparing and starting Q45. Retain the previous directory for rollback. Only one pair can serve at a time.
 

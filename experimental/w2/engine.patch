@@ -1,0 +1,69 @@
+--- a/cuda_engine.zig
++++ b/cuda_engine.zig
+@@ -494,7 +494,8 @@
+         if (long_mode > 3 or (long_mode != 0 and (max_seq != 524288 or clamped_slots != 8 or options.tile != 64))) return error.BadExperimentFlag;
+         const modules = std.hash.Wyhash.hash(std.hash.Wyhash.hash(0x51353801, cubin), @embedFile("sampling.cubin"));
+         const signals = std.hash.Wyhash.hash(modules, @embedFile("concentration.cubin"));
+-        const combined = std.hash.Wyhash.hash(signals, @embedFile("certified.cubin"));
++        const sampler_hash = std.hash.Wyhash.hash(signals, @embedFile("certified.cubin"));
++        const combined = std.hash.Wyhash.hash(sampler_hash, @embedFile("w2.cubin"));
+         const trial = try envChoice("TF_M5_TRIAL", 0);
+         if (trial & 8 != 0 and profile_prefill != 2) return error.BadExperimentFlag;
+         if (trial > 127 or (trial != 0 and (long_mode != 1 or options.overlap != 3 or
+@@ -1033,6 +1034,7 @@
+         for (self.allocs.items) |ptr| self.cuda.free(ptr);
+         Replay.deinit(self);
+         _ = self.cuda.cuModuleUnload(self.k.lc_mod);
++        _ = self.cuda.cuModuleUnload(self.k.w2_mod);
+         _ = self.cuda.cuModuleUnload(self.k.certified_mod);
+         _ = self.cuda.cuModuleUnload(self.k.concentration_mod);
+         _ = self.cuda.cuModuleUnload(self.k.sampler_mod);
+--- a/cuda_types.zig
++++ b/cuda_types.zig
+@@ -45,6 +45,8 @@
+ pub const Kernels = struct {
+     mod: cuda_api.CUmodule,
+     sampler_mod: cuda_api.CUmodule,
++    w2_mod: cuda_api.CUmodule,
++    w2_fast: CUfunction,
+     certified_mod: cuda_api.CUmodule,
+     certified: CUfunction,
+     concentration_mod: cuda_api.CUmodule,
+@@ -248,6 +250,10 @@
+ 
+     pub fn load(c: *const Cuda, cubin: []const u8, selector: []const u8) !Kernels {
+         const mod = try c.loadModule(cubin);
++        const w2 = try c.loadModule(@embedFile("w2.cubin"));
++        errdefer _ = c.cuModuleUnload(w2);
++        const fast = try c.getFn(w2, "q45_w2_shuffle");
++        std.debug.print("[W2] grouped shuffle enabled for 7168 x 1536 decode\n", .{});
+         const cert = try c.loadModule(@embedFile("certified.cubin"));
+         errdefer _ = c.cuModuleUnload(cert);
+         const signals = try c.loadModule(@embedFile("concentration.cubin"));
+@@ -263,6 +269,8 @@
+         return .{
+             .mod = mod,
+             .sampler_mod = sampler,
++            .w2_mod = w2,
++            .w2_fast = fast,
+             .certified_mod = cert,
+             .certified = try c.getFn(cert, "q45_certified"),
+             .concentration_mod = signals,
+@@ -2738,7 +2746,7 @@
+                 var pn = latent;
+                 var pk = hidden_e;
+                 var args = [_]?*anyopaque{ &px, &pt, &psvh, &pst, &pss, &pte, &pts, &ptc, &pnt, &pwts, &po, &ptk, &pn, &pk };
+-                try self.cuda.launchOn(self.stream, self.k.exl3_moe_w2_k3_grouped_sk2, .{ @intCast(@divTrunc(latent, 128)), 4, max_t }, .{ 128, 1, 1 }, 0, &args);
++                try self.cuda.launchOn(self.stream, if (@import("w2_dispatch.zig").eligible(self.is_prefill, B, hidden_e, latent, topk)) self.k.w2_fast else self.k.exl3_moe_w2_k3_grouped_sk2, .{ @intCast(@divTrunc(latent, 128)), 4, max_t }, .{ 128, 1, 1 }, 0, &args);
+                 var ppart = self.latent_out_f32;
+                 var pids = self.top_ids;
+                 var po2 = latent_out_ptr;
+@@ -3124,7 +3132,7 @@
+             var pn = latent;
+             var pk = hidden_e;
+             var args = [_]?*anyopaque{ &px, &pt, &psvh, &pst, &pss, &pte, &pts, &ptc, &pnt, &pwts, &po, &ptk, &pn, &pk };
+-            try self.cuda.launchOn(self.stream, self.k.exl3_moe_w2_k3_grouped_sk2, .{ @intCast(@divTrunc(latent, 128)), 4, max_t }, .{ 128, 1, 1 }, 0, &args);
++            try self.cuda.launchOn(self.stream, if (@import("w2_dispatch.zig").eligible(self.is_prefill, B, hidden_e, latent, topk)) self.k.w2_fast else self.k.exl3_moe_w2_k3_grouped_sk2, .{ @intCast(@divTrunc(latent, 128)), 4, max_t }, .{ 128, 1, 1 }, 0, &args);
+         }
+         {
+             var ppart = self.latent_out_f32;

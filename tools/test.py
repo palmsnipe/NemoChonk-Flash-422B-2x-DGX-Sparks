@@ -21,6 +21,34 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class RecipeTests(unittest.TestCase):
+    def test_q45_dispatch_build_defaults(self):
+        with tempfile.TemporaryDirectory(dir='/tmp') as tmp:
+            root = Path(tmp)
+            shutil.copy(ROOT/'config.sh', root)
+            shutil.copy(ROOT/'q45/profile.sh', root)
+            shutil.copy(ROOT/'q45/dispatch.sh', root)
+            base = (ROOT/'local.sh.example').read_text()
+            eight = 'Q45_VISION=1\nQ45_SLOTS=8\nQ45_CONTEXT=524288\n'
+            tuned = eight + 'Q45_IDLE=1\nQ45_DYNAMIC=1\nQ45_CHUNK=7168\n'
+
+            def resolve(settings, **env):
+                (root/'local.sh').write_text(base + '\n' + settings)
+                return subprocess.run(
+                    ['bash', '-euc', 'source profile.sh; source dispatch.sh; echo "$Q45_TRAFFIC"'],
+                    cwd=root, env=dict(PATH=os.environ['PATH'], HOME=os.environ['HOME'], **env),
+                    capture_output=True, text=True)
+
+            self.assertEqual(resolve(tuned).stdout.strip(), '1')
+            for settings in ('', eight, eight + 'Q45_CONTEXT=393216\n',
+                             tuned + 'Q45_REPLAY=49\n', tuned + 'Q45_TRIAL=2\n',
+                             tuned + 'Q45_TRAFFIC=0\n'):
+                self.assertEqual(resolve(settings).stdout.strip(), '0', settings)
+            self.assertEqual(resolve(tuned, Q45_TRAFFIC='0').stdout.strip(), '0')
+            self.assertEqual(resolve(tuned, Q45_W2='1').stdout.strip(), '0')
+            self.assertEqual(resolve(eight, Q45_TRAFFIC='1').stdout.strip(), '1')
+            for env in (dict(Q45_W2='1', Q45_TRAFFIC='1'), dict(Q45_TRAFFIC='2'), dict(Q45_W2='bad')):
+                self.assertNotEqual(resolve(tuned, **env).returncode, 0)
+
     def test_eight_profiles(self):
         with tempfile.TemporaryDirectory(dir='/tmp') as tmp:
             root = Path(tmp)

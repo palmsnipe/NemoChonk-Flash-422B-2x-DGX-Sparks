@@ -1,0 +1,149 @@
+--- a/cuda_engine.zig
++++ b/cuda_engine.zig
+@@ -319,6 +319,7 @@
+     exl3_split_f32: CUdeviceptr = 0,
+     exl3_counters: CUdeviceptr = 0,
+     w1_hessians: CUdeviceptr = 0,
++    traffic_policy: @import("traffic_dispatch.zig").Policy = .{},
+     is_prefill: bool = false,
+     hessian_failed: bool = false,
+     w1_hessian_tokens: u64 = 0,
+@@ -494,7 +495,8 @@
+         if (long_mode > 3 or (long_mode != 0 and (max_seq != 524288 or clamped_slots != 8 or options.tile != 64))) return error.BadExperimentFlag;
+         const modules = std.hash.Wyhash.hash(std.hash.Wyhash.hash(0x51353801, cubin), @embedFile("sampling.cubin"));
+         const signals = std.hash.Wyhash.hash(modules, @embedFile("concentration.cubin"));
+-        const combined = std.hash.Wyhash.hash(signals, @embedFile("certified.cubin"));
++        const sampler_hash = std.hash.Wyhash.hash(signals, @embedFile("certified.cubin"));
++        const combined = std.hash.Wyhash.hash(std.hash.Wyhash.hash(sampler_hash, @embedFile("traffic.cubin")), @embedFile("traffic_dispatch.zig"));
+         const trial = try envChoice("TF_M5_TRIAL", 0);
+         if (trial & 8 != 0 and profile_prefill != 2) return error.BadExperimentFlag;
+         if (trial > 127 or (trial != 0 and (long_mode != 1 or options.overlap != 3 or
+@@ -1033,6 +1035,7 @@
+         for (self.allocs.items) |ptr| self.cuda.free(ptr);
+         Replay.deinit(self);
+         _ = self.cuda.cuModuleUnload(self.k.lc_mod);
++        _ = self.cuda.cuModuleUnload(self.k.traffic_mod);
+         _ = self.cuda.cuModuleUnload(self.k.certified_mod);
+         _ = self.cuda.cuModuleUnload(self.k.concentration_mod);
+         _ = self.cuda.cuModuleUnload(self.k.sampler_mod);
+@@ -1494,6 +1497,9 @@
+     pub fn recordBatch(self: *Engine, n_seqs: i32, steps_per_seq: i32, write_snaps: bool, compute_logits: bool, fused_argmax: bool) !void {
+         if (write_snaps and (n_seqs < 1 or steps_per_seq < 1 or
+             @as(i64, n_seqs) * steps_per_seq > tp_plan.max_verify_rows)) return error.VerifyBatchTooLarge;
++        const previous_width = self.traffic_policy.width;
++        self.traffic_policy.width = n_seqs;
++        defer self.traffic_policy.width = previous_width;
+         const B: i32 = n_seqs * steps_per_seq;
+         const dim: i32 = @intCast(self.cfg.dim);
+         if (!self.tp.isDistributed() and self.embed_kind == .none) {
+--- a/cuda_types.zig
++++ b/cuda_types.zig
+@@ -45,6 +45,11 @@
+ pub const Kernels = struct {
+     mod: cuda_api.CUmodule,
+     sampler_mod: cuda_api.CUmodule,
++    traffic_mod: cuda_api.CUmodule,
++    w1_cache8: CUfunction,
++    w1_cache16: CUfunction,
++    w2_cache8: CUfunction,
++    w2_cache16: CUfunction,
+     certified_mod: cuda_api.CUmodule,
+     certified: CUfunction,
+     concentration_mod: cuda_api.CUmodule,
+@@ -248,6 +253,9 @@
+ 
+     pub fn load(c: *const Cuda, cubin: []const u8, selector: []const u8) !Kernels {
+         const mod = try c.loadModule(cubin);
++        const traffic = try c.loadModule(@embedFile("traffic.cubin"));
++        errdefer _ = c.cuModuleUnload(traffic);
++        std.debug.print("[Traffic] adaptive widths 2,8 enabled for 7168 x 1536 decode\n", .{});
+         const cert = try c.loadModule(@embedFile("certified.cubin"));
+         errdefer _ = c.cuModuleUnload(cert);
+         const signals = try c.loadModule(@embedFile("concentration.cubin"));
+@@ -263,6 +271,11 @@
+         return .{
+             .mod = mod,
+             .sampler_mod = sampler,
++            .traffic_mod = traffic,
++            .w1_cache8 = try c.getFn(traffic, "traffic_w1_cache8"),
++            .w1_cache16 = try c.getFn(traffic, "traffic_w1_cache16"),
++            .w2_cache8 = try c.getFn(traffic, "traffic_w2_cache8"),
++            .w2_cache16 = try c.getFn(traffic, "traffic_w2_cache16"),
+             .certified_mod = cert,
+             .certified = try c.getFn(cert, "q45_certified"),
+             .concentration_mod = signals,
+@@ -2363,6 +2376,7 @@
+ }
+ 
+ const RouteView = struct {
++    traffic_policy: *@import("traffic_dispatch.zig").Policy,
+     owner: ?*@import("cuda_engine.zig").Engine = null,
+     cfg: config_mod.Config,
+     tp: tp_plan.TpConfig,
+@@ -2424,6 +2438,7 @@
+ 
+ fn makeBranchView(self: anytype, clt_ptr: *cublas_mod.CublasLt, xh_ptr: CUdeviceptr) RouteView {
+     return RouteView{
++        .traffic_policy = &self.traffic_policy,
+         .stream = self.branch.stream,
+         .exl3_xh = xh_ptr,
+         .clt = clt_ptr,
+@@ -2641,7 +2656,7 @@
+                 var psc: f32 = self.cfg.squared_relu_tanh_clamp_scale;
+                 var pinv: f32 = 1.0 / psc;
+                 var args = [_]?*anyopaque{ &pxh, &pt, &psvh, &pw2s, &pst, &pss, &pte, &pts, &ptc, &pnt, &po, &ptk, &pn, &pk, &psc, &pinv };
+-                const w1_fn = if (packed_routes) self.k.p9_w1 else if (B >= 32) blk: {
++                const w1_default = if (packed_routes) self.k.p9_w1 else if (B >= 32) blk: {
+                     if (self.is_prefill and self.moe_prefill_tile == 64) {
+                         break :blk if (m.w1_k_bits == 2) self.k.exl3_moe_w1_k2_prefill_m64 else self.k.exl3_moe_w1_k3_prefill_m64;
+                     } else if (self.is_prefill and self.moe_prefill_tile == 32) {
+@@ -2649,6 +2664,11 @@
+                     }
+                     break :blk if (m.w1_k_bits == 2) self.k.exl3_moe_w1_k2_prefill else self.k.exl3_moe_w1_k3_prefill;
+                 } else if (m.w1_k_bits == 2) self.k.exl3_moe_w1_k2_grouped_fused_rot else self.k.exl3_moe_w1_k3_grouped_fused_rot;
++                const w1_fn = switch (self.traffic_policy.chooseW1(self.is_prefill, B, hidden_e, latent, topk, m.w1_k_bits, m.w2_is_exl3 and pw2s != 0)) {
++                    .stock => w1_default,
++                    .cache8 => self.k.w1_cache8,
++                    .cache16 => self.k.w1_cache16,
++                };
+                 try self.cuda.launchOn(self.stream, w1_fn, .{ @intCast(@divTrunc(hidden_e, 128)), max_t, 1 }, .{ 128, 1, 1 }, 0, &args);
+             }
+             self.profEnd(&self.prof.moe_w1_ns, t_w10);
+@@ -2738,7 +2758,12 @@
+                 var pn = latent;
+                 var pk = hidden_e;
+                 var args = [_]?*anyopaque{ &px, &pt, &psvh, &pst, &pss, &pte, &pts, &ptc, &pnt, &pwts, &po, &ptk, &pn, &pk };
+-                try self.cuda.launchOn(self.stream, self.k.exl3_moe_w2_k3_grouped_sk2, .{ @intCast(@divTrunc(latent, 128)), 4, max_t }, .{ 128, 1, 1 }, 0, &args);
++                const w2_grouped = switch (self.traffic_policy.chooseW2(self.is_prefill, B, hidden_e, latent, topk)) {
++                    .stock => self.k.exl3_moe_w2_k3_grouped_sk2,
++                    .cache8 => self.k.w2_cache8,
++                    .cache16 => self.k.w2_cache16,
++                };
++                try self.cuda.launchOn(self.stream, w2_grouped, .{ @intCast(@divTrunc(latent, 128)), 4, max_t }, .{ 128, 1, 1 }, 0, &args);
+                 var ppart = self.latent_out_f32;
+                 var pids = self.top_ids;
+                 var po2 = latent_out_ptr;
+@@ -3124,7 +3149,12 @@
+             var pn = latent;
+             var pk = hidden_e;
+             var args = [_]?*anyopaque{ &px, &pt, &psvh, &pst, &pss, &pte, &pts, &ptc, &pnt, &pwts, &po, &ptk, &pn, &pk };
+-            try self.cuda.launchOn(self.stream, self.k.exl3_moe_w2_k3_grouped_sk2, .{ @intCast(@divTrunc(latent, 128)), 4, max_t }, .{ 128, 1, 1 }, 0, &args);
++            const w2_grouped = switch (self.traffic_policy.chooseW2(self.is_prefill, B, hidden_e, latent, topk)) {
++                .stock => self.k.exl3_moe_w2_k3_grouped_sk2,
++                .cache8 => self.k.w2_cache8,
++                .cache16 => self.k.w2_cache16,
++            };
++            try self.cuda.launchOn(self.stream, w2_grouped, .{ @intCast(@divTrunc(latent, 128)), 4, max_t }, .{ 128, 1, 1 }, 0, &args);
+         }
+         {
+             var ppart = self.latent_out_f32;
+--- a/cuda_mtp.zig
++++ b/cuda_mtp.zig
+@@ -1299,6 +1299,7 @@
+     } else {
+         try self.recordBatch(@intCast(n), @intCast(k), true, true, greedy);
+     }
++    self.traffic_policy.observed(n, rows, graph != null);
+     self.prefill_skip_dsa_topk = false;
+ 
+     var h_toks: [tp_plan.max_verify_rows]i32 = @splat(0);

@@ -11,6 +11,10 @@ memguard.sh comes unchanged from MiaAI-Lab's DeepSeek 1214 recipe at
 base image and Zig toolchain pin with a reduced installation. See
 attribution/Mia-NOTICE for the upstream notice.
 
+The grouped EXL3 kernels in experimental/w2 and experimental/traffic adapt
+Alexbob0's Q45 TensorFold snapshot at 46f0bfc70d5faff733b2060b7492214d9a886881.
+Changes include transposed MMA, packed weight reuse and adaptive dispatch.
+
 No weights, tokenizer, CUDA binaries or Docker images are included.
 
 The default sharded Q45 deployment builds Alexbob0's v1.0 TensorFold snapshot
