@@ -1,0 +1,96 @@
+--- a/cuda_engine.zig
++++ b/cuda_engine.zig
+@@ -493,7 +493,8 @@
+         const long_mode = try envChoice("TF_M5_LONG_MODE", 0);
+         if (long_mode > 3 or (long_mode != 0 and (max_seq != 524288 or clamped_slots != 8 or options.tile != 64))) return error.BadExperimentFlag;
+         const modules = std.hash.Wyhash.hash(std.hash.Wyhash.hash(0x51353801, cubin), @embedFile("sampling.cubin"));
+-        const combined = std.hash.Wyhash.hash(modules, @embedFile("concentration.cubin"));
++        const signals = std.hash.Wyhash.hash(modules, @embedFile("concentration.cubin"));
++        const combined = std.hash.Wyhash.hash(signals, @embedFile("certified.cubin"));
+         const trial = try envChoice("TF_M5_TRIAL", 0);
+         if (trial & 8 != 0 and profile_prefill != 2) return error.BadExperimentFlag;
+         if (trial > 127 or (trial != 0 and (long_mode != 1 or options.overlap != 3 or
+@@ -503,7 +504,7 @@
+         if (replay_flags != 0) {
+             if (trial != 34) return error.BadExperimentFlag;
+             switch (replay_flags) {
+-                1, 3, 7, 11, 17, 49 => {},
++                1, 3, 7, 11, 17, 49, 113 => {},
+                 else => return error.BadExperimentFlag,
+             }
+             std.debug.print("[coupled] mode={d}\n", .{replay_flags});
+@@ -1032,6 +1033,7 @@
+         for (self.allocs.items) |ptr| self.cuda.free(ptr);
+         Replay.deinit(self);
+         _ = self.cuda.cuModuleUnload(self.k.lc_mod);
++        _ = self.cuda.cuModuleUnload(self.k.certified_mod);
+         _ = self.cuda.cuModuleUnload(self.k.concentration_mod);
+         _ = self.cuda.cuModuleUnload(self.k.sampler_mod);
+         self.allocs.deinit(self.a);
+--- a/cuda_types.zig
++++ b/cuda_types.zig
+@@ -45,6 +45,8 @@
+ pub const Kernels = struct {
+     mod: cuda_api.CUmodule,
+     sampler_mod: cuda_api.CUmodule,
++    certified_mod: cuda_api.CUmodule,
++    certified: CUfunction,
+     concentration_mod: cuda_api.CUmodule,
+     concentration: CUfunction,
+     lc_mod: cuda_api.CUmodule,
+@@ -246,6 +248,8 @@
+ 
+     pub fn load(c: *const Cuda, cubin: []const u8, selector: []const u8) !Kernels {
+         const mod = try c.loadModule(cubin);
++        const cert = try c.loadModule(@embedFile("certified.cubin"));
++        errdefer _ = c.cuModuleUnload(cert);
+         const signals = try c.loadModule(@embedFile("concentration.cubin"));
+         errdefer _ = c.cuModuleUnload(signals);
+         const sampler = try c.loadModule(@embedFile("sampling.cubin"));
+@@ -259,6 +263,8 @@
+         return .{
+             .mod = mod,
+             .sampler_mod = sampler,
++            .certified_mod = cert,
++            .certified = try c.getFn(cert, "q45_certified"),
+             .concentration_mod = signals,
+             .concentration = try c.getFn(signals, "q45_concentration"),
+             .lc_mod = lc,
+@@ -1452,7 +1458,8 @@
+     var pb = B;
+     var pv: i32 = @intCast(eng.cfg.vocab_size);
+     var args = [_]?*anyopaque{ &pl, &pt, &ptp, &pmp, &psd, &po, &pb, &pv };
+-    try eng.cuda.launchOn(eng.stream, eng.k.sample_topp_bf16, .{ @intCast(B), 1, 1 }, .{ 256, 1, 1 }, 0, &args);
++    const sample = if (eng.replay_flags & 64 != 0) eng.k.certified else eng.k.sample_topp_bf16;
++    try eng.cuda.launchOn(eng.stream, sample, .{ @intCast(B), 1, 1 }, .{ 256, 1, 1 }, 0, &args);
+ }
+ 
+ pub fn bucketM(B: i32) i32 {
+--- a/cuda_mtp.zig
++++ b/cuda_mtp.zig
+@@ -2042,7 +2042,11 @@
+             } else {
+                 try types.launchLmHeadFullLogits(self, h_out, self.logits_buf, @intCast(n));
+             }
+-            if (packedSampling(n, depth, self.cfg.vocab_size)) {
++            if (self.replay_flags & 64 != 0) {
++                // Coupled verification compares token IDs directly. No rejection
++                // weights, packed copies or mass calculations survive this step.
++                try types.sampleToppDevice(self, self.logits_buf, self.d_seeds + seedOffset(j), self.mtp.d_mtp_out_ids, @intCast(n));
++            } else if (packedSampling(n, depth, self.cfg.vocab_size)) {
+                 try proposePacked(self, j);
+             } else {
+                 // The existing rejection kernel consumes contiguous draft rows
+--- a/coupled.zig
++++ b/coupled.zig
+@@ -46,8 +46,9 @@
+         var b: i32 = @intCast(n);
+         var v: i32 = @intCast(eng.cfg.vocab_size);
+         var args = [_]?*anyopaque{ &logits, &t, &tp, &mp, &sd, &out, &b, &v };
+-        try eng.cuda.launchOn(eng.stream, eng.k.sample_topp_bf16, .{ @intCast(n), 1, 1 }, .{ 256, 1, 1 }, 0, &args);
++        const kernel = if (eng.replay_flags & 64 != 0) eng.k.certified else eng.k.sample_topp_bf16;
++        try eng.cuda.launchOn(eng.stream, kernel, .{ @intCast(n), 1, 1 }, .{ 256, 1, 1 }, 0, &args);
+     }
+ };
+ 
+ test "regrouping, rollback and changing draft depth preserve target draws" {

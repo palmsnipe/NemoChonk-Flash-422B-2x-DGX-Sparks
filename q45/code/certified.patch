@@ -1,0 +1,81 @@
+--- a/certified.cu
++++ b/certified.cu
+@@ -88,6 +88,13 @@
+   // for top_p < 0.9999f, exact binary search over ALL V tokens (zero modulo-256 or top-64 drop!).
+   float tau = thresh;
+   if (top_p < 0.9999f) {
++    // Shortlist only for the cutoff search. The full partition function
++    // and Gumbel draw stay unchanged. A spill forces the reference path.
++    constexpr int capacity = 12;
++    __shared__ float candidates[capacity][256];
++    int count = 0;
++    float retained = 0.0f;
++    const float floor_v = fmaxf(thresh, m_logit - 7.0f * temp);
+     float loc_z = 0.0f;
+     float loc_min = m_logit;
+     if ((V & 7) == 0) {
+@@ -99,8 +106,26 @@
+ #pragma unroll
+         for (int q = 0; q < 4; ++q) {
+           const float2 f = __bfloat1622float2(bp[q]);
+-          if (f.x >= thresh) { loc_z += expf((f.x - m_logit) * inv_t); if (f.x < loc_min) loc_min = f.x; }
+-          if (f.y >= thresh) { loc_z += expf((f.y - m_logit) * inv_t); if (f.y < loc_min) loc_min = f.y; }
++          if (f.x >= thresh) {
++            const float weight = expf((f.x - m_logit) * inv_t);
++            loc_z += weight;
++            if (f.x < loc_min) loc_min = f.x;
++            if (f.x >= floor_v) {
++              retained += weight;
++              if (count < capacity) candidates[count][tid] = f.x;
++              ++count;
++            }
++          }
++          if (f.y >= thresh) {
++            const float weight = expf((f.y - m_logit) * inv_t);
++            loc_z += weight;
++            if (f.y < loc_min) loc_min = f.y;
++            if (f.y >= floor_v) {
++              retained += weight;
++              if (count < capacity) candidates[count][tid] = f.y;
++              ++count;
++            }
++          }
+         }
+       }
+     } else {
+@@ -130,6 +155,17 @@
+     float hi = m_logit;
+     __syncthreads();
+     const float target = fminf(fmaxf(top_p, 1e-6f), 1.0f) * Z;
++    // Preserve the original per-thread order and block reduction. Below
++    // floor_v, monotonicity certifies the decision without reading logits.
++    const bool fits = !__syncthreads_or(count > capacity || (V & 7) != 0);
++    s_val[tid] = retained;
++    __syncthreads();
++    for (int s = 128; s > 0; s >>= 1) {
++      if (tid < s) s_val[tid] += s_val[tid + s];
++      __syncthreads();
++    }
++    const bool narrow = fits && s_val[0] >= target;
++    __syncthreads();
+     // Loop invariant: mass(v >= lo) >= target holds at every step -> boundary token is never dropped.
+     for (int iter = 0; iter < 24; ++iter) {
+ #ifdef TF_M5_TOPP_EARLY
+@@ -141,7 +177,16 @@
+       const float mid = 0.5f * (lo + hi);
+       const float cut = fmaxf(mid, thresh);
+       float m_sum = 0.0f;
+-      if ((V & 7) == 0) {
++      if (narrow && cut <= floor_v) {
++        lo = mid;
++        continue;
++      }
++      if (narrow) {
++        for (int j = 0; j < count; ++j) {
++          float v = candidates[j][tid];
++          if (v >= cut) m_sum += expf((v - m_logit) * inv_t);
++        }
++      } else if ((V & 7) == 0) {
+         const uint4* row8 = reinterpret_cast<const uint4*>(row);
+         const int v8 = V >> 3;
+         for (int i8 = tid; i8 < v8; i8 += 256) {

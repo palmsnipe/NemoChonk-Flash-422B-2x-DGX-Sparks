@@ -7,3 +7,4 @@ vision/*.patch text eol=lf whitespace=-blank-at-eol
 q45/v09/*.patch text eol=lf whitespace=-blank-at-eol
 q45/v010/*.patch text eol=lf whitespace=-blank-at-eol
 q45/replay/*.patch text eol=lf whitespace=-blank-at-eol
+q45/code/*.patch text eol=lf whitespace=-blank-at-eol
