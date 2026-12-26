@@ -162,3 +162,50 @@ Available memory sampled every two seconds during the swarm and replay
 tests stayed above 6.38 GiB on the head and 6.92 GiB on the worker.
 The launch margin on the head was narrow. We did not fill all four
 million KV positions in this test.
+### Checking the watchdogs
+
+We ran the first candidate benchmark through a temporary user service.
+Its control group stopped the head's detached memory watchdog when the
+launcher exited. The settings stayed at their configured values, but
+the external head guard was absent for part of testing. We restored it
+and ran the audit again with both watchdog processes verified.
+
+Use the normal `./start.sh` from a login shell. Avoid wrapping the
+launcher in a transient service that cleans up the entire control
+group on exit. On each machine, from the prepared deployment, check
+the running process after the launcher exits and again from a new
+SSH session before putting the server under load.
+
+```bash
+ps -p "$(cat logs/q45-guard.pid)" -o pid,etime,args
+tail -n 1 logs/guard.log
+```
+
+Expect the correct rank container, a 5 GiB floor, four-second hold
+and 2 GiB hard limit. The launch log alone only records startup.
+
+### Repeat with both watchdogs verified
+
+On the same TP2 server, a fresh director delegated the seven audit
+tasks again. Both ranks retained the same watchdog PID before and
+after the test. The runtime guard checks and thresholds stayed enabled.
+
+| Mode 51 repeat | Median specialist TTFT | Last TTFT | Reused tokens | Hit rate |
+| --- | ---: | ---: | ---: | ---: |
+| Fresh | 33.71 s | 39.72 s | 252,224 / 294,791 | 85.56% |
+| Same-thread follow-up | 3.83 s | 6.70 s | 294,272 / 297,554 | 98.90% |
+
+The [individual requests](watched.csv) show that the first round
+reached eight active requests and seven simultaneous decoders.
+Five peers restored 42,048 tokens and one used the 41,984-token
+interleave checkpoint. All seven follow-ups reused history, but six
+restored 41,984 tokens and processed more of the private suffix.
+Follow-up medians were 2.09 s and 3.83 s across the two candidate
+runs, spanning the 2.65 s control. There is no consistent warm latency
+win. The same incorrect denominator appeared in this repeat.
+
+The guarded boundary repeat again restored 21,504 tokens for the
+sequential branch, 25,600 with a waiting peer and 27,593 for the
+original retry. Both generated outputs matched. During the monitored
+repeat and boundary check the lowest sampled available memory was
+6.46 GiB on rank zero and 6.98 GiB on rank one.
