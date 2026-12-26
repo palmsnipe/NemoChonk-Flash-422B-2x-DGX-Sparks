@@ -48,6 +48,15 @@ bash q45/long/build.sh "$dest/q45/src/kernels/cuda" "$dest"
 patch --batch --fuzz=0 -d "$Z" -p1 < q45/long/engine.patch
 patch --batch --fuzz=0 -d "$Z" -p1 < q45/v09/engine.patch
 patch --batch --fuzz=0 -d "$Z" -p1 < q45/v010/engine.patch
+patch --batch --fuzz=0 -d "$Z" -p1 < q45/replay/engine.patch
+"$nvcc" -arch=sm_121a -O3 --use_fast_math -cubin q45/replay/concentration.cu -o "$dest/concentration.cubin"
+cp q45/replay/{coupled,entropy}.zig "$dest/concentration.cubin" "$Z/"
+patch --batch --fuzz=0 -d "$Z" -p1 < q45/code/engine.patch
+patch --batch --fuzz=0 -d "$Z" -p1 < q45/verify/engine.patch
+cp q45/team/affinity.zig "$Z/"
+patch --batch --fuzz=0 -d "$Z" -p1 < q45/team/engine.patch
+bash q45/code/build.sh "$dest/q45/src/kernels/cuda/mistral5_prefill.cuh" "$dest"
+cp "$dest/certified.cubin" "$Z/"
 cp "$dest/medium.cubin" "$dest/parallel.cubin" q45/long/replay.zig "$Z/"
 # Alexbob0 v1.0 q45/rebuild.sh settings, with upstream executable-section verification.
 (
@@ -65,6 +74,10 @@ print('All 222 Q45 CUDA executable sections match')
 if fingerprint(Path('sampling.cubin')) != (2, '9944e35632495039d4a8c6227bbcd7e5d1f52d91f06a4f89c1a09408cc5b1419'):
     raise SystemExit('CUDA executable sections differ from the tested Q45 sampler')
 print('Both local sampling kernels match')
+if fingerprint(Path('certified.cubin')) != (1, '7dc14152f11585649b9618c5fed961a63244e22c225fe18f0af1bc51ec84c2e4'):
+    raise SystemExit('CUDA executable section differs from the tested certified sampler')
+if fingerprint(Path('concentration.cubin')) != (1, '5adab5fa0228821680d9d5a90f4490bf225741be63d66924129ce7e54aee95f1'):
+    raise SystemExit('Target entropy kernel differs from the tested module')
 if fingerprint(Path('parallel.cubin')) != (6, 'e7d27d5d5e67b5debf2b031047b38fe0514fb472ec57caedac81b43b2d0d3a5a'):
     raise SystemExit('Long-context selector differs from the validated Q45 build')
 if fingerprint(Path('medium.cubin')) != (6, '7053e71ab8c709a63ffaf2bcb7afde9708e250c9220b03cb6e08cbb74f5efda0'):

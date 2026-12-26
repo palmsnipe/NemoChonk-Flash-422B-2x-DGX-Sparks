@@ -1,0 +1,368 @@
+--- a/cuda_engine.zig
++++ b/cuda_engine.zig
+@@ -4,6 +4,7 @@
+ // Modified for Q3 on 2026-12-20. Portions from palmsnipe f151fcb (Apache-2.0).
+ //! Mistral 5 batched M=B continuous decode, chunked prefill, and MTP-3 verify CUDA engine.
+ const std = @import("std");
++const coupled = @import("coupled.zig");
+ const copy = @import("verified_copy.zig");
+ const kv_pool_mod = @import("kv_pool.zig");
+ const config_mod = @import("config.zig");
+@@ -134,6 +135,8 @@
+     replay: Replay = .{},
+     // Bits 0/1/2: medium selection, decode overlap, wide draft depth.
+     trial: u8 = 0,
++    replay_flags: u8 = 0,
++    target_probs: [8][4]f32 = @splat(@splat(0)),
+     pin: usize = 0,
+     a: Allocator,
+     cuda: Cuda,
+@@ -489,14 +492,24 @@
+         // Reject different sampler builds before either rank captures its graphs.
+         const long_mode = try envChoice("TF_M5_LONG_MODE", 0);
+         if (long_mode > 3 or (long_mode != 0 and (max_seq != 524288 or clamped_slots != 8 or options.tile != 64))) return error.BadExperimentFlag;
+-        const combined = std.hash.Wyhash.hash(std.hash.Wyhash.hash(0x51353801, cubin), @embedFile("sampling.cubin"));
++        const modules = std.hash.Wyhash.hash(std.hash.Wyhash.hash(0x51353801, cubin), @embedFile("sampling.cubin"));
++        const combined = std.hash.Wyhash.hash(modules, @embedFile("concentration.cubin"));
+         const trial = try envChoice("TF_M5_TRIAL", 0);
+         if (trial & 8 != 0 and profile_prefill != 2) return error.BadExperimentFlag;
+         if (trial > 127 or (trial != 0 and (long_mode != 1 or options.overlap != 3 or
+             shared_cap != 4 or cfg.moe.num_experts_per_tok != 10 or cfg.dim != 5632 or
+             cfg.moe.expert_latent_dim != 1536 or !mtp_enabled))) return error.BadExperimentFlag;
++        const replay_flags = try envChoice("TF_M5_REPLAY", 0);
++        if (replay_flags != 0) {
++            if (trial != 34) return error.BadExperimentFlag;
++            switch (replay_flags) {
++                1, 3, 7, 11, 17, 49 => {},
++                else => return error.BadExperimentFlag,
++            }
++            std.debug.print("[coupled] mode={d}\n", .{replay_flags});
++        }
+         const selector: []const u8 = if (trial & 1 != 0) @embedFile("medium.cubin") else @embedFile("parallel.cubin");
+-        const cubin_hash_lo = std.hash.Wyhash.hash(combined ^ @as(u64, long_mode) ^ (@as(u64, trial) << 8), selector);
++        const cubin_hash_lo = std.hash.Wyhash.hash(combined ^ @as(u64, long_mode) ^ (@as(u64, trial) << 8) ^ (@as(u64, replay_flags) << 16), selector);
+         std.debug.print("[v09] trial={d} experts={d}\n", .{ trial, cfg.moe.num_experts_per_tok });
+ 
+         const effective_fp8 = ar_fp8 != 0 and comm.supportsP2p();
+@@ -623,6 +636,7 @@
+             .stream = stream,
+             .k = kernels,
+             .trial = trial,
++            .replay_flags = replay_flags,
+             .cfg = cfg,
+             .tp = tp,
+             .comm = comm,
+@@ -1018,6 +1032,7 @@
+         for (self.allocs.items) |ptr| self.cuda.free(ptr);
+         Replay.deinit(self);
+         _ = self.cuda.cuModuleUnload(self.k.lc_mod);
++        _ = self.cuda.cuModuleUnload(self.k.concentration_mod);
+         _ = self.cuda.cuModuleUnload(self.k.sampler_mod);
+         self.allocs.deinit(self.a);
+         self.a.free(self.layers);
+@@ -2244,7 +2259,10 @@
+             (start_pos == 0) != (match_kind == .none) or
+             (start_pos == tokens.len and (partial or match_kind != .snap or !self.prefix.exact_prompt))) return error.BadPrefix;
+         const use_sample = (!partial and temperature > 0.0 and rng != null);
+-        const seed: u64 = if (use_sample) rng.?.random().int(u64) else 0;
++        const seed: u64 = if (!use_sample) 0 else if (self.replay_flags & 1 != 0)
++            coupled.draw(coupled.key(rng.?), tokens.len - 1)
++        else
++            rng.?.random().int(u64);
+         if (self.tp.isDistributed() and self.tp.rank == 0) {
+             const flags: u8 = (if (partial) @as(u8, 0x40) else 0) | @as(u8, @backingInt(match_kind)) | (if (use_sample) @as(u8, 0x80) else 0);
+             try self.comm.sendCtrl(.{
+@@ -2331,7 +2349,11 @@
+         try self.cuda.htodAsync(self.d_seq_slots, std.mem.sliceAsBytes(&seq_slot), self.stream);
+ 
+         while (off < tokens.len) {
+-            const mark = if (off < backup) backup else tail;
++            // End the forward pass at the same 16-aligned position as
++            // the normal internal snapshot. No donor suffix in that pass.
++            const stop = coupled.splitAt(off, tokens.len, self.prefill_chunk, tail, self.tail_guard,
++                mark_ok and self.replay_flags & 16 != 0);
++            const mark = if (stop != 0) stop else if (off < backup) backup else tail;
+             const n = prefix_mod.nextCount(off, tokens.len, self.prefill_chunk, mark, grid);
+             self.dsa_start = off;
+             const is_last = (off + n == tokens.len);
+@@ -2364,7 +2386,8 @@
+                 self.cuda.syncStream(self.stream) catch {};
+                 break :blk monotonicNs();
+             } else 0;
+-            const relative = if (mark_ok and (is_last or off + n == tail)) prefix_mod.internalAnchor(self.tail_guard, n) else 0;
++            // Never export a cut through a larger forward pass in grid mode.
++            const relative = if (mark_ok and self.replay_flags & (2 | 16) == 0 and (is_last or off + n == tail)) prefix_mod.internalAnchor(self.tail_guard, n) else 0;
+             const checkpoint = if (relative != 0) slot_prefix.pointFor(off + relative, self.prefill_chunk, off + relative) else null;
+             self.mark_base = if (checkpoint) |cp| cp.base else 0;
+             self.mark_len = @intCast(relative);
+@@ -2685,10 +2708,10 @@
+         }
+     }
+ 
+-    fn deriveVerifySeeds(base_seed: u64) [VERIFY_K]u64 {
++    fn deriveVerifySeeds(base_seed: u64, pos: usize, replay: bool) [VERIFY_K]u64 {
+         var seeds: [VERIFY_K]u64 = undefined;
+         for (0..VERIFY_K) |i| {
+-            seeds[i] = base_seed ^ (@as(u64, i) *% 0x9E3779B97F4A7C15);
++            seeds[i] = if (replay) coupled.draw(base_seed, pos + i) else base_seed ^ (@as(u64, i) *% 0x9E3779B97F4A7C15);
+         }
+         return seeds;
+     }
+@@ -2708,8 +2731,8 @@
+     ) !void {
+         if (depth == 0 or depth > MTP_DEPTH) return error.InvalidDraft;
+         const eff_depth = depth;
+-        const base_seed = rng.random().int(u64);
+-        const seeds = deriveVerifySeeds(base_seed);
++        const base_seed = if (self.replay_flags & 1 != 0) coupled.key(rng) else rng.random().int(u64);
++        const seeds = deriveVerifySeeds(base_seed, @intCast(pos), self.replay_flags & 1 != 0);
+         if (self.tp.isDistributed() and self.tp.rank == 0) {
+             try self.comm.sendCtrl(.{
+                 .op = @backingInt(tp_comm.CtrlOp.mtp_sampled),
+@@ -2775,7 +2798,7 @@
+         @memcpy(wire.top_ps[0..n], top_ps);
+         @memcpy(wire.min_ps[0..n], min_ps);
+         for (0..n) |i| {
+-            if (temps[i] > 0) wire.seeds[i] = rngs[i].random().int(u64);
++            if (temps[i] > 0) wire.seeds[i] = if (self.replay_flags & 1 != 0) coupled.key(rngs[i]) else rngs[i].random().int(u64);
+         }
+         const greedy = try mtp_mod.validateShared(&wire, n, depth, self.shared_mtp_cap, self.num_slots, self.max_seq, self.cfg.vocab_size);
+         if (self.tp.isDistributed() and self.tp.rank == 0) {
+@@ -2893,7 +2916,10 @@
+         };
+         var seeds: [MAX_DECODE_SLOTS]u64 = @splat(0);
+         if (any_sampled) {
+-            for (0..B) |i| seeds[i] = rngs[i].random().int(u64);
++            for (0..B) |i| seeds[i] = if (self.replay_flags & 1 != 0)
++                coupled.lane(coupled.draw(coupled.key(rngs[i]), @intCast(positions[i])), i)
++            else
++                rngs[i].random().int(u64);
+         }
+         if (self.tp.isDistributed() and self.tp.rank == 0) {
+             const DecodeWire = extern struct {
+@@ -3088,7 +3114,7 @@
+                 .mtp_sampled => {
+                     var out_toks: [VERIFY_K]u32 = undefined;
+                     var out_cnt: usize = 0;
+-                    const seeds = deriveVerifySeeds(hdr.seed0);
++                    const seeds = deriveVerifySeeds(hdr.seed0, @intCast(hdr.start_pos), self.replay_flags & 1 != 0);
+                     if (hdr.flags == 0 or hdr.flags > MTP_DEPTH) return error.InvalidDraft;
+                     const depth: usize = hdr.flags;
+                     try self.execMtpSampled(
+--- a/cuda_mtp.zig
++++ b/cuda_mtp.zig
+@@ -3,6 +3,7 @@
+ // Modified for Q3 on 2026-12-20. Portions from palmsnipe f151fcb (Apache-2.0).
+ //! Mistral 5 built-in MTP-3 speculative drafter, batched verify, and GDP snapshot rollback.
+ const std = @import("std");
++const coupled = @import("coupled.zig");
+ const copy = @import("verified_copy.zig");
+ const config_mod = @import("config.zig");
+ const cuda_api = @import("cuda_api.zig");
+@@ -1195,7 +1196,10 @@
+             v_slots[i * k + j] = slots[i];
+             v_pos[i * k + j] = wire.positions[i] + @as(i32, @intCast(j));
+         }
+-        for (0..depth) |j| seeds[j][i] = wire.seeds[i] ^ (@as(u64, j) *% 0x9E3779B97F4A7C15);
++        for (0..depth) |j| seeds[j][i] = if (self.replay_flags & 1 != 0)
++            coupled.lane(coupled.draw(wire.seeds[i], @as(usize, @intCast(wire.positions[i])) + j), i)
++        else
++            wire.seeds[i] ^ (@as(u64, j) *% 0x9E3779B97F4A7C15);
+     }
+     try self.uploadMtpSlotIds(slots);
+     try self.cuda.htodAsync(self.mtp.d_mtp_tids, std.mem.sliceAsBytes(wire.tokens[0..n]), self.stream);
+@@ -1245,6 +1249,29 @@
+             h_toks[i * k + accepted] = predictions[i * k + accepted];
+             h_nacc[i] = @intCast(accepted);
+         }
++    } else if (self.replay_flags & 1 != 0) {
++        var params: coupled.Params = .{};
++        var inputs: [tp_plan.max_verify_rows]i32 = undefined;
++        for (0..n) |i| {
++            const pos: usize = @intCast(wire.positions[i]);
++            for (0..k) |j| params.set(i * k + j, coupled.draw(wire.seeds[i], pos + j), wire.temps[i], wire.top_ps[i], wire.min_ps[i]);
++        }
++        if (self.replay_flags & 32 != 0 and self.tp.rank == 0 and n >= 5) {
++            // Only rank 0 schedules the next depth. Enqueue the 16-byte
++            // summaries before reusing draft scratch for the sampler.
++            var logits = self.logits_buf;
++            var out = self.mtp.draft_logits;
++            var width: i32 = @intCast(k);
++            var vocab_size: i32 = @intCast(self.cfg.vocab_size);
++            var args = [_]?*anyopaque{ &logits, &out, &width, &vocab_size };
++            try self.cuda.launchOn(self.stream, self.k.concentration, .{ @intCast(n), 1, 1 }, .{ 256, 1, 1 }, 0, &args);
++            try self.cuda.dtohAsync(std.mem.sliceAsBytes(self.target_probs[0..n]), out, self.stream);
++        }
++        try params.sample(self, rows);
++        try self.cuda.dtohAsync(std.mem.sliceAsBytes(h_toks[0..rows]), self.mtp.d_sample_out, self.stream);
++        try self.cuda.dtohAsync(std.mem.sliceAsBytes(inputs[0..rows]), self.d_token_ids, self.stream);
++        try self.cuda.syncStream(self.stream);
++        for (0..n) |i| h_nacc[i] = greedyMatches(h_toks[i * k ..][0..k], inputs[i * k ..][0..k]);
+     } else {
+         var mixed = false;
+         var mixed_inputs: [tp_plan.max_verify_rows]i32 = undefined;
+@@ -1772,17 +1799,31 @@
+         try self.recordBatch(1, @intCast(vk), true, true, false);
+     }
+ 
+-    // Exact independent rejection decisions and a single read of the token IDs.
+-    var opts: Samplers = .{};
+-    opts.temps[0] = temp;
+-    opts.top_ps[0] = top_p;
+-    opts.min_ps[0] = min_p;
+-    opts.seeds[0] = seeds[MTP_DEPTH];
+-    try launchParallelSampler(self, 0, 1, depth, self.mtp.d_all_drafts, &opts);
+     var h_toks: [VERIFY_K]i32 = @splat(0);
+-    try self.cuda.dtohAsync(std.mem.sliceAsBytes(h_toks[0..vk]), self.mtp.d_sample_out, self.stream);
+-    try self.cuda.syncStream(self.stream);
+-    var h_nacc = finalizeSampler(h_toks[0..vk]);
++    var h_nacc: i32 = 0;
++    if (self.replay_flags & 1 != 0) {
++        var params: coupled.Params = .{};
++        var drafts: [MTP_DEPTH]i32 = undefined;
++        for (0..vk) |j| params.set(j, seeds[j], temp, top_p, min_p);
++        try params.sample(self, vk);
++        try self.cuda.dtohAsync(std.mem.sliceAsBytes(h_toks[0..vk]), self.mtp.d_sample_out, self.stream);
++        try self.cuda.dtohAsync(std.mem.sliceAsBytes(drafts[0..depth]), self.mtp.d_all_drafts, self.stream);
++        try self.cuda.syncStream(self.stream);
++        var accepted: usize = 0;
++        while (accepted < depth and drafts[accepted] == h_toks[accepted]) : (accepted += 1) {}
++        h_nacc = @intCast(accepted);
++    } else {
++        // Exact independent rejection decisions and a single read of the token IDs.
++        var opts: Samplers = .{};
++        opts.temps[0] = temp;
++        opts.top_ps[0] = top_p;
++        opts.min_ps[0] = min_p;
++        opts.seeds[0] = seeds[MTP_DEPTH];
++        try launchParallelSampler(self, 0, 1, depth, self.mtp.d_all_drafts, &opts);
++        try self.cuda.dtohAsync(std.mem.sliceAsBytes(h_toks[0..vk]), self.mtp.d_sample_out, self.stream);
++        try self.cuda.syncStream(self.stream);
++        h_nacc = finalizeSampler(h_toks[0..vk]);
++    }
+     try self.comm.checkRoceHealth();
+     try self.comm.confirmRoce();
+ 
+--- a/cuda_types.zig
++++ b/cuda_types.zig
+@@ -45,6 +45,8 @@
+ pub const Kernels = struct {
+     mod: cuda_api.CUmodule,
+     sampler_mod: cuda_api.CUmodule,
++    concentration_mod: cuda_api.CUmodule,
++    concentration: CUfunction,
+     lc_mod: cuda_api.CUmodule,
+     lc_count: CUfunction,
+     lc_cut: CUfunction,
+@@ -244,6 +246,8 @@
+ 
+     pub fn load(c: *const Cuda, cubin: []const u8, selector: []const u8) !Kernels {
+         const mod = try c.loadModule(cubin);
++        const signals = try c.loadModule(@embedFile("concentration.cubin"));
++        errdefer _ = c.cuModuleUnload(signals);
+         const sampler = try c.loadModule(@embedFile("sampling.cubin"));
+         errdefer _ = c.cuModuleUnload(sampler);
+         const lc = try c.loadModule(selector);
+@@ -255,6 +259,8 @@
+         return .{
+             .mod = mod,
+             .sampler_mod = sampler,
++            .concentration_mod = signals,
++            .concentration = try c.getFn(signals, "q45_concentration"),
+             .lc_mod = lc,
+             .lc_count = try c.getFn(lc, "lc_count"),
+             .lc_cut = try c.getFn(lc, "lc_cut"),
+--- a/scheduler.zig
++++ b/scheduler.zig
+@@ -4,6 +4,7 @@
+ // Modified for Q3 on 2026-12-20. Portions from palmsnipe f151fcb (Apache-2.0).
+ //! Continuous batching GPU scheduler for Mistral 5 (batched prefill + M=B decode).
+ const std = @import("std");
++const entropy = @import("entropy.zig");
+ const copy = @import("verified_copy.zig");
+ const kv_pool_mod = @import("kv_pool.zig");
+ const engine_mod = @import("cuda_engine.zig");
+@@ -39,6 +40,7 @@
+     draft_limit: usize = 7,
+     conf_override: ?f32 = null,
+     shared_limit: usize = 4,
++    governor: entropy.Governor = entropy.Governor.init(1, 2, 2, .{}),
+     no_copy: bool = false,
+     wide_copy: bool = true,
+     wide_prediction: bool = true,
+@@ -386,6 +388,10 @@
+ 
+     fn prefillPieceEnd(self: *Scheduler, len: usize, start: usize) usize {
+         if (!self.eng.interleave) return len;
++        // Use the same per-grid slice boundaries with and without active
++        // decoders. Otherwise arrival order changes the FP8 forward shape.
++        if (self.eng.replay_flags & 16 != 0 and self.prefill_slice_active != 0)
++            return prefix_mod.relativePieceEnd(len, start, self.prefill_slice_active, self.eng.prefill_chunk);
+         if (self.prefill_latency and start == 0 and len >= self.eng.prefill_chunk and self.prefill_slice_active != 0) {
+             return prefix_mod.pieceEndGrid(len, start, @min(2048, self.prefill_slice_active), self.eng.prefill_chunk);
+         }
+@@ -647,7 +653,16 @@
+             for (reqs[0..B]) |r| shared_depth = @min(shared_depth, r.shared_limit, r.outputBudget(@intCast(@min(self.eng.max_seq, self.eng.kvSlotCap(r.slot)))) -| 1);
+             const full = self.eng.sharedDepth(B);
+             var policy10: ?*DepthCosts = null;
+-            if (B >= 5 and self.eng.trial & 64 != 0 and shared_depth == full) {
++            const monitor = B >= 5 and self.eng.replay_flags & 32 != 0 and std.mem.max(f32, temps[0..B]) > 0;
++            if (monitor) {
++                // One width for the Q45 graph. A single uncertain
++                // stream should not throttle seven predictable peers.
++                var shallow: usize = 0;
++                for (reqs[0..B]) |req| {
++                    if (req.temperature > 0 and req.governor.governDepth(2) == 1) shallow += 1;
++                }
++                if (shallow * 2 > B) shared_depth = @min(shared_depth, 1);
++            } else if (B >= 5 and (self.eng.trial & 64 != 0 or self.eng.replay_flags & 4 != 0) and shared_depth == full) {
+                 const context = std.mem.max(i32, pos_arr[0..B]);
+                 const bucket: usize = if (context < 2048) 0 else if (context < 65536) 1 else 2;
+                 const c = &costs[B-5][@intFromBool(std.mem.max(f32, temps[0..B]) > 0)][bucket];
+@@ -658,7 +673,8 @@
+                 for (reqs[0..B], 0..) |r, i| probabilities[i] = reqAcceptProb(r);
+                 shared_depth = wideDepth(probabilities[0..B], shared_depth);
+             } else if (shared_depth > 2) shared_depth = chooseDynamicDepth(reqs[0..B], shared_depth, false);
+-            const eligible = shared_depth != 0 and sharedEligible(reqs[0..B], self.eng.max_seq, shared_depth, self.sampled_topp_spec);
++            const direct = self.eng.replay_flags & 8 != 0 and std.mem.max(f32, temps[0..B]) > 0;
++            const eligible = !direct and shared_depth != 0 and sharedEligible(reqs[0..B], self.eng.max_seq, shared_depth, self.sampled_topp_spec);
+             const adapt = self.eng.adaptive_shared and eligible;
+             if (adapt) policy.select(reqs[0..B]);
+             const plain = adapt and policy.remaining != 0;
+@@ -694,6 +710,9 @@
+                 if (policy10) |c| c.record(reqs[0..B], counts[0..B], shared_depth, full, t1.nanoseconds - t0.nanoseconds);
+                 if (adapt) policy.speculative(counts[0..B], shared_depth, @intCast(@max(t1.nanoseconds - t0.nanoseconds, 1)));
+                 for (0..B) |i| {
++                    if (monitor and temps[i] > 0) {
++                        _ = reqs[i].governor.observe(entropy.Signal.fromTopProbs(&self.eng.target_probs[i]));
++                    }
+                     observeAcceptance(reqs[i], shared_depth, counts[i] - 1);
+                     self.accepted_total += counts[i] - 1;
+                     self.deliverLocked(reqs[i], outputs[i][0..counts[i]], false, t1.nanoseconds);
+@@ -974,6 +993,7 @@
+         const budget = r.outputBudget(@intCast(@min(self.eng.max_seq, self.eng.kvSlotCap(r.slot))));
+         if (pos < 1 or budget < 2) return false;
+         const greedy = r.temperature <= 0;
++        if (!greedy and self.eng.replay_flags & 8 != 0) return false;
+         if (!greedy and !self.sampledSpecEligible(r.temperature, r.top_p, budget)) return false;
+         const cap = @min(engine_mod.NGRAM_MAX_DRAFT, budget - 1);
+         var draft: [engine_mod.NGRAM_MAX_DRAFT]i32 = undefined;
+@@ -1636,6 +1656,7 @@
+     var eng: engine_mod.Engine = undefined;
+     eng.num_slots = 2;
+     eng.interleave = true;
++    eng.replay_flags = 0;
+     eng.prefill_chunk = 12288;
+     var sched = try Scheduler.init(a, std.testing.io, &eng);
+     defer sched.deinit();
+@@ -1654,6 +1675,10 @@
+     try std.testing.expectEqual(@as(usize, 12289), sched.prefillPieceEnd(12289, 2048));
+     sched.prefill_latency = false;
+ 
++    eng.replay_flags = 17;
++    try std.testing.expectEqual(@as(usize, 4096), sched.prefillPieceEnd(20000, 2048));
++    try std.testing.expectEqual(@as(usize, 12288), sched.prefillPieceEnd(20000, 10240));
++    eng.replay_flags = 0;
+     // Concurrent decoding active on slot 1: prefill slices into 2048-token quanta.
+     var decoding = prefilling;
+     decoding.decode_start_ns = 12345;

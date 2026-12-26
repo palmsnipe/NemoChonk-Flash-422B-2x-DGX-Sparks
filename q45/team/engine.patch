@@ -1,0 +1,66 @@
+--- a/cuda_engine.zig
++++ b/cuda_engine.zig
+@@ -504,7 +504,7 @@
+         if (replay_flags != 0) {
+             if (trial != 34) return error.BadExperimentFlag;
+             switch (replay_flags) {
+-                1, 3, 7, 11, 17, 49, 113, 177 => {},
++                1, 3, 7, 11, 17, 49, 51, 113, 177 => {},
+                 else => return error.BadExperimentFlag,
+             }
+             std.debug.print("[coupled] mode={d}\n", .{replay_flags});
+@@ -2426,7 +2426,12 @@
+ 
+             const retain = partial and self.trial & 32 != 0 and self.pin != 0 and
+                 off + n > self.pin and slot_prefix.points.len == 2 and slot_prefix.points[0].pos == self.pin;
+-            if (grid and !retain and (!is_last or partial)) {
++            if (partial and self.replay_flags == 51 and self.pin != 0 and off + n == self.pin and
++                self.pin % self.prefill_chunk != 0 and slot_prefix.points.len == 2)
++            {
++                // Only save the exact output of a completed slice. The edit tail stays independent.
++                try self.prefix.savePoint(self, slot, &slot_prefix.points[0], off + n, last_h);
++            } else if (grid and !retain and (!is_last or partial)) {
+                 if (slot_prefix.pointFor(off + n, self.prefill_chunk, mark)) |point| {
+                     try self.prefix.savePoint(self, slot, point, off + n, last_h);
+                 }
+@@ -3059,7 +3064,7 @@
+                     try self.comm.recvCtrlPayload(std.mem.sliceAsBytes(suffix));
+                     if (!partial) try buf.check(hdr.start_pos, hdr.seed1);
+                     if (partial and hdr.seed1 != 0 and (self.trial & 32 == 0 or hdr.seed1 > self.max_seq or
+-                        hdr.seed1 % self.prefill_chunk != 0)) return error.BadPrefix;
++                        !@import("affinity.zig").validPin(hdr.seed1, self.prefill_chunk, self.replay_flags == 51))) return error.BadPrefix;
+                     self.pin = if (partial) @intCast(hdr.seed1) else 0;
+                     _ = try self.execPrefillFrom(
+                         slot,
+--- a/scheduler.zig
++++ b/scheduler.zig
+@@ -1180,8 +1180,14 @@
+         } else self.priority_left -= 1;
+         self.decode_credit = if (pick.prompt_ids.len - pick.prefill_offset > 256) 7 else 0;
+         if (self.eng.trial & 32 != 0) {
+-            const candidate = @import("sibling.zig").pinFor(pick, self.active, self.eng.prefill_chunk);
+-            if (candidate == 0 or candidate >= pick.prefill_offset) pick.pin = candidate;
++            const grid = @import("sibling.zig").pinFor(pick, self.active, self.eng.prefill_chunk);
++            const affinity = self.eng.replay_flags == 51;
++            const candidate = if (affinity)
++                @import("affinity.zig").refine(pick, self.active, self.eng.prefill_chunk, self.prefill_slice_active, grid)
++            else
++                grid;
++            if ((candidate == 0 and (!affinity or pick.pin > pick.prefill_offset)) or
++                candidate >= pick.prefill_offset) pick.pin = candidate;
+             self.eng.pin = pick.pin;
+         }
+         return pick;
+@@ -1217,7 +1223,11 @@
+             if (!self.eng.kv_pool.canAdmit(active_min, head.prompt_ids.len + 1)) return null;
+         }
+         const req = self.pending.orderedRemove(0);
+-        const match = self.eng.prefix.findBestIdle(idle_mask[0..self.active.len], req.prompt_ids).?;
++        const mask = idle_mask[0..self.active.len];
++        const match = if (self.eng.replay_flags == 51)
++            @import("affinity.zig").pick(&self.eng.prefix, mask, req, self.pending.items)
++        else
++            self.eng.prefix.findBestIdle(mask, req.prompt_ids).?;
+         std.debug.print("[Prefix] prompt={d} common={d} reused={d} compute={d} source={s} slot={d}\n", .{
+             req.prompt_ids.len, match.common, match.matched, req.prompt_ids.len - match.matched, @tagName(match.kind), match.slot,
+         });
