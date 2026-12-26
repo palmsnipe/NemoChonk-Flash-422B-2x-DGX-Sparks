@@ -114,3 +114,100 @@ python3 -B q45/replay/report.py logs/{internal,grid,adaptive,direct,split,entrop
 For the independent kernel check, build check.cpp with a C++17 compiler,
 the CUDA include directory and -lcuda. Pass the built sampling.cubin,
 AllOpt.cubin and concentration.cubin in that order on each idle Spark.
+
+## Two-Spark results, December 26, 2026
+
+Implementation `0028c2d` was tested with the same local Q45 EXL3 checkpoint,
+TP2, 8 × 524,288, 4,194,304 total sharded KV positions, 2,048 MiB projections
+per rank, vision, ten experts per token, overlap 3 and shared prompt checkpoints.
+Launch checks retained the 117 GiB floor, 10 GiB planner reserve and 1,792 MiB
+vision allowance. Both guards remained at 5 GiB for 4 seconds and 2 GiB hard.
+No weights, clocks or model settings were changed for this test.
+
+[Run-level results](results.csv) · [Per-request fingerprints](audit.csv)
+
+### Where repeatability was lost
+
+The CUDA sampler incorporates the physical row number into the random draw.
+The older speculative loop also consumed a new PRNG value per round. Varying
+draft length could therefore change the variates for subsequent positions.
+The independent CUDA probe on each Spark counted 671/896 differences versus
+row zero before cancellation. Across 3,072 target-row checks per GPU, coupling
+produced no mismatches. The GPU top-probability test also passed on both
+nodes, including invalid-input fallback.
+
+For short, cached, independent prompts, modes 3 and 11 matched on all 15
+sampled responses at widths 1, 2, 4 and 8. Mode 3 gave 50.43, 84.65, 132.20
+and 164.60 aggregate tokens/s, versus 27.41, 46.98, 78.54 and 120.92 for
+direct decoding. Those are single waves. They isolate speculation within
+the new sampling scheme. The release already has speculative decoding.
+
+### Recurrent checkpoint consistency
+
+The target was 12,341 tokens. The two sources shared 12,292 and 12,295 tokens
+with it. Both could donate the 12,272 checkpoint. Each arm used the same
+64 target seeds. The two TTFTs are the first target replay after each source.
+
+| Mode | First-token agreements | Tokens restored | Replay TTFT (ms) | Cold source TTFT (s) |
+|---|---:|---:|---:|---:|
+| 1, internal | 50/64 | 12,272 | 325 / 322 | 6.14 / 5.19 |
+| 3, grid | 64/64 | 7,168 | 2,212 / 2,187 | 6.58 / 5.18 |
+| 7, grid and cost | 64/64 | 7,168 | 2,192 / 2,189 | 6.16 / 5.18 |
+| 17, completed split | 64/64 | 12,272 | 319 / 320 | 5.93 / 5.81 |
+| 49, completed split and entropy | 64/64 | 12,272 | 332 / 330 | 6.10 / 5.86 |
+
+This isolates a dependence on the source prefill path even with generation
+capped at one token. It does not identify a specific faulty GPU instruction.
+Grid fallback alone still let arrival order change prefill geometry. Between
+the two grid launches, 15/24 greedy and 21/24 sampled shared code responses
+matched. The source slot and cold prompt order differed. The two completed
+split launches agreed on all 128 first-token probes and all 72 timed responses,
+including 24 greedy and 24 sampled code responses. Repeated waves reuse the
+same snapshots. These are targeted regression checks, not independent samples
+of model quality or a guarantee of bitwise identity for arbitrary workloads.
+
+### Draft depth
+
+Aggregate client decode uses total completion tokens less one per request
+divided by the interval from the first emitted token to the last completion.
+The figures below are medians of three warm waves at concurrency eight.
+Each code arm used 16,436–16,437 prompt tokens, 64 output tokens at most,
+temperature 0 or 0.6 and top-p 1 or 0.95 respectively. Invented names used
+32 prompt tokens, a 128-token budget, temperature 1, top-p 1 and different
+matched seeds per repetition. Each timed request reused its exact prompt.
+
+| Profile | Greedy code | Sampled code | Invented names |
+|---|---:|---:|---:|
+| v0.10.0 release | 147.55 | 133.21 | 125.08 |
+| 3, grid control | 152.68 | 130.08 | 116.06 |
+| 7, grid and measured cost | 138.01 | 131.34 | 125.89 |
+| 17, completed split control | 142.41 | 125.17 | 116.48 |
+| 49, completed split and entropy | 143.96 | 127.61 | 132.27 |
+
+Versus the release, mode 49 measured −2.4% on greedy code, −4.2% on
+sampled code and +5.7% on invented names. These compare the whole feature
+set. Changing the sampler and prefill path can change the outputs, even
+with the same request. The release reproduced 10/19 regrouped short answers.
+Mode 49 matched 19/19. These comparisons use the eight-wide result as the
+reference, then match the same bodies at widths one, two and four, in reverse
+order and as the four sampled lanes in a mixed batch. They test consistency,
+not code quality. Keep the production profile as the default for now.
+
+Compare 7 with 3 and 49 with 17. Only the last pair reproduced all timed
+outputs. At full width the entropy policy cut average depth from 1.985 to
+1.012 on invented names. Accepted proposals rose from 33.56% to 47.75% of
+attempts, while total accepted proposals fell from 1,082 to 932. Avoiding
+wasted attempts paid for more rounds. Median throughput rose 13.6%. Sampled
+code improved 1.9%. Greedy batches do not use the entropy controller.
+Small differences are within plausible run-to-run variation. The experiments
+were sequential with one launch per configuration, with no thermal controls.
+
+The completed split and entropy build passed the concurrent digit task (8/8),
+15 reasoning-effort checks, three image formats and the image tool-call check.
+The full build passed 11 Zig suites including repeated dependency tests. Both
+vision and text-only patch stacks applied cleanly to the pinned source.
+These runs do not fill all four million KV positions or grade generated code.
+
+Run `python3 -B q45/replay/answers.py "$url"` for the concurrent digit check.
+To recreate audit.csv, give report.py the same inputs and add
+`--audit audit.csv`. The wave counters in that file repeat once per client.

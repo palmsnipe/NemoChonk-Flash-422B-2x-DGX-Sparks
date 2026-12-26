@@ -59,17 +59,38 @@ def describe(name, d, w):
         w.writerow([name, *group])
 
 
+def audit(results, path):
+    # No prompt text or model content. Leave enough information to verify matching.
+    with path.open('w', newline='') as f:
+        w = csv.writer(f, lineterminator='\n')
+        w.writerow(['profile', 'wave', 'client', 'prompt', 'cached', 'output', 'ttft_ms',
+                    'input_hash', 'output_hash', 'wave_tps', 'accepted', 'drafted'])
+        for name, d in results.items():
+            for key, wave in d.items():
+                for i, row in enumerate(wave['rows']):
+                    w.writerow([name, key, i, row['prompt'], row['cached'], row['output'],
+                                round(row['first'] * 1000, 2), row['input_hash'], row['output_hash'],
+                                wave['tps'], wave['accepted'], wave['drafted']])
+
+
 def main():
+    import argparse
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--audit', type=Path)
+    parser.add_argument('files', nargs='+', type=Path)
+    args = parser.parse_args()
     writer = csv.writer(sys.stdout, lineterminator='\n')
     writer.writerow(['profile', 'workload', 'run1', 'run2', 'run3', 'median_tps', 'c8_accepted',
                      'c8_drafts', 'c8_rounds', 'c8_depth', 'c8_accept_pct', 'full_hits_of_24'])
-    results = {p.stem: read(p) for p in map(Path, sys.argv[1:])}
+    results = {p.stem: read(p) for p in args.files}
+    if args.audit:
+        audit(results, args.audit)
     for name, d in results.items():
         describe(name, d, writer)
     for a, b in [('grid', 'adaptive'), ('grid', 'direct'), ('split', 'entropy'), ('grid', 'split')]:
         if not {a, b} <= results.keys():
             continue
-        for stem in ['solo-', 'sample-', 'code-', 'repeat-entropy-']:
+        for stem in ['P5-token', 'P2-token', 'solo-', 'sample-', 'code-', 'repeat-entropy-']:
             shared = results[a].keys() & results[b].keys()
             keys = [k for k in sorted(shared) if k.startswith(stem)]
             if keys:
