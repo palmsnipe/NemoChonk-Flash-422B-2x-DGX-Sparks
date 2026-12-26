@@ -12,6 +12,8 @@ Thanks to [@Alexbob0](https://github.com/Alexbob0) for the [Q45 TensorFold engin
 
 [Expert overlap and reasoning](q45/v09/README.md) · [64K and 128K benchmarks](q45/v09/extended/README.md) · [Parallel Top-K](q45/long/README.md)
 
+[v0.10.0 experimental branch and two-Spark measurements](q45/v010/README.md)
+
 ## New in v0.9.0
 
 **Q45 now honors the requested reasoning level.** The chat endpoint maps `reasoning_effort` to the model's native low, high and max settings. Minimal maps to low, medium to high and xhigh to max. Thinking stays off when no setting is requested. Explicit thinking flags take precedence. Keep the level consistent across a conversation to maximize prefix reuse.
