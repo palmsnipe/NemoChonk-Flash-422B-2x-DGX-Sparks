@@ -28,11 +28,11 @@ class RecipeTests(unittest.TestCase):
             shutil.copy(ROOT/'local.sh.example', root/'local.sh')
             shutil.copy(ROOT/'q45/profile.sh', root)
             base = (root/'local.sh').read_text()
-            def inspect(ctx, slots=8, vision=1, cache=2048, persist=0, opts=""):
+            def inspect(ctx, slots=8, vision=1, cache=2048, persist=0, opts="", replay_only=False):
                 (root/'local.sh').write_text(base + f'\nQ45_VISION={vision}\nQ45_CACHE_MIB={cache}\n'
                                              f'Q45_CONTEXT={ctx}\nQ45_PERSIST={persist}\nQ45_SLOTS={slots}\n{opts}\n')
                 return subprocess.run(['bash', '-euc', 'source profile.sh; source profile.sh; '
-                    'echo "$PARALLEL $CONTEXT $MIN_AVAILABLE_GIB $MEMGUARD_GIB $MEMGUARD_HARD_GIB $Q45_LONG_MODE $Q45_TRIAL"'],
+                    + ('echo "$Q45_REPLAY"' if replay_only else 'echo "$PARALLEL $CONTEXT $MIN_AVAILABLE_GIB $MEMGUARD_GIB $MEMGUARD_HARD_GIB $Q45_LONG_MODE $Q45_TRIAL"')],
                     cwd=root, env=dict(PATH=os.environ['PATH'], HOME=os.environ['HOME']),
                     capture_output=True, text=True)
             self.assertEqual(inspect(1048576, 4, vision=0).stdout.strip(), '4 1048576 117 5 2 0 0')
@@ -45,8 +45,11 @@ class RecipeTests(unittest.TestCase):
             for mode in range(4):
                 active = inspect(524288, opts=f'{tuned}\nQ45_LONG_MODE={mode}')
                 self.assertEqual(active.stdout.strip(), f'8 524288 117 5 2 {mode} {34 if mode == 1 else 0}', active.stderr)
-            for replay in (0, 1, 3, 7, 11, 17, 49, 113, 177):
-                active = inspect(524288, opts=f'{tuned}\nQ45_REPLAY={replay}')
+            self.assertEqual(inspect(524288, opts=tuned, replay_only=True).stdout.strip(), '51')
+            self.assertEqual(inspect(524288, replay_only=True).stdout.strip(), '0')
+            for replay in (0, 1, 3, 7, 11, 17, 49, 51, 113, 177):
+                active = inspect(524288, opts=f'{tuned}\nQ45_REPLAY={replay}', replay_only=True)
+                self.assertEqual(active.stdout.strip(), str(replay))
                 self.assertEqual(active.returncode, 0, active.stderr)
             for bad in ('2', '33', '64', '81', '99', '128', '176', '241', '177\nQ45_TRIAL=66', '03', 'bad', '1\nQ45_TRIAL=66'):
                 self.assertNotEqual(inspect(524288, opts=f'{tuned}\nQ45_REPLAY={bad}').returncode, 0)

@@ -14,7 +14,12 @@ fi
 exec 9>q45.lock
 flock -n 9
 remote() { ssh -o BatchMode=yes -n "$WORKER" "cd '$PWD' && $1"; }
-worker() { remote "ENGINE=q45 Q45_ROOT='$Q45_ROOT' Q45_CACHE_MIB=$Q45_CACHE_MIB Q45_CHUNK=$Q45_CHUNK Q45_PERSIST=$Q45_PERSIST Q45_IDLE=$Q45_IDLE Q45_DYNAMIC=$Q45_DYNAMIC Q45_LONG_MODE=$Q45_LONG_MODE Q45_TRIAL=$Q45_TRIAL Q45_REPLAY=$Q45_REPLAY bash q45/rank.sh 1 $1"; }
+worker() {
+    # A previous worker checkout may reject the new replay mode even on stop.
+    local replay=$Q45_REPLAY
+    if [[ $1 == stop ]]; then replay=0; fi
+    remote "ENGINE=q45 Q45_ROOT='$Q45_ROOT' Q45_CACHE_MIB=$Q45_CACHE_MIB Q45_CHUNK=$Q45_CHUNK Q45_PERSIST=$Q45_PERSIST Q45_IDLE=$Q45_IDLE Q45_DYNAMIC=$Q45_DYNAMIC Q45_LONG_MODE=$Q45_LONG_MODE Q45_TRIAL=$Q45_TRIAL Q45_REPLAY=$replay bash q45/rank.sh 1 $1"
+}
 health() { curl --noproxy '*' --max-time 5 -fsS "http://$API_HOST:$PORT/health"; }
 unit=nemo-q45-vision-$(printf '%s' "$PWD" | sha256sum | cut -c1-12)
 pair_stop() {

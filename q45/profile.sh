@@ -71,9 +71,14 @@ if [[ -z ${Q45_DEPLOYMENT:-} ]]; then
         echo 'Q45 v0.10 modes require 7168-token chunks and RAM-only idle banks' >&2
         return 1
     fi
-    Q45_REPLAY=${Q45_REPLAY:-0}
-    if [[ ! $Q45_REPLAY =~ ^(0|1|3|7|11|17|49|113|177)$ || ( $Q45_REPLAY != 0 && $Q45_TRIAL != 34 ) ]]; then
-        echo 'Q45_REPLAY requires 0 or trial 34 with mode 1, 3, 7, 11, 17, 49, 113 or 177' >&2
+    # Default to coupled sampling with checkpoint affinity on the tested layout.
+    if [[ $Q45_TRIAL == 34 ]]; then
+        Q45_REPLAY=${Q45_REPLAY:-51}
+    else
+        Q45_REPLAY=${Q45_REPLAY:-0}
+    fi
+    if [[ ! $Q45_REPLAY =~ ^(0|1|3|7|11|17|49|51|113|177)$ || ( $Q45_REPLAY != 0 && $Q45_TRIAL != 34 ) ]]; then
+        echo 'Q45_REPLAY requires 0 or trial 34 with mode 1, 3, 7, 11, 17, 49, 51, 113 or 177' >&2
         exit 1
     fi
     export Q45_TRIAL Q45_REPLAY
