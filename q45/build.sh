@@ -57,6 +57,11 @@ cp q45/team/affinity.zig "$Z/"
 patch --batch --fuzz=0 -d "$Z" -p1 < q45/team/engine.patch
 bash q45/code/build.sh "$dest/q45/src/kernels/cuda/mistral5_prefill.cuh" "$dest"
 cp "$dest/certified.cubin" "$Z/"
+case ${Q45_W2:-0} in
+    0) ;;
+    1) NVCC="$nvcc" bash experimental/w2/integrate.sh "$dest" ;;
+    *) echo 'Q45_W2 must be 0 or 1' >&2; exit 1 ;;
+esac
 cp "$dest/medium.cubin" "$dest/parallel.cubin" q45/long/replay.zig "$Z/"
 # Alexbob0 v1.0 q45/rebuild.sh settings, with upstream executable-section verification.
 (
@@ -74,6 +79,9 @@ print('All 222 Q45 CUDA executable sections match')
 if fingerprint(Path('sampling.cubin')) != (2, '9944e35632495039d4a8c6227bbcd7e5d1f52d91f06a4f89c1a09408cc5b1419'):
     raise SystemExit('CUDA executable sections differ from the tested Q45 sampler')
 print('Both local sampling kernels match')
+w2 = Path('w2/w2.cubin')
+if w2.exists() and fingerprint(w2) != (6, 'aa03ca5bc9d9bfab716780f83a6a48ffc9e99c2a3989e17ef72eb1842ad74d80'):
+    raise SystemExit('Grouped W2 kernels differ from the tested build')
 if fingerprint(Path('certified.cubin')) != (1, '7dc14152f11585649b9618c5fed961a63244e22c225fe18f0af1bc51ec84c2e4'):
     raise SystemExit('CUDA executable section differs from the tested certified sampler')
 if fingerprint(Path('concentration.cubin')) != (1, '5adab5fa0228821680d9d5a90f4490bf225741be63d66924129ce7e54aee95f1'):
