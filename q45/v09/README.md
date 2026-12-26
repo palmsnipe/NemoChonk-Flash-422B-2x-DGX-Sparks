@@ -2,6 +2,8 @@
 
 Experimental work based on v0.8.0 (a543935). This branch keeps the same model, routing to ten experts per token, and the same FP8 KV layout. The test profile uses **8 × 524,288 tokens**, 4,194,304 total, sharded across both ranks. Vision stays enabled with 2,048 MiB of projection cache per rank, two idle banks and 7,168-token prefill chunks. The startup planner, engine memory checks, 1,792 MiB vision allowance, 10 GiB reserve and watchdogs are unchanged.
 
+[Extended 64K and 128K expert overlap comparison](extended/README.md) · [Timing ranges and output matches](extended/medians.csv)
+
 ## Switching experiments
 
 Build and sync using the [Q45 instructions](../README.md) on a separate checkout. Start from the head with the existing eight-slot settings, Q45_DYNAMIC=1, Q45_LONG_MODE=1 and Q45_VISION=1. Check both rank logs for the same trial and experts=10. Restart between trials. The ranks check the mode and embedded selector hash during the peer handshake.
