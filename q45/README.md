@@ -109,7 +109,9 @@ using these features. Never mix ranks from different builds.
 
 ## Eight-slot tuning
 
-With v0.8.0, eight 524,288-token slots default to parallel Top-K and the original CUDA score grid. The switch applies independently of the idle banks, draft depth and chunk size. See [selector modes](long/README.md#configuration) and [long-context results](long/extended/README.md).
+With v0.9.0, eight 524,288-token slots default to parallel Top-K and the original CUDA score grid. The switch applies independently of the idle banks, draft depth and chunk size. See [selector modes](long/README.md#configuration) and [long-context results](long/extended/README.md).
+
+The tuned 512K configuration now enables [expert overlap](v09/extended/README.md) when vision, 2,048 MiB projections, RAM-only idle banks, dynamic drafts, 7,168-token chunks and selector mode 1 are active. The launcher resolves the default in the target checkout. To compare with the control, run `Q45_TRIAL=0 ./q45.sh start` on a stopped pair. A regular start restores overlap. [Reasoning levels and experimental settings](v09/README.md) apply to the same rebuilt binary.
 
 These experimental options adapt [@Alexbob0’s v1.1 scheduler](https://github.com/Alexbob0/mistral-5-flash-nemochonk-422b-2x-spark/tree/2331872a8f05f3af0e312a3f9e3917907e7df13e/recipe) to the eight-slot engine. Rebuild and sync both ranks before use. Start from the eight-slot configuration with vision enabled and 2,048 MiB of projections. For a single launch on an idle cluster, run this on the head.
 

@@ -32,20 +32,28 @@ class RecipeTests(unittest.TestCase):
                 (root/'local.sh').write_text(base + f'\nQ45_VISION={vision}\nQ45_CACHE_MIB={cache}\n'
                                              f'Q45_CONTEXT={ctx}\nQ45_PERSIST={persist}\nQ45_SLOTS={slots}\n{opts}\n')
                 return subprocess.run(['bash', '-euc', 'source profile.sh; source profile.sh; '
-                    'echo "$PARALLEL $CONTEXT $MIN_AVAILABLE_GIB $MEMGUARD_GIB $MEMGUARD_HARD_GIB $Q45_LONG_MODE"'],
+                    'echo "$PARALLEL $CONTEXT $MIN_AVAILABLE_GIB $MEMGUARD_GIB $MEMGUARD_HARD_GIB $Q45_LONG_MODE $Q45_TRIAL"'],
                     cwd=root, env=dict(PATH=os.environ['PATH'], HOME=os.environ['HOME']),
                     capture_output=True, text=True)
-            self.assertEqual(inspect(1048576, 4, vision=0).stdout.strip(), '4 1048576 117 5 2 0')
-            self.assertEqual(inspect(1048576, 4).stdout.strip(), '4 1048576 117 5 2 0')
-            self.assertEqual(inspect(393216).stdout.strip(), '8 393216 117 5 2 0')
-            self.assertEqual(inspect(524288).stdout.strip(), '8 524288 117 5 2 1')
-            self.assertEqual(inspect(524288, persist=1).stdout.strip(), '8 524288 117 5 2 1')
+            self.assertEqual(inspect(1048576, 4, vision=0).stdout.strip(), '4 1048576 117 5 2 0 0')
+            self.assertEqual(inspect(1048576, 4).stdout.strip(), '4 1048576 117 5 2 0 0')
+            self.assertEqual(inspect(393216).stdout.strip(), '8 393216 117 5 2 0 0')
+            self.assertEqual(inspect(524288).stdout.strip(), '8 524288 117 5 2 1 0')
+            self.assertEqual(inspect(524288, persist=1).stdout.strip(), '8 524288 117 5 2 1 0')
             tuned = "Q45_IDLE=1\nQ45_DYNAMIC=1\nQ45_CHUNK=7168"
-            self.assertEqual(inspect(524288, opts=tuned).stdout.strip(), '8 524288 117 5 2 1')
+            self.assertEqual(inspect(524288, opts=tuned).stdout.strip(), '8 524288 117 5 2 1 2')
             for mode in range(4):
                 active = inspect(524288, opts=f'{tuned}\nQ45_LONG_MODE={mode}')
-                self.assertEqual(active.stdout.strip(), f'8 524288 117 5 2 {mode}', active.stderr)
-            for r in (inspect(524288, opts='Q45_LONG_MODE=4'), inspect(524288, opts='Q45_LONG_MODE=-1'),
+                self.assertEqual(active.stdout.strip(), f'8 524288 117 5 2 {mode} {2 if mode == 1 else 0}', active.stderr)
+            for bits in range(8):
+                active = inspect(524288, opts=f'{tuned}\nQ45_TRIAL={bits}')
+                self.assertEqual(active.stdout.strip(), f'8 524288 117 5 2 1 {bits}', active.stderr)
+            for opts in ('Q45_DYNAMIC=1', 'Q45_IDLE=1\nQ45_CHUNK=7168'):
+                self.assertEqual(inspect(524288, opts=opts).stdout.strip(), '8 524288 117 5 2 1 0')
+            for r in (inspect(524288, opts=tuned+'\nQ45_TRIAL=8'),
+                      inspect(524288, opts=tuned+'\nQ45_TRIAL=2\nQ45_LONG_MODE=0'),
+                      inspect(1048576, 4, opts='Q45_TRIAL=2'), inspect(393216, opts='Q45_TRIAL=2'),
+                      inspect(524288, opts='Q45_LONG_MODE=4'), inspect(524288, opts='Q45_LONG_MODE=-1'),
                       inspect(393216, opts='Q45_LONG_MODE=1'), inspect(1048576, 4, opts='Q45_LONG_MODE=2'),
                       inspect(524288, opts=tuned, persist=1), inspect(393216, opts=tuned),
                       inspect(524288, opts='Q45_CHUNK=7168'), inspect(524288, opts='Q45_IDLE=2'),
@@ -111,7 +119,7 @@ class RecipeTests(unittest.TestCase):
             (target/'runtime').mkdir(parents=True)
             (target/'runtime/q45.sha256').write_text('fixture')
             script = target/'q45.sh'
-            script.write_text('#!/bin/bash\n[[ -z ${Q45_LONG_MODE+x} ]] || exit 1\necho "forwarded $1"\n')
+            script.write_text('#!/bin/bash\n[[ -z ${Q45_LONG_MODE+x} && -z ${Q45_TRIAL+x} ]] || exit 1\necho "forwarded $1"\n')
             script.chmod(0o755)
             (root/'local.sh').write_text((ROOT/'local.sh.example').read_text() +
                                          f'Q45_DEPLOYMENT="{target}"\n')

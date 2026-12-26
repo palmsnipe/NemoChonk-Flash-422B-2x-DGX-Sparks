@@ -1,16 +1,17 @@
-# Q45 experiments on two GB10s
+# Q45 v0.9.0 on two GB10s
 
-Experimental work based on v0.8.0 (a543935). This branch keeps the same model, routing to ten experts per token, and the same FP8 KV layout. The test profile uses **8 × 524,288 tokens**, 4,194,304 total, sharded across both ranks. Vision stays enabled with 2,048 MiB of projection cache per rank, two idle banks and 7,168-token prefill chunks. The startup planner, engine memory checks, 1,792 MiB vision allowance, 10 GiB reserve and watchdogs are unchanged.
+This release builds on v0.8.0 (a543935) and keeps the same model, routing to ten experts per token, and the same FP8 KV layout. The test profile uses **8 × 524,288 tokens**, 4,194,304 total, sharded across both ranks. Vision stays enabled with 2,048 MiB of projection cache per rank, two idle banks and 7,168-token prefill chunks. The startup planner, engine memory checks, 1,792 MiB vision allowance, 10 GiB reserve and watchdogs are unchanged.
 
 [Extended 64K and 128K expert overlap comparison](extended/README.md) · [Timing ranges and output matches](extended/medians.csv)
 
-## Switching experiments
+## Defaults and overrides
 
-Build and sync using the [Q45 instructions](../README.md) on a separate checkout. Start from the head with the existing eight-slot settings, Q45_DYNAMIC=1, Q45_LONG_MODE=1 and Q45_VISION=1. Check both rank logs for the same trial and experts=10. Restart between trials. The ranks check the mode and embedded selector hash during the peer handshake.
+Build and sync using the [Q45 instructions](../README.md). The [tuned profile](../../README.md#install-on-the-head) enables overlap by default with eight 512K slots, vision, 2,048 MiB of projections, RAM-only idle banks, dynamic drafts, 7,168-token chunks and selector mode 1. Other profiles retain the earlier decode path. All rebuilt Q45 profiles use the native reasoning fix. Check both rank logs for the same trial and experts=10. Restart between trials. The ranks check the mode and embedded selector hash during the peer handshake.
 
 | Launch | Change relative to control |
 | --- | --- |
-| `./q45.sh start` | Native reasoning levels only |
+| `./q45.sh start` | Default for the tuned profile, expert overlap (trial 2) |
+| `Q45_TRIAL=0 ./q45.sh start` | Control with native reasoning levels only |
 | `Q45_TRIAL=1 ./q45.sh start` | Medium-context parallel selection |
 | `Q45_TRIAL=2 ./q45.sh start` | Concurrent routed experts during decode |
 | `Q45_TRIAL=4 ./q45.sh start` | Adaptive shared speculative depth for 5–8 streams |
@@ -51,7 +52,7 @@ Median aggregate decode in tok/s over three timed waves at each width. The contr
 | Cached 56K coding | 1 | — | 42.65 | 42.58 | — | — |
 | Cached 56K coding | 2 | — | 55.20 | 55.07 | — | — |
 
-**Keep the performance flags opt-in.** Expert overlap is the best candidate for a longer test. It gained 4.9% and 4.1% against control at one and four cached 16K clients with all 15 outputs identical. At eight clients the gain was 7.3% versus control and 4.8% versus stable, with 18 of 24 outputs matching control. Adaptive depth dropped from 1.98 to 1.92 drafts per sequence per full-width round at eight clients compared with stable. Its throughput fell at both seven and eight clients.
+**Initial short-context results.** The extended test above informed the new overlap default. Medium selection and adaptive wide drafts remain opt-in. It gained 4.9% and 4.1% against control at one and four cached 16K clients with all 15 outputs identical. At eight clients the gain was 7.3% versus control and 4.8% versus stable, with 18 of 24 outputs matching control. Adaptive depth dropped from 1.98 to 1.92 drafts per sequence per full-width round at eight clients compared with stable. Its throughput fell at both seven and eight clients.
 
 The medium selector's four-client 16K result is confounded by different outputs and fewer verification rounds. Only 6/12 outputs matched control and one wave took 39 rounds versus 45. The kernel alone was slower at 16K. At 56K all nine generated answers matched and the throughput change was −0.2% at each width. The 56K retrievals started with different cached prefixes, so only the fully warmed follow-ups are timed for comparison.
 
@@ -65,7 +66,7 @@ The medium selector's four-client 16K result is confounded by different outputs 
 
 ### Reproduction
 
-Run each profile separately on an idle pair. Use the public vision gateway. The sampled waves use temperature 0.6, top-p 0.95 and seeds 423 + client index + 8 × repetition. Two waves are code and one is prose. Priming uses four output tokens. Timed requests allow 96. Aggregate decode counts tokens after each client's first token, from the first response token in the wave to the last completion. The short greedy waves check accuracy and can differ in initial cache occupancy.
+Run each profile separately on an idle pair. Start the control with `Q45_TRIAL=0 ./q45.sh start` and use the private LAN vision gateway. The sampled waves use temperature 0.6, top-p 0.95 and seeds 423 + client index + 8 × repetition. Two waves are code and one is prose. Priming uses four output tokens. Timed requests allow 96. Aggregate decode counts tokens after each client's first token, from the first response token in the wave to the last completion. The short greedy waves check accuracy and can differ in initial cache occupancy.
 
 ```bash
 source q45/profile.sh
