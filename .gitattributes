@@ -11,3 +11,4 @@ q45/code/*.patch text eol=lf whitespace=-blank-at-eol
 q45/verify/*.patch text eol=lf whitespace=-blank-at-eol
 q45/team/*.patch text eol=lf whitespace=-blank-at-eol
 experimental/w2/*.patch text eol=lf whitespace=-blank-at-eol
+experimental/traffic/*.patch text eol=lf whitespace=-blank-at-eol

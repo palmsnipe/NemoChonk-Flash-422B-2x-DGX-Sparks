@@ -1,11 +1,16 @@
+import argparse
 import csv
 import json
 import statistics as st
-import sys
 from collections import defaultdict
 from pathlib import Path
 
-root = Path(sys.argv[1]).resolve()
+parser = argparse.ArgumentParser()
+parser.add_argument("root", type=Path)
+parser.add_argument("--candidate", choices=["w2", "traffic"], default="w2")
+args = parser.parse_args()
+root = args.root.resolve()
+candidate = args.candidate
 
 
 def load(d):
@@ -18,7 +23,7 @@ def load(d):
     return data
 
 
-a, b = load("baseline"), load("w2")
+a, b = load("baseline"), load(candidate)
 assert list(a) == list(b)
 print("identical wave order", len(a))
 groups = defaultdict(list)
@@ -37,16 +42,16 @@ with (root / "paired.csv").open("x") as f:
             "requests",
             "same_output",
             "baseline_tps",
-            "w2_tps",
+            f"{candidate}_tps",
             "delta_pct",
             "baseline_accepted",
-            "w2_accepted",
+            f"{candidate}_accepted",
             "baseline_drafts",
-            "w2_drafts",
+            f"{candidate}_drafts",
             "baseline_cached",
-            "w2_cached",
+            f"{candidate}_cached",
             "baseline_tokens",
-            "w2_tokens",
+            f"{candidate}_tokens",
         ]
     )
     for name, base in a.items():
@@ -104,7 +109,7 @@ for n, w in sorted(groups.items()):
         round(100 * (y / x - 1), 2),
         [round(100 * (t / s - 1), 2) for s, t in w],
     )
-for d in ("baseline", "w2"):
+for d in ("baseline", candidate):
     for node in ("head", "worker"):
         if not (root / d / (node + ".mem")).is_file():
             continue

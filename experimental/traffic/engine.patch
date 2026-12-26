@@ -1,0 +1,105 @@
+--- a/cuda_engine.zig
++++ b/cuda_engine.zig
+@@ -494,7 +494,8 @@
+         if (long_mode > 3 or (long_mode != 0 and (max_seq != 524288 or clamped_slots != 8 or options.tile != 64))) return error.BadExperimentFlag;
+         const modules = std.hash.Wyhash.hash(std.hash.Wyhash.hash(0x51353801, cubin), @embedFile("sampling.cubin"));
+         const signals = std.hash.Wyhash.hash(modules, @embedFile("concentration.cubin"));
+-        const combined = std.hash.Wyhash.hash(signals, @embedFile("certified.cubin"));
++        const sampler_hash = std.hash.Wyhash.hash(signals, @embedFile("certified.cubin"));
++        const combined = std.hash.Wyhash.hash(sampler_hash, @embedFile("traffic.cubin"));
+         const trial = try envChoice("TF_M5_TRIAL", 0);
+         if (trial & 8 != 0 and profile_prefill != 2) return error.BadExperimentFlag;
+         if (trial > 127 or (trial != 0 and (long_mode != 1 or options.overlap != 3 or
+@@ -1033,6 +1034,7 @@
+         for (self.allocs.items) |ptr| self.cuda.free(ptr);
+         Replay.deinit(self);
+         _ = self.cuda.cuModuleUnload(self.k.lc_mod);
++        _ = self.cuda.cuModuleUnload(self.k.traffic_mod);
+         _ = self.cuda.cuModuleUnload(self.k.certified_mod);
+         _ = self.cuda.cuModuleUnload(self.k.concentration_mod);
+         _ = self.cuda.cuModuleUnload(self.k.sampler_mod);
+--- a/cuda_types.zig
++++ b/cuda_types.zig
+@@ -45,6 +45,11 @@
+ pub const Kernels = struct {
+     mod: cuda_api.CUmodule,
+     sampler_mod: cuda_api.CUmodule,
++    traffic_mod: cuda_api.CUmodule,
++    w1_cache8: CUfunction,
++    w1_cache16: CUfunction,
++    w2_cache8: CUfunction,
++    w2_cache16: CUfunction,
+     certified_mod: cuda_api.CUmodule,
+     certified: CUfunction,
+     concentration_mod: cuda_api.CUmodule,
+@@ -248,6 +253,9 @@
+ 
+     pub fn load(c: *const Cuda, cubin: []const u8, selector: []const u8) !Kernels {
+         const mod = try c.loadModule(cubin);
++        const traffic = try c.loadModule(@embedFile("traffic.cubin"));
++        errdefer _ = c.cuModuleUnload(traffic);
++        std.debug.print("[Traffic] W1=W2 cache8/cache16 enabled for 7168 x 1536 decode\n", .{});
+         const cert = try c.loadModule(@embedFile("certified.cubin"));
+         errdefer _ = c.cuModuleUnload(cert);
+         const signals = try c.loadModule(@embedFile("concentration.cubin"));
+@@ -263,6 +271,11 @@
+         return .{
+             .mod = mod,
+             .sampler_mod = sampler,
++            .traffic_mod = traffic,
++            .w1_cache8 = try c.getFn(traffic, "traffic_w1_cache8"),
++            .w1_cache16 = try c.getFn(traffic, "traffic_w1_cache16"),
++            .w2_cache8 = try c.getFn(traffic, "traffic_w2_cache8"),
++            .w2_cache16 = try c.getFn(traffic, "traffic_w2_cache16"),
+             .certified_mod = cert,
+             .certified = try c.getFn(cert, "q45_certified"),
+             .concentration_mod = signals,
+@@ -2641,7 +2654,7 @@
+                 var psc: f32 = self.cfg.squared_relu_tanh_clamp_scale;
+                 var pinv: f32 = 1.0 / psc;
+                 var args = [_]?*anyopaque{ &pxh, &pt, &psvh, &pw2s, &pst, &pss, &pte, &pts, &ptc, &pnt, &po, &ptk, &pn, &pk, &psc, &pinv };
+-                const w1_fn = if (packed_routes) self.k.p9_w1 else if (B >= 32) blk: {
++                const w1_default = if (packed_routes) self.k.p9_w1 else if (B >= 32) blk: {
+                     if (self.is_prefill and self.moe_prefill_tile == 64) {
+                         break :blk if (m.w1_k_bits == 2) self.k.exl3_moe_w1_k2_prefill_m64 else self.k.exl3_moe_w1_k3_prefill_m64;
+                     } else if (self.is_prefill and self.moe_prefill_tile == 32) {
+@@ -2649,6 +2662,11 @@
+                     }
+                     break :blk if (m.w1_k_bits == 2) self.k.exl3_moe_w1_k2_prefill else self.k.exl3_moe_w1_k3_prefill;
+                 } else if (m.w1_k_bits == 2) self.k.exl3_moe_w1_k2_grouped_fused_rot else self.k.exl3_moe_w1_k3_grouped_fused_rot;
++                const w1_fn = switch (@import("traffic_dispatch.zig").chooseW1(self.is_prefill, B, hidden_e, latent, topk, m.w1_k_bits, m.w2_is_exl3 and pw2s != 0)) {
++                    .stock => w1_default,
++                    .cache8 => self.k.w1_cache8,
++                    .cache16 => self.k.w1_cache16,
++                };
+                 try self.cuda.launchOn(self.stream, w1_fn, .{ @intCast(@divTrunc(hidden_e, 128)), max_t, 1 }, .{ 128, 1, 1 }, 0, &args);
+             }
+             self.profEnd(&self.prof.moe_w1_ns, t_w10);
+@@ -2738,7 +2756,12 @@
+                 var pn = latent;
+                 var pk = hidden_e;
+                 var args = [_]?*anyopaque{ &px, &pt, &psvh, &pst, &pss, &pte, &pts, &ptc, &pnt, &pwts, &po, &ptk, &pn, &pk };
+-                try self.cuda.launchOn(self.stream, self.k.exl3_moe_w2_k3_grouped_sk2, .{ @intCast(@divTrunc(latent, 128)), 4, max_t }, .{ 128, 1, 1 }, 0, &args);
++                const w2_grouped = switch (@import("traffic_dispatch.zig").chooseW2(self.is_prefill, B, hidden_e, latent, topk)) {
++                    .stock => self.k.exl3_moe_w2_k3_grouped_sk2,
++                    .cache8 => self.k.w2_cache8,
++                    .cache16 => self.k.w2_cache16,
++                };
++                try self.cuda.launchOn(self.stream, w2_grouped, .{ @intCast(@divTrunc(latent, 128)), 4, max_t }, .{ 128, 1, 1 }, 0, &args);
+                 var ppart = self.latent_out_f32;
+                 var pids = self.top_ids;
+                 var po2 = latent_out_ptr;
+@@ -3124,7 +3147,12 @@
+             var pn = latent;
+             var pk = hidden_e;
+             var args = [_]?*anyopaque{ &px, &pt, &psvh, &pst, &pss, &pte, &pts, &ptc, &pnt, &pwts, &po, &ptk, &pn, &pk };
+-            try self.cuda.launchOn(self.stream, self.k.exl3_moe_w2_k3_grouped_sk2, .{ @intCast(@divTrunc(latent, 128)), 4, max_t }, .{ 128, 1, 1 }, 0, &args);
++            const w2_grouped = switch (@import("traffic_dispatch.zig").chooseW2(self.is_prefill, B, hidden_e, latent, topk)) {
++                .stock => self.k.exl3_moe_w2_k3_grouped_sk2,
++                .cache8 => self.k.w2_cache8,
++                .cache16 => self.k.w2_cache16,
++            };
++            try self.cuda.launchOn(self.stream, w2_grouped, .{ @intCast(@divTrunc(latent, 128)), 4, max_t }, .{ 128, 1, 1 }, 0, &args);
+         }
+         {
+             var ppart = self.latent_out_f32;

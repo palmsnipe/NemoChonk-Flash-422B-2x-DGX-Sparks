@@ -57,6 +57,13 @@ cp q45/team/affinity.zig "$Z/"
 patch --batch --fuzz=0 -d "$Z" -p1 < q45/team/engine.patch
 bash q45/code/build.sh "$dest/q45/src/kernels/cuda/mistral5_prefill.cuh" "$dest"
 cp "$dest/certified.cubin" "$Z/"
+case ${Q45_TRAFFIC:-0} in
+    0) ;;
+    1)
+        [[ ${Q45_W2:-0} == 0 ]] || { echo "Choose either Q45_TRAFFIC or Q45_W2" >&2; exit 1; }
+        NVCC="$nvcc" bash experimental/traffic/integrate.sh "$dest" ;;
+    *) echo 'Q45_TRAFFIC must be 0 or 1' >&2; exit 1 ;;
+esac
 case ${Q45_W2:-0} in
     0) ;;
     1) NVCC="$nvcc" bash experimental/w2/integrate.sh "$dest" ;;
@@ -79,6 +86,9 @@ print('All 222 Q45 CUDA executable sections match')
 if fingerprint(Path('sampling.cubin')) != (2, '9944e35632495039d4a8c6227bbcd7e5d1f52d91f06a4f89c1a09408cc5b1419'):
     raise SystemExit('CUDA executable sections differ from the tested Q45 sampler')
 print('Both local sampling kernels match')
+traffic = Path('traffic/traffic.cubin')
+if traffic.exists() and fingerprint(traffic) != (12, '622f3cc12c1675b535a1cb02deac61ac117752f1605607eb667152480b321fdc'):
+    raise SystemExit('Grouped EXL3 kernels differ from the tested build')
 w2 = Path('w2/w2.cubin')
 if w2.exists() and fingerprint(w2) != (6, 'aa03ca5bc9d9bfab716780f83a6a48ffc9e99c2a3989e17ef72eb1842ad74d80'):
     raise SystemExit('Grouped W2 kernels differ from the tested build')

@@ -22,40 +22,53 @@ def guard(mib):
         raise RuntimeError(f"probe stopped under {mib} MiB available")
 
 
-def weights(gpu, root, rank):
+def weights(gpu, root, rank, up=False):
+    n = K if up else N
     tensors = json.loads((root / f"manifests/native{rank}/manifest.json").read_text())[
         "weight_map"
     ]
     codes = gpu.alloc(EXPERTS * WEIGHT_BYTES)
-    sv = gpu.alloc(EXPERTS * N * 2)
+    sv = gpu.alloc(EXPERTS * n * 2)
+    su = gpu.alloc(EXPERTS * n * 2) if up else None
     buf = c.create_string_buffer(WEIGHT_BYTES)
     for i in range(EXPERTS):
         guard(5900)
-        prefix = f"layers.7.experts.{256 * rank + i}.w2."
-        with open(tensors[prefix + "trellis"], "rb", buffering=0) as f:
-            end = int.from_bytes(f.read(8), "little")
-            if not 0 < end < 100_000_000:
-                raise ValueError(end)
-            header = json.loads(f.read(end))
-            for suffix, size, dtype, shape, addr in [
-                ("trellis", WEIGHT_BYTES, "I16", [448, 96, 48], codes),
-                ("svh", N * 2, "F16", [N], sv),
-            ]:
-                item = header[prefix + suffix]
+        prefix = (
+            f"layers.7.experts.{256 * rank + i}.w1."
+            if up
+            else f"layers.7.experts.{256 * rank + i}.w2."
+        )
+        specs = [
+            (
+                prefix + "trellis",
+                WEIGHT_BYTES,
+                "I16",
+                [96, 448, 48] if up else [448, 96, 48],
+                codes,
+            ),
+            (prefix + "svh", n * 2, "F16", [n], sv),
+        ]
+        if up:
+            specs.append(
+                (f"layers.7.experts.{256 * rank + i}.w2.suh", n * 2, "F16", [n], su)
+            )
+        for key, size, dtype, shape, addr in specs:
+            with open(tensors[key], "rb", buffering=0) as f:
+                end = int.from_bytes(f.read(8), "little")
+                if not 0 < end < 100_000_000:
+                    raise ValueError(end)
+                item = json.loads(f.read(end))[key]
                 lo, hi = item["data_offsets"]
-                if (
-                    tensors[prefix + suffix] != tensors[prefix + "trellis"]
-                    or hi - lo != size
-                    or item["dtype"] != dtype
-                    or item["shape"] != shape
-                ):
-                    raise ValueError(prefix)
+                if hi - lo != size or item["dtype"] != dtype or item["shape"] != shape:
+                    raise ValueError(key)
                 f.seek(8 + end + lo)
                 if f.readinto(memoryview(buf)[:size]) != size:
-                    raise OSError(prefix)
+                    raise OSError(key)
                 gpu.call(
                     "cuMemcpyHtoD_v2", ptr(addr.value + i * size), buf, c.c_size_t(size)
                 )
+    if up:
+        return codes, sv, su
     return codes, sv
 
 
@@ -129,7 +142,21 @@ class Driver:
         return ms.value * 1000 / count
 
 
-def bench(gpu, codes, sv, rows, mode, writer, rank):
+def bench(
+    gpu,
+    codes,
+    sv,
+    rows,
+    mode,
+    writer,
+    rank,
+    *,
+    su=None,
+    variants=VARIANTS,
+    prefix="q45_w2_",
+):
+    up = su is not None
+    n, k = (K, N) if up else (N, K)
     guard(5900)
     rng = random.Random(101 + rows * 10 + rank)
     allocs = []
@@ -165,7 +192,7 @@ def bench(gpu, codes, sv, rows, mode, writer, rank):
         counts.append(len(g))
         sorted_pairs.extend(g)
     tiles = len(groups)
-    words = rows * SLOTS * K
+    words = rows * SLOTS * k
     sample = array.array(
         "H",
         (
@@ -195,36 +222,72 @@ def bench(gpu, codes, sv, rows, mode, writer, rank):
         num(N),
         num(K),
     ]
-    grid = (N // 128, SPLITS, rows * SLOTS)
-    stock = gpu.kernel(gpu.stock, "tf_ml5_exl3_moe_w2_k3_grouped_sk2", grid, 128, args)
-    kernels = [stock] + [
-        gpu.kernel(gpu.new, "q45_w2_" + name, grid, 128, args) for name in VARIANTS
-    ]
-    reduce = gpu.kernel(
-        gpu.stock,
-        "tf_ml5_moe_reduce_slots_f32_to_bf16",
-        (N // 256, rows, 1),
-        256,
-        [z, ints(ids), y, num(rows), num(SLOTS), num(N), num(SPLITS)],
-    )
+    if up:
+        grid = (n // 128, rows * SLOTS, 1)
+        size = 2 * (rows * SLOTS * n + 128)
+        front = alloc(size)
+        args = (
+            args[:3]
+            + [su]
+            + args[3:9]
+            + [front, num(SLOTS), num(n), num(k), c.c_float(16), c.c_float(1 / 16)]
+        )
+        stock = gpu.kernel(
+            gpu.stock, "tf_ml5_exl3_moe_w1_k3_grouped_fused_rot", grid, 128, args
+        )
+        kernels = [stock] + [
+            gpu.kernel(gpu.new, prefix + name, grid, 128, args) for name in variants
+        ]
 
-    def check(i, initial):
-        if initial:
-            gpu.call("cuMemsetD32_v2", z, 0xFFFFFFFF, parts + 128)
-            gpu.call("cuMemsetD16_v2", y, 0xFFFF, rows * N + 128)
-            gpu.call("cuCtxSynchronize")
-            kernels[i]()
-        reduce()
-        gpu.call("cuStreamSynchronize", gpu.stream)
-        out = gpu.download(y, 2 * (rows * N + 128))
-        if out[-256:] != b"\xff" * 256 or any(
-            v & 0x7F80 == 0x7F80 for v in memoryview(out)[:-256].cast("H")
-        ):
-            raise RuntimeError("invalid BF16 result", rows, mode, i)
-        return gpu.download(z, 4 * (parts + 128)), out
+        def check(i, initial):
+            if initial:
+                gpu.call("cuMemsetD16_v2", front, 0xFFFF, size // 2)
+                gpu.call("cuCtxSynchronize")
+                kernels[i]()
+            gpu.call("cuStreamSynchronize", gpu.stream)
+            out = gpu.download(front, size)
+            if out[-256:] != b"\xff" * 256:
+                raise ValueError("W1 overrun")
+            for j, e in enumerate(ids):
+                segment = out[2 * j * n : 2 * (j + 1) * n]
+                if e < 0 and segment != b"\xff" * (2 * n):
+                    raise ValueError("masked W1 write")
+                if e >= 0 and segment[:2] == b"\xff\xff":
+                    raise ValueError("missing W1 row")
+            return out, b""
+    else:
+        grid = (N // 128, SPLITS, rows * SLOTS)
+        stock = gpu.kernel(
+            gpu.stock, "tf_ml5_exl3_moe_w2_k3_grouped_sk2", grid, 128, args
+        )
+        kernels = [stock] + [
+            gpu.kernel(gpu.new, prefix + name, grid, 128, args) for name in variants
+        ]
+        reduce = gpu.kernel(
+            gpu.stock,
+            "tf_ml5_moe_reduce_slots_f32_to_bf16",
+            (N // 256, rows, 1),
+            256,
+            [z, ints(ids), y, num(rows), num(SLOTS), num(N), num(SPLITS)],
+        )
+
+        def check(i, initial):
+            if initial:
+                gpu.call("cuMemsetD32_v2", z, 0xFFFFFFFF, parts + 128)
+                gpu.call("cuMemsetD16_v2", y, 0xFFFF, rows * N + 128)
+                gpu.call("cuCtxSynchronize")
+                kernels[i]()
+            reduce()
+            gpu.call("cuStreamSynchronize", gpu.stream)
+            out = gpu.download(y, 2 * (rows * N + 128))
+            if out[-256:] != b"\xff" * 256 or any(
+                v & 0x7F80 == 0x7F80 for v in memoryview(out)[:-256].cast("H")
+            ):
+                raise RuntimeError("invalid BF16 result", rows, mode, i)
+            return gpu.download(z, 4 * (parts + 128)), out
 
     ref = check(0, True)
-    if ref[0][-512:] != b"\xff" * 512:
+    if not up and ref[0][-512:] != b"\xff" * 512:
         raise ValueError("reference overrun")
     for i in range(1, len(kernels)):
         got = check(i, True)
@@ -233,7 +296,7 @@ def bench(gpu, codes, sv, rows, mode, writer, rank):
                 "bit mismatch",
                 rows,
                 mode,
-                VARIANTS[i - 1],
+                variants[i - 1],
                 ref[0] == got[0],
                 ref[1] == got[1],
             )
