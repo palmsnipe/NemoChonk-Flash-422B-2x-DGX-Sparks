@@ -47,6 +47,7 @@ cp "$dest/sampling.cubin" "$Z/"
 bash q45/long/build.sh "$dest/q45/src/kernels/cuda" "$dest"
 patch --batch --fuzz=0 -d "$Z" -p1 < q45/long/engine.patch
 patch --batch --fuzz=0 -d "$Z" -p1 < q45/v09/engine.patch
+patch --batch --fuzz=0 -d "$Z" -p1 < q45/v010/engine.patch
 cp "$dest/medium.cubin" "$dest/parallel.cubin" q45/long/replay.zig "$Z/"
 # Alexbob0 v1.0 q45/rebuild.sh settings, with upstream executable-section verification.
 (

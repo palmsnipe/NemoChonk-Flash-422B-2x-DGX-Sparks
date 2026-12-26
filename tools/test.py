@@ -45,12 +45,14 @@ class RecipeTests(unittest.TestCase):
             for mode in range(4):
                 active = inspect(524288, opts=f'{tuned}\nQ45_LONG_MODE={mode}')
                 self.assertEqual(active.stdout.strip(), f'8 524288 117 5 2 {mode} {2 if mode == 1 else 0}', active.stderr)
-            for bits in range(8):
+            for bits in (*range(8), 10, 18, 34, 66):
                 active = inspect(524288, opts=f'{tuned}\nQ45_TRIAL={bits}')
                 self.assertEqual(active.stdout.strip(), f'8 524288 117 5 2 1 {bits}', active.stderr)
             for opts in ('Q45_DYNAMIC=1', 'Q45_IDLE=1\nQ45_CHUNK=7168'):
                 self.assertEqual(inspect(524288, opts=opts).stdout.strip(), '8 524288 117 5 2 1 0')
-            for r in (inspect(524288, opts=tuned+'\nQ45_TRIAL=8'),
+            for r in (inspect(524288, opts='Q45_DYNAMIC=1\nQ45_TRIAL=34'),
+                      inspect(524288, opts=tuned+'\nQ45_TRIAL=98'),
+                      inspect(524288, opts=tuned+'\nQ45_TRIAL=8'),
                       inspect(524288, opts=tuned+'\nQ45_TRIAL=2\nQ45_LONG_MODE=0'),
                       inspect(1048576, 4, opts='Q45_TRIAL=2'), inspect(393216, opts='Q45_TRIAL=2'),
                       inspect(524288, opts='Q45_LONG_MODE=4'), inspect(524288, opts='Q45_LONG_MODE=-1'),

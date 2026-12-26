@@ -59,10 +59,15 @@ if [[ -z ${Q45_DEPLOYMENT:-} ]]; then
     else
         Q45_TRIAL=${Q45_TRIAL:-0}
     fi
-    if [[ ! $Q45_TRIAL =~ ^[0-7]$ || ( $Q45_TRIAL != 0 &&
+    if [[ ! $Q45_TRIAL =~ ^([0-7]|10|18|34|66)$ || ( $Q45_TRIAL != 0 &&
         ( $PARALLEL != 8 || $CONTEXT != 524288 || $Q45_DYNAMIC != 1 ||
           $Q45_LONG_MODE != 1 || ${Q45_VISION:-0} != 1 || $Q45_CACHE_MIB != 2048 ) ) ]]; then
         echo 'Invalid Q45_TRIAL or incompatible experiment geometry' >&2
+        return 1
+    fi
+    # The v0.10 experiments are independent additions to trial 2.
+    if (( Q45_TRIAL > 7 )) && [[ $Q45_CHUNK != 7168 || $Q45_IDLE != 1 || $Q45_PERSIST != 0 ]]; then
+        echo 'Q45 v0.10 experiments require 7168-token chunks and RAM-only idle banks' >&2
         return 1
     fi
     export Q45_TRIAL
