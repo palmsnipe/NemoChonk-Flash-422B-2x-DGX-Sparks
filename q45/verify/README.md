@@ -3,7 +3,7 @@
 This branch adds an opt-in alternative to [mode 49](../replay/README.md).
 Use `Q45_REPLAY=177 ./q45.sh start` on an idle pair prepared from this
 branch. Use `Q45_REPLAY=49` to select the deterministic control again.
-An unset variable keeps the release behavior. Changing modes requires a
+An unset variable selects mode 51 on this tuned profile in v0.11.0. Changing modes requires a
 clean stop of this deployment first.
 
 ## What changes

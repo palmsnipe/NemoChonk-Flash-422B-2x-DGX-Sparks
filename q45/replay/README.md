@@ -1,8 +1,8 @@
 # Seeded Q45 replay experiments
 
-These are opt-in switches for the tuned eight-session Q45 profile on this branch.
+The tuned eight-session Q45 profile uses mode 51 in v0.11.0. The original experiments below use mode 0 as the v0.10.0 baseline.
 A rebuild and a clean restart of both ranks are required. Mode 0 retains the
-production sampler, internal checkpoints and existing depth policy. All other
+v0.10.0 sampler, internal checkpoints and existing depth policy. All other
 modes require Q45_TRIAL=34. The launcher passes the same value to both ranks
 and includes it in the startup handshake.
 
@@ -15,10 +15,13 @@ and includes it in the startup handshake.
 | 11 | Direct target for sampled requests | Grid fallback | Sampled MTP off |
 | 17 | Coupled | Completed split | Production |
 | 49 | Coupled | Completed split | Target entropy |
+| 51 | Coupled | Completed split with [shared slice retention and slot selection](../team/README.md) | Target entropy |
+| 113 | Coupled, experimental certified sampler | Completed split | Target entropy |
+| 177 | Coupled, experimental graph verification | Completed split | Target entropy |
 
 For example, after preparing this branch and stopping an idle pair, run
 `Q45_REPLAY=17 ./q45.sh start` on the head. Use the normal stop script and
-restart without the override to go back to mode 0. For an exact release rollback,
+restart without the override to return to mode 51. Use an explicit `Q45_REPLAY=0` for the old policy. For an exact release rollback,
 use the untouched v0.10.0 deployment. Switching modes discards volatile prompt state.
 
 ## Sampling
@@ -191,7 +194,7 @@ with the same request. The release reproduced 10/19 regrouped short answers.
 Mode 49 matched 19/19. These comparisons use the eight-wide result as the
 reference, then match the same bodies at widths one, two and four, in reverse
 order and as the four sampled lanes in a mixed batch. They test consistency,
-not code quality. Keep the production profile as the default for now.
+not code quality. The v0.11.0 tuned profile favors repeatability. Use mode 0 to compare the original sampling policy.
 
 Compare 7 with 3 and 49 with 17. Only the last pair reproduced all timed
 outputs. At full width the entropy policy cut average depth from 1.985 to

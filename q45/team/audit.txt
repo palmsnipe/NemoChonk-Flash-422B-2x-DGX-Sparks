@@ -1,0 +1,16 @@
+# Q45 release audit
+This is a read-only data review. Only the thread directly asked to lead may delegate. A specialist must handle its one assigned letter and never delegate. No changes to files, installation, Git operations, other projects, web requests or external tools. Use the project CSVs with local Python 3 standard library or simple shell commands. No need to write programs to disk. Work fast. No reasoning trace in replies.
+
+## Questions for the seven analysts
+Return your letter, the requested figures in the order given with two decimal places, and one short finding. Verify against the source file with a read-only tool before replying. No further work.
+A. Fan-out. From results.csv agents, report median TTFT in seconds for control then pin, then pin cached tokens as an integer.
+B. Replication. From agents.csv compute the last agent TTFT in seconds for controlB then pinB, then percent decrease.
+C. Prefill. From results.csv wave cold-131072 report prefill_tps for control then paired, then percentage change (signed).
+D. Decode. From results.csv report median decode_tps for the three repeat-sampled-131072-8 waves including -r1 and -r2 for control then depth.
+E. Quality. From isolated.csv sum matches for repeat-independent-* only across widths for pin-isolated, paired-isolated and depth-isolated in that order. Report the three counts and denominator as integers.
+F. Profile. From profile.csv rank 0 decode context 131072 width 8 sampled 0, report trunk, draft and head milliseconds, in that order.
+G. Screening. From screen.csv report total probes, sum of fallback and sum of proxy_winner_matches as integers and mean survivors as a percentage of 131072.
+
+## Data dictionary
+Source is a two-Spark benchmark. TTFT includes time in queue. Each wave reports its median across clients and time until the last client saw its first token. Decode is aggregate completion tokens per second excluding each first token. Rows tagged repeat include full prompt reuse. In matching runs clients use the same prompts and a fixed seed for sampling. Matches count identical response fingerprints, not quality scores. The model and weights were the same on all runs. Paired changes projection placement, pin retains a shared recurrent prefix checkpoint, depth changes speculative drafts. The control enables v0.9 expert overlap. Our target is responsive interactions at eight streams, preserving accurate results.
+This reference ledger omits hash strings for readability. Use the CSV files on disk to perform calculations and check your selections. Each row is a distinct measurement. Only answer your own question.
