@@ -18,14 +18,14 @@ Thanks to [@Alexbob0](https://github.com/Alexbob0) for the [Q45 TensorFold engin
 
 The tuned eight-session profile now uses seeded speculative sampling, entropy-based draft depth, completed prompt checkpoints and queue-aware idle slot selection. The scheduler can keep a shared checkpoint closer to the end of a common prompt without allocating more KV memory.
 
-| T3 Code specialist median TTFT | Previous experiment | v0.11.0 |
-| --- | ---: | ---: |
-| Fresh audit | 54.45 s | 41.81 s |
-| Same-thread follow-up | 2.65 s | 2.09 s |
+| T3 Code specialist median TTFT | Previous experiment | v0.11.0 | v0.11.0 repeat |
+| --- | ---: | ---: | ---: |
+| Fresh audit | 54.45 s | 41.81 s | 33.71 s |
+| Same-thread follow-up | 2.65 s | 2.09 s | 3.83 s |
 
 With identical inputs in a separate two-request test, the waiting peer reused 25,600 tokens versus 21,504. All 393 replay responses matched the deterministic control.
 
-One director and seven Pi specialists on two Sparks. Fresh prompt reuse reached 85.58%, with seven streams observed decoding together. Prompt alignment and graph settings differed. One specialist misreported a denominator. See [the audit, limitations and replay tests](q45/team/README.md) before extrapolating. The default four-session install is unchanged.
+One director and seven Pi specialists on two Sparks. Fresh prompt reuse reached 85.58%, with seven streams observed decoding together. Follow-up latency varied. The repeat verified both watchdogs after a temporary launcher stopped the first run’s head watchdog. Prompt alignment and graph settings differed. One specialist misreported a denominator. See [the audit, limitations and replay tests](q45/team/README.md) before extrapolating. The default four-session install is unchanged.
 
 ## v0.10.0 shared checkpoints
 
