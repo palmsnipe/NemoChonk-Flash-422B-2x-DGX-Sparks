@@ -1,0 +1,8 @@
+wave,clients,same_output,control_tps,trial_tps,control_ttft_ms,trial_ttft_ms,control_cached,trial_cached,control_depth,trial_depth,trial_peak,expected_checked
+retrieve-57344,2,2,0.086,0.112,37287.699,26520.958,0,28672,,,0,True
+repeat-56k-1-0,1,1,42.647,42.582,8.25,8.7,57396,57396,,,1,False
+repeat-56k-2-0,2,2,55.25,53.885,11.266,10.409,114793,114793,,,2,False
+repeat-56k-2-1,2,2,55.2,55.068,9.445,13.028,114793,114793,,,2,False
+repeat-56k-1-1,1,1,42.496,42.82,7.93,10.2,57396,57396,,,1,False
+repeat-56k-1-2,1,1,42.926,42.491,7.69,8.58,57396,57396,,,1,False
+repeat-56k-2-2,2,2,53.954,55.088,8.836,12.638,114793,114793,,,2,False

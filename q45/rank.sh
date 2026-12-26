@@ -81,7 +81,7 @@ check|run)
     fi
     ./memguard.sh start "$name" "$MEMGUARD_GIB" "$PWD/logs/guard.log" "$pidfile" 4 "$MEMGUARD_HARD_GIB"
     docker run -d --name "$name" --label "nemochonk.recipe=$PWD" \
-      --label "nemochonk.persist=$Q45_PERSIST" -e TF_M5_LONG_MODE="$Q45_LONG_MODE" -e Q45_IDLE -e Q45_DYNAMIC -e Q45_PERSIST "${volumes[@]}" \
+      --label "nemochonk.persist=$Q45_PERSIST" -e TF_M5_TRIAL="$Q45_TRIAL" -e TF_M5_LONG_MODE="$Q45_LONG_MODE" -e Q45_IDLE -e Q45_DYNAMIC -e Q45_PERSIST "${volumes[@]}" \
       --network host --gpus all --device /dev/infiniband --cap-add IPC_LOCK \
       --ulimit memlock=-1 --ulimit stack=67108864 --user "$(id -u):$(id -g)" \
       --read-only --tmpfs /tmp:rw,size=256m --shm-size 512m -e HOME=/tmp \

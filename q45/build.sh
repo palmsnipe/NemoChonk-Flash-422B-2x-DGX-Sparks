@@ -46,7 +46,8 @@ bash q45/build-sampling.sh "$dest/q45/src/kernels/cuda/mistral5_prefill.cuh" "$d
 cp "$dest/sampling.cubin" "$Z/"
 bash q45/long/build.sh "$dest/q45/src/kernels/cuda" "$dest"
 patch --batch --fuzz=0 -d "$Z" -p1 < q45/long/engine.patch
-cp "$dest/parallel.cubin" q45/long/replay.zig "$Z/"
+patch --batch --fuzz=0 -d "$Z" -p1 < q45/v09/engine.patch
+cp "$dest/medium.cubin" "$dest/parallel.cubin" q45/long/replay.zig "$Z/"
 # Alexbob0 v1.0 q45/rebuild.sh settings, with upstream executable-section verification.
 (
     cd "$dest"
@@ -65,6 +66,8 @@ if fingerprint(Path('sampling.cubin')) != (2, '9944e35632495039d4a8c6227bbcd7e5d
 print('Both local sampling kernels match')
 if fingerprint(Path('parallel.cubin')) != (6, 'e7d27d5d5e67b5debf2b031047b38fe0514fb472ec57caedac81b43b2d0d3a5a'):
     raise SystemExit('Long-context selector differs from the validated Q45 build')
+if fingerprint(Path('medium.cubin')) != (6, '7053e71ab8c709a63ffaf2bcb7afde9708e250c9220b03cb6e08cbb74f5efda0'):
+    raise SystemExit('Medium selector differs from the validated Q45 build')
 print('Long-context CUDA executable sections match')
 CHECK
 )

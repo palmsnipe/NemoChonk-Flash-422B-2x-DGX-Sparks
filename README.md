@@ -28,6 +28,8 @@ The largest simultaneous test used four 270,382-token prompts with a common pref
 
 ### Experimental eight-slot Q45 with vision
 
+See the [Q45 experiment notes and measurements](q45/v09/README.md) for native reasoning levels, medium-context Top-K, expert overlap and adaptive drafts at five to eight streams.
+
 #### v0.8.0 · Parallel Top-K for long contexts
 
 The **eight-session 512K profile** now uses parallel Top-K by default. At 65,536 positions and above, eligible decode rows split selection across 16 CUDA blocks. Shorter rows keep the original selector. CUDA score-grid resizing stays off. The four-session 1M and eight-session 384K profiles keep their original selection path.

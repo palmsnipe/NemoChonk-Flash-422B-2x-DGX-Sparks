@@ -48,3 +48,12 @@ Q45_CHUNK=${Q45_CHUNK:-6144}
 [[ "$Q45_ROOT" =~ ^/[a-zA-Z0-9_./-]+$ && $Q45_CACHE_MIB =~ ^(1024|1536|2048|2560|3072|4096)$ && $Q45_CHUNK =~ ^(6144|7168|8192|12256)$ ]] || {
     echo 'Invalid Q45 input directory, projection cache or prefill chunk' >&2; return 1;
 }
+# Bit 0: medium selector. Bit 1: decode overlap. Bit 2: wide MTP.
+Q45_TRIAL=${Q45_TRIAL:-0}
+if [[ ! $Q45_TRIAL =~ ^[0-7]$ || ( $Q45_TRIAL != 0 && -z ${Q45_DEPLOYMENT:-} &&
+    ( $PARALLEL != 8 || $CONTEXT != 524288 || $Q45_DYNAMIC != 1 ||
+      $Q45_LONG_MODE != 1 || ${Q45_VISION:-0} != 1 || $Q45_CACHE_MIB != 2048 ) ) ]]; then
+    echo 'Invalid Q45_TRIAL or incompatible experiment geometry' >&2
+    return 1
+fi
+export Q45_TRIAL

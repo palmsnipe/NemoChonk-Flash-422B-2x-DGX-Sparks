@@ -10,7 +10,8 @@ import threading
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('source', type=Path, help='Alexbob0 v1.0 checkout')
 parser.add_argument('url', help='Server root, without /v1')
-parser.add_argument('suite', choices=['compare', 'vision-text', 'sample', 'stress', 'eight', 'eight-copy', 'eight-prefix', 'eight-mixed', 'eight-long', 'eight-drafts', 'eight-sampling', 'eight-sampled-sweep', 'eight-prefill', 'eight-context', 'eight-context-copy', 'eight-ablation', 'eight-ablation-copy', 'eight-extended'])
+parser.add_argument('suite', choices=['compare', 'vision-text', 'sample', 'stress', 'eight', 'eight-copy', 'eight-prefix', 'eight-mixed', 'eight-long', 'eight-drafts', 'eight-sampling', 'eight-sampled-sweep', 'eight-prefill', 'eight-context', 'eight-context-copy', 'eight-ablation', 'eight-ablation-copy', 'eight-extended', 'eight-v09'])
+parser.add_argument('--subset', choices=('all', 'short', 'long', 'wide', 'control', 'medium', 'checks'), default='all')
 parser.add_argument('--context', type=int, choices=(393216, 524288))
 parser.add_argument('--prefix-stride', type=int, choices=(6144, 7168), default=6144,
                     help='Prefill checkpoint spacing for eight-prefix')
@@ -75,10 +76,10 @@ def wave(name, bodies, expected=None, *, record=True):
     first = statistics.median(r['first'] for r in rows)
     cached = int(after['prompt_tokens_cached_total'] - before['prompt_tokens_cached_total'])
     timings = {}
-    if args.suite in ('eight', 'eight-sampled-sweep', 'eight-context', 'eight-ablation', 'eight-ablation-copy', 'eight-extended'):
+    if args.suite in ('eight', 'eight-sampled-sweep', 'eight-context', 'eight-ablation', 'eight-ablation-copy', 'eight-extended', 'eight-v09'):
         counters = ('decode_rounds_total', 'mtp_drafted_total', 'mtp_accepted_total')
         timings['speculation'] = {k: int(after[k] - before[k]) for k in counters if k in before and k in after}
-    if args.suite in ('eight-prefill', 'eight-context', 'eight-ablation', 'eight-ablation-copy', 'eight-extended'):
+    if args.suite in ('eight-prefill', 'eight-context', 'eight-ablation', 'eight-ablation-copy', 'eight-extended', 'eight-v09'):
         prompt = sum(r['prompt'] for r in rows)
         uncached = prompt - cached
         if name.startswith('repeat-') and uncached:
@@ -101,7 +102,10 @@ def wave(name, bodies, expected=None, *, record=True):
         raise RuntimeError('Cold case unexpectedly reused a prefix')
 
 
-if args.suite == 'eight-extended':
+if args.suite == 'eight-v09':
+    from v09.cases import run
+    run(bench, wave, args.subset)
+elif args.suite == 'eight-extended':
     # Reuse the 64K follow-up from eight-context with twice the coding budget.
     # Rotate the order to sample every width in each round.
     orders = ((1, 2, 4, 8), (8, 4, 2, 1), (2, 8, 1, 4), (4, 1, 8, 2), (8, 1, 4, 2))
