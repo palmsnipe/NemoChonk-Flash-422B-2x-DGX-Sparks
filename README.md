@@ -12,9 +12,22 @@ Thanks to [@Alexbob0](https://github.com/Alexbob0) for the [Q45 TensorFold engin
 
 [Expert overlap and reasoning](q45/v09/README.md) · [64K and 128K benchmarks](q45/v09/extended/README.md) · [Parallel Top-K](q45/long/README.md)
 
-[v0.10.0 experimental branch and two-Spark measurements](q45/v010/README.md)
+## New in v0.10.0
 
-## New in v0.9.0
+**Shared prompt checkpoints are on by default for the [tuned eight-session profile](#install-on-the-head).** When several agents start with the same text, Q45 can keep a common checkpoint while the first agent processes its private history. The others can resume from that checkpoint. Both Sparks use existing memory for this. Checkpoints disappear when the server stops.
+
+In a T3 Code audit with one Pi director and seven specialists, the specialists’ median time to first token (TTFT) after a cold restart fell **51.8%**, from **130.2 to 62.8 seconds**. Six of seven specialists reused 35,840 prompt tokens each during the new run.
+
+| First request per specialist | v0.9.0 median TTFT | v0.10.0 median TTFT | Prompt tokens reused, before → after |
+| --- | ---: | ---: | ---: |
+| Fresh threads | 41.13 s | 38.36 s | 85.58% → 85.58% |
+| Resumed threads with long private histories | 130.18 s | 62.80 s | 0% → 56.94% |
+
+One run per configuration and scenario. The seven resumed prompts grew by 0.18% in total between trials. The director started first and is excluded from the table. Fresh threads already reused their shared prefix. We saw no consistent improvement in general decode throughput. Projection placement, CUDA profiling and the new wide draft policy remain off by default.
+
+[T3 Code measurements and limitations](q45/v010/t3/README.md) · [Two-Spark prefill, decode and accuracy tests](q45/v010/README.md)
+
+### Earlier changes in v0.9.0
 
 **Q45 now honors the requested reasoning level.** The chat endpoint maps `reasoning_effort` to the model's native low, high and max settings. Minimal maps to low, medium to high and xhigh to max. Thinking stays off when no setting is requested. Explicit thinking flags take precedence. Keep the level consistent across a conversation to maximize prefix reuse.
 
@@ -133,7 +146,7 @@ cp local.sh.example local.sh
 ${EDITOR:-vi} local.sh
 ```
 
-For the measured v0.9.0 configuration, follow the [vision prerequisites](vision/README.md) and add these settings to `local.sh` before preparation. Without this profile a new installation uses four 1M sessions.
+For the measured v0.10.0 configuration, follow the [vision prerequisites](vision/README.md) and add these settings to `local.sh` before preparation. Without this profile a new installation uses four 1M sessions.
 
 ```bash
 Q45_VISION=1
@@ -146,7 +159,7 @@ Q45_CHUNK=7168
 Q45_PERSIST=0
 ```
 
-Leave `Q45_LONG_MODE` and `Q45_TRIAL` unset to use parallel Top-K and expert overlap automatically. Set `Q45_TRIAL=0` to disable overlap while keeping the reasoning fix and parallel Top-K. Setting `Q45_LONG_MODE=0` disables parallel Top-K and automatic overlap. See [eight-slot tuning](q45/README.md#eight-slot-tuning) for disk persistence and cache tradeoffs.
+Leave `Q45_LONG_MODE` and `Q45_TRIAL` unset for parallel Top-K, expert overlap and shared checkpoints (trial 34). Set `Q45_TRIAL=2` for the previous overlap-only policy or `Q45_TRIAL=0` to disable both overlap and shared checkpoint retention. Setting `Q45_LONG_MODE=0` with no trial override disables all three. See [eight-slot tuning](q45/README.md#eight-slot-tuning) for disk persistence and cache tradeoffs.
 
 Set `WORKER`, `HEAD_IP`, both interfaces, both HCA lists and the GID index to match the direct link. Keep secrets out of `local.sh` because it is copied to the worker. Authenticate with the HF CLI on the head if needed.
 
@@ -186,7 +199,7 @@ Q45 reuses live prefixes and can copy checkpoints between sessions. By default, 
 
 ## Upgrades and P25
 
-**Upgrading Q45 to v0.9.0** requires the new server and planner on both Sparks. For a managed checkout, stop the pair, update the recipe, rerun `./prepare.sh` on the head and then run `./start.sh`. For the tuned eight-session 512K configuration, verify `[long] mode=1` and `[v09] trial=2 experts=10` in both rank logs. Existing explicit overrides take precedence. A change of engine or mode can invalidate saved snapshots.
+**Upgrading Q45 to v0.10.0** requires the new server and planner on both Sparks. For a managed checkout, stop the pair, update the recipe, rerun `./prepare.sh` on the head and then run `./start.sh`. For the tuned eight-session 512K configuration, verify `[long] mode=1` and `[v09] trial=34 experts=10` in both rank logs. The engine retains the `[v09]` log prefix. Remove explicit trial overrides from your shell and `local.sh` to follow the default. A change of engine or mode can invalidate saved snapshots.
 
 Already prepared P25 installations keep P25. The launcher reads `runtime/ENGINE` to avoid mixing binaries. To migrate, clone into a **separate directory** and configure the network with a fresh `local.sh`. Stop the old service before preparing and starting Q45. Retain the previous directory for rollback. Only one pair can serve at a time.
 

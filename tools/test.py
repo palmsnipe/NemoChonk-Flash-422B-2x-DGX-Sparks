@@ -41,14 +41,15 @@ class RecipeTests(unittest.TestCase):
             self.assertEqual(inspect(524288).stdout.strip(), '8 524288 117 5 2 1 0')
             self.assertEqual(inspect(524288, persist=1).stdout.strip(), '8 524288 117 5 2 1 0')
             tuned = "Q45_IDLE=1\nQ45_DYNAMIC=1\nQ45_CHUNK=7168"
-            self.assertEqual(inspect(524288, opts=tuned).stdout.strip(), '8 524288 117 5 2 1 2')
+            self.assertEqual(inspect(524288, opts=tuned).stdout.strip(), '8 524288 117 5 2 1 34')
             for mode in range(4):
                 active = inspect(524288, opts=f'{tuned}\nQ45_LONG_MODE={mode}')
-                self.assertEqual(active.stdout.strip(), f'8 524288 117 5 2 {mode} {2 if mode == 1 else 0}', active.stderr)
+                self.assertEqual(active.stdout.strip(), f'8 524288 117 5 2 {mode} {34 if mode == 1 else 0}', active.stderr)
             for bits in (*range(8), 10, 18, 34, 66):
                 active = inspect(524288, opts=f'{tuned}\nQ45_TRIAL={bits}')
                 self.assertEqual(active.stdout.strip(), f'8 524288 117 5 2 1 {bits}', active.stderr)
-            for opts in ('Q45_DYNAMIC=1', 'Q45_IDLE=1\nQ45_CHUNK=7168'):
+            for opts in ('Q45_DYNAMIC=1', 'Q45_IDLE=1\nQ45_CHUNK=7168',
+                         'Q45_IDLE=1\nQ45_DYNAMIC=1\nQ45_CHUNK=6144'):
                 self.assertEqual(inspect(524288, opts=opts).stdout.strip(), '8 524288 117 5 2 1 0')
             for r in (inspect(524288, opts='Q45_DYNAMIC=1\nQ45_TRIAL=34'),
                       inspect(524288, opts=tuned+'\nQ45_TRIAL=98'),

@@ -1,6 +1,6 @@
-# Q45 v0.10.0 experiments on two DGX Sparks
+# Q45 v0.10.0 on two DGX Sparks
 
-**Keep the v0.9.0 defaults.** A shared checkpoint is worth further testing for agent fan-out. There is no consistent improvement to general cold prefill or decode across lengths. All experiments are opt-in.
+**Trial 34 is the default for the [tuned eight-session profile](../../README.md#install-on-the-head).** It adds shared prompt checkpoints to the existing expert overlap policy. In a [T3 Code swarm](t3/README.md), the median time for a resumed specialist to receive its first token fell from 130.18 to 62.80 seconds. The gain depends on the common prefix and the length of each private history. General cold prefill and decode showed no consistent improvement across lengths. Trials 10, 18 and 66 remain opt-in.
 
 The pair served **8 × 524,288 tokens** with 4,194,304 total sharded FP8 KV tokens, vision, 2 GiB of projection cache per Spark, ten routed experts and the original memory checks. The startup floor is 117 GiB available. The planner includes a 10 GiB reserve and 1,792 MiB for vision. The watchdogs keep the 5 GiB floor for four seconds and the 2 GiB hard floor.
 
@@ -58,14 +58,14 @@ The independent test isolates changes outside the shared-prefix use case. Exact 
 
 ## What changed
 
-All trials use the same Q45 model and preserve ten routed experts. The base is [v0.9.0](https://github.com/palmsnipe/NemoChonk-Flash-422B-2x-DGX-Sparks/releases/tag/v0.9.0) at `0c1cac6`. The new engine is a patch on top of that release. The launcher accepts one additional experiment at a time for the tuned profile. Leaving `Q45_TRIAL` unset keeps expert overlap and the native reasoning fix.
+All trials use the same Q45 model and preserve ten routed experts. The base is [v0.9.0](https://github.com/palmsnipe/NemoChonk-Flash-422B-2x-DGX-Sparks/releases/tag/v0.9.0) at `0c1cac6`. The new engine is a patch on top of that release. The launcher accepts one additional experiment at a time for the tuned profile. Leaving `Q45_TRIAL` unset on this profile selects trial 34. Set `Q45_TRIAL=2` for the v0.9.0 comparison. All modes keep the native reasoning fix.
 
 | Trial | Change relative to trial 2 |
 | --- | --- |
 | 2 | Same compiled experimental binary with all new optimizations and profiling disabled |
 | 10 | Record CUDA events inside shared decode graphs and for prefill operations on both ranks |
 | 18 | Favor paired 1,280 and 3,584 projections and small indexer matrices in the existing FP8 weight cache |
-| 34 | Retain a common recurrent checkpoint when several text requests share a long prefix followed by private work |
+| **34 (default)** | Retain a common recurrent checkpoint when several text requests share a long prefix followed by private work |
 | 66 | Estimate the value of one additional speculative token at widths 5–8 using observed draft acceptance and round time |
 
 **Shared prefixes.** Only a request already processing its prompt can block a fresh request. The scheduler scores shared boundaries in 7,168-token increments by estimated saved work. Both ranks retain the chosen boundary in an existing recurrent state. Copying still checks the common token prefix and uses the existing sibling-copy path. A grid checkpoint alone cannot satisfy an entire exact prompt. No new KV pools or disk snapshots are allocated. This can defer the first individual request or displace a later checkpoint. It applies to eligible text requests and does not establish image-prefix reuse. Share a stable system brief early, then append each agent's private instructions. Keep unrelated users or trust domains on separate endpoints.

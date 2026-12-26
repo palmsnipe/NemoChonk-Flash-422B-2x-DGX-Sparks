@@ -4,7 +4,9 @@ This release builds on v0.8.0 (a543935) and keeps the same model, routing to ten
 
 [Extended 64K and 128K expert overlap comparison](extended/README.md) · [Timing ranges and output matches](extended/medians.csv)
 
-## Defaults and overrides
+## Defaults and overrides in v0.9.0
+
+For the [v0.10.0 defaults](../v010/README.md), a normal tuned launch uses trial 34. Use trial 2 explicitly to reproduce the v0.9.0 overlap policy.
 
 Build and sync using the [Q45 instructions](../README.md). The [tuned profile](../../README.md#install-on-the-head) enables overlap by default with eight 512K slots, vision, 2,048 MiB of projections, RAM-only idle banks, dynamic drafts, 7,168-token chunks and selector mode 1. Other profiles retain the earlier decode path. All rebuilt Q45 profiles use the native reasoning fix. Check both rank logs for the same trial and experts=10. Restart between trials. The ranks check the mode and embedded selector hash during the peer handshake.
 

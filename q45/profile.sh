@@ -52,10 +52,11 @@ Q45_CHUNK=${Q45_CHUNK:-6144}
 # forward a default zero from a four-slot checkout to a tuned eight-slot one.
 if [[ -z ${Q45_DEPLOYMENT:-} ]]; then
     # Bit 0: medium selector. Bit 1: decode overlap. Bit 2: wide MTP.
-    # Opt in automatically only for the benchmarked RAM-only configuration.
+    # Trial 34 combines decode overlap (2) and shared checkpoints (32).
+    # Profiling, alternate cache placement and adaptive wide drafts stay opt-in.
     if [[ $PARALLEL == 8 && $CONTEXT == 524288 && $Q45_LONG_MODE == 1 &&
           $Q45_DYNAMIC == 1 && $Q45_CHUNK == 7168 && $Q45_IDLE == 1 && $Q45_PERSIST == 0 ]]; then
-        Q45_TRIAL=${Q45_TRIAL:-2}
+        Q45_TRIAL=${Q45_TRIAL:-34}
     else
         Q45_TRIAL=${Q45_TRIAL:-0}
     fi
@@ -65,9 +66,9 @@ if [[ -z ${Q45_DEPLOYMENT:-} ]]; then
         echo 'Invalid Q45_TRIAL or incompatible experiment geometry' >&2
         return 1
     fi
-    # The v0.10 experiments are independent additions to trial 2.
+    # All v0.10 modes require the tested checkpoint layout.
     if (( Q45_TRIAL > 7 )) && [[ $Q45_CHUNK != 7168 || $Q45_IDLE != 1 || $Q45_PERSIST != 0 ]]; then
-        echo 'Q45 v0.10 experiments require 7168-token chunks and RAM-only idle banks' >&2
+        echo 'Q45 v0.10 modes require 7168-token chunks and RAM-only idle banks' >&2
         return 1
     fi
     export Q45_TRIAL

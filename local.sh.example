@@ -24,8 +24,9 @@ GID_INDEX=3
 # and disabled unless explicitly selected (2 = grid only, 3 = both).
 # Q45_LONG_MODE=0
 # With the tuned eight-slot settings above (7168, RAM-only, long mode 1),
-# decode expert overlap defaults to on. To disable only overlap, uncomment:
-# Q45_TRIAL=0
+# leave Q45_TRIAL unset for expert overlap and shared checkpoints (34).
+# Use 2 for overlap alone (v0.9.0) or 0 to disable both.
+# Q45_TRIAL=2
 # For the original P25 launcher, use a separate checkout and uncomment:
 # ENGINE=p25
 # PROFILE=${PROFILE:-max-context}
