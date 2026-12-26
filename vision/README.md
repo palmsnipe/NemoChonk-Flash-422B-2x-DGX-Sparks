@@ -4,7 +4,9 @@ This branch adds native Pixtral image embeddings to the two-Spark Q45 engine. Te
 
 ## Setup
 
-Follow the [two-Spark setup](../README.md#install-on-the-head) in a separate checkout. In addition to the normal requirements, both hosts need the CUDA 13 cuBLAS runtime. The head needs a persistent systemd user manager and Pillow with JPEG and WebP support in /usr/bin/python3. Synthetic tests use the DejaVu Sans Bold font. Configure the link and a private API address in local.sh. Add these settings before running preparation.
+Follow the [two-Spark setup](../README.md#install-on-the-head) in a separate checkout. In addition to the normal requirements, both hosts need the CUDA 13 cuBLAS runtime. The head needs a persistent systemd user manager and Pillow with JPEG and WebP support in /usr/bin/python3. Synthetic tests use the DejaVu Sans Bold font. Configure the link and a private API address in local.sh. On headless systems check `loginctl show-user "$USER" -p Linger` on the head. If the user manager stops at logout, the gateway can disappear while the GPU containers remain running. To keep user services available after logout, enable lingering with `loginctl enable-linger "$USER"` if appropriate for the account. This affects all of that user's services. The Q45 launcher still starts the model manually.
+
+Add these settings before running preparation.
 
 ```bash
 Q45_VISION=1

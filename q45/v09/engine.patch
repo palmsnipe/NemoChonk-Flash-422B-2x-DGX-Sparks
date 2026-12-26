@@ -1,0 +1,293 @@
+--- a/chat.zig
++++ b/chat.zig
+@@ -34,21 +34,34 @@
+     function: Function,
+ };
+ 
++// Native Tekken supports three levels. Explicit thinking flags keep
++// precedence, and an omitted effort retains the checkpoint's default.
++fn nativeEffort(raw: ?Value) ?[]const u8 {
++    const v = raw orelse return null;
++    if (v != .string) return null;
++    const s = v.string;
++    if (eq(s, "minimal") or eq(s, "low")) return "low";
++    if (eq(s, "medium") or eq(s, "high")) return "high";
++    if (eq(s, "xhigh") or eq(s, "max")) return "max";
++    return null;
++}
++
+ pub const Options = struct {
+     tools: []const Tool = &.{},
+     parallel: bool = true,
+     no_think: bool = false,
+-    lab_effort: ?[]const u8 = null,
++    effort: ?[]const u8 = null,
+ 
+     pub fn parse(arena: Allocator, request: std.json.ObjectMap) !Options {
+         const no_think = !@import("limits.zig").thinking(request);
++        const effort = if (no_think) null else nativeEffort(request.get("reasoning_effort"));
+         if (request.get("tool_choice")) |choice| {
+-            if (choice == .string and eq(choice.string, "none")) return .{ .no_think = no_think };
++            if (choice == .string and eq(choice.string, "none")) return .{ .no_think = no_think, .effort = effort };
+             if (choice != .null and (choice != .string or !eq(choice.string, "auto")))
+                 return error.UnsupportedToolChoice;
+         }
+-        const tools = request.get("tools") orelse return .{ .no_think = no_think };
+-        if (tools == .null) return .{ .no_think = no_think };
++        const tools = request.get("tools") orelse return .{ .no_think = no_think, .effort = effort };
++        if (tools == .null) return .{ .no_think = no_think, .effort = effort };
+         if (tools != .array) return error.InvalidTools;
+         const list = try arena.alloc(Tool, tools.array.items.len);
+         for (tools.array.items, 0..) |tool, i| {
+@@ -67,7 +80,7 @@
+         }
+         const parallel = request.get("parallel_tool_calls") orelse Value{ .bool = true };
+         if (parallel != .bool and parallel != .null) return error.InvalidTools;
+-        return .{ .tools = list, .parallel = parallel == .null or parallel.bool, .no_think = no_think };
++        return .{ .tools = list, .parallel = parallel == .null or parallel.bool, .no_think = no_think, .effort = effort };
+     }
+ 
+     pub fn allows(self: Options, name: []const u8) bool {
+@@ -170,7 +183,7 @@
+     errdefer ids.deinit(a);
+     try ids.append(a, Special.bos);
+     var first_user = true;
+-    var settings_pending = opts.lab_effort;
++    var settings_pending = opts.effort;
+     var i: usize = 0;
+     while (i < messages.len) : (i += 1) {
+         const m = messages[i];
+@@ -237,33 +250,55 @@
+     defer src.deinit();
+     const m = src.value.array.items;
+     {
+-        const ids = try formatMessages(a, &tk, m, .{ .lab_effort = "low" });
++        const ids = try formatMessages(a, &tk, m, .{ .effort = "low" });
+         defer a.free(ids);
+         try t.expectEqualSlices(u32, &.{ 1, 17, 7293, 1046, 18, 36, 3745, 69242, 1322, 7435, 1719, 1449, 1557, 1418, 2358, 23665, 37, 3, 21424, 1046, 4 }, ids);
+     }
+     {
+-        const ids = try formatMessages(a, &tk, m[1..], .{ .lab_effort = "low" });
++        const ids = try formatMessages(a, &tk, m[1..], .{ .effort = "low" });
+         defer a.free(ids);
+         try t.expectEqualSlices(u32, &.{ 1, 36, 3745, 69242, 1322, 7435, 1719, 1449, 1557, 1418, 2358, 23665, 37, 3, 21424, 1046, 4 }, ids);
+     }
+     {
+-        const ids = try formatMessages(a, &tk, m, .{ .lab_effort = "high" });
++        const ids = try formatMessages(a, &tk, m, .{ .effort = "high" });
+         defer a.free(ids);
+         try t.expectEqualSlices(u32, &.{ 1, 17, 7293, 1046, 18, 36, 3745, 69242, 1322, 7435, 1719, 1449, 1557, 1418, 34037, 23665, 37, 3, 21424, 1046, 4 }, ids);
+     }
+     {
+-        const ids = try formatMessages(a, &tk, m[1..], .{ .lab_effort = "high" });
++        const ids = try formatMessages(a, &tk, m[1..], .{ .effort = "high" });
+         defer a.free(ids);
+         try t.expectEqualSlices(u32, &.{ 1, 36, 3745, 69242, 1322, 7435, 1719, 1449, 1557, 1418, 34037, 23665, 37, 3, 21424, 1046, 4 }, ids);
+     }
+     {
+-        const ids = try formatMessages(a, &tk, m, .{ .lab_effort = "max" });
++        const ids = try formatMessages(a, &tk, m, .{ .effort = "max" });
+         defer a.free(ids);
+         try t.expectEqualSlices(u32, &.{ 1, 17, 7293, 1046, 18, 36, 3745, 69242, 1322, 7435, 1719, 1449, 1557, 1418, 5332, 23665, 37, 3, 21424, 1046, 4 }, ids);
+     }
+     {
+-        const ids = try formatMessages(a, &tk, m[1..], .{ .lab_effort = "max" });
++        const ids = try formatMessages(a, &tk, m[1..], .{ .effort = "max" });
+         defer a.free(ids);
+         try t.expectEqualSlices(u32, &.{ 1, 36, 3745, 69242, 1322, 7435, 1719, 1449, 1557, 1418, 5332, 23665, 37, 3, 21424, 1046, 4 }, ids);
+     }
+ }
++
++test "native public effort aliases, tools and explicit overrides" {
++    const t = std.testing;
++    var arena = std.heap.ArenaAllocator.init(t.allocator);
++    defer arena.deinit();
++    const a = arena.allocator();
++    for ([_][]const u8{ "minimal", "low", "medium", "high", "xhigh", "max" }, 0..) |name, i| {
++        var o: std.json.ObjectMap = .empty;
++        try o.put(a, "reasoning_effort", .{ .string = name });
++        const opts = try Options.parse(a, o);
++        try t.expect(!opts.no_think);
++        const levels = [_][]const u8{ "low", "high", "max" };
++        try t.expectEqualStrings(levels[i / 2], opts.effort.?);
++        try o.put(a, "enable_thinking", .{ .bool = false });
++        const off = try Options.parse(a, o);
++        try t.expect(off.no_think and off.effort == null);
++    }
++    const request = try std.json.parseFromSliceLeaky(Value, a,
++        \\{"reasoning_effort":"low","tools":[{"type":"function","function":{"name":"lookup"}}]}
++    , .{});
++    try t.expectEqualStrings("low", (try Options.parse(a, request.object)).effort.?);
++}
+--- a/server.zig
++++ b/server.zig
+@@ -786,7 +786,7 @@
+         if (std.c.getenv("TF_M5_LAB")) |value| {
+             if (std.mem.eql(u8, std.mem.span(value), "1")) {
+                 if (o.get("lab_effort")) |v| {
+-                    if (v == .string) tools.options.lab_effort = v.string;
++                    if (v == .string) tools.options.effort = v.string;
+                 }
+             }
+         }
+--- a/cuda_types.zig
++++ b/cuda_types.zig
+@@ -242,11 +242,11 @@
+     ar_fp8_add_requant: CUfunction,
+     ar_fp8_dequant: CUfunction,
+ 
+-    pub fn load(c: *const Cuda, cubin: []const u8) !Kernels {
++    pub fn load(c: *const Cuda, cubin: []const u8, selector: []const u8) !Kernels {
+         const mod = try c.loadModule(cubin);
+         const sampler = try c.loadModule(@embedFile("sampling.cubin"));
+         errdefer _ = c.cuModuleUnload(sampler);
+-        const lc = try c.loadModule(@embedFile("parallel.cubin"));
++        const lc = try c.loadModule(selector);
+         errdefer _ = c.cuModuleUnload(lc);
+         const gdp_wy_stage2 = try c.getFn(mod, "tf_ml5_gdp_wy_stage2");
+         try c.setFuncMaxDynSmem(gdp_wy_stage2, 77824);
+@@ -2443,6 +2443,18 @@
+ pub fn beginRouted(self: anytype, m: *const MoeWeights, B: i32, dim: i32) !void {
+     try self.branch.fork(self);
+     var view = makeBranchView(self, self.branch.clt.?, self.branch.xh);
++    if (!self.is_prefill) {
++        // Match the original decode projection (including split-K). Leave
++        // the main stream's live rotation and partial buffers untouched.
++        // At B<=24 branch rotation uses <=24*10*1536*2 bytes. The prompt
++        // workspace is at least 6144*10*1536*2, unused in decode. The
++        // router down projection needs <=8*24*1536 floats in the tail.
++        view.is_prefill = false;
++        view.exl3_split_f32 = self.branch.xh + (1 << 20);
++        // The first 2048 counters cover even the 262144-row vocabulary.
++        // The branch's 1536-wide output consumes just 12 further counters.
++        view.exl3_counters = self.exl3_counters + 2048 * @sizeOf(u32);
++    }
+     // A padded shared projection may extend into the compact output.
+     // The independently allocated norm scratch is free until after all-reduce.
+     const dst = if (bucketMPrefill(B) != B or bucketM(B) != B)
+--- a/cuda_engine.zig
++++ b/cuda_engine.zig
+@@ -132,6 +132,8 @@
+ pub const Engine = struct {
+     const Replay = @import("replay.zig").Replay;
+     replay: Replay = .{},
++    // Bits 0/1/2: medium selection, decode overlap, wide draft depth.
++    trial: u8 = 0,
+     a: Allocator,
+     cuda: Cuda,
+     stream: CUstream,
+@@ -485,7 +487,13 @@
+         const long_mode = try envChoice("TF_M5_LONG_MODE", 0);
+         if (long_mode > 3 or (long_mode != 0 and (max_seq != 524288 or clamped_slots != 8 or options.tile != 64))) return error.BadExperimentFlag;
+         const combined = std.hash.Wyhash.hash(std.hash.Wyhash.hash(0x51353801, cubin), @embedFile("sampling.cubin"));
+-        const cubin_hash_lo = std.hash.Wyhash.hash(combined ^ @as(u64, long_mode), @embedFile("parallel.cubin"));
++        const trial = try envChoice("TF_M5_TRIAL", 0);
++        if (trial > 7 or (trial != 0 and (long_mode != 1 or options.overlap != 3 or
++            shared_cap != 4 or cfg.moe.num_experts_per_tok != 10 or cfg.dim != 5632 or
++            cfg.moe.expert_latent_dim != 1536 or !mtp_enabled))) return error.BadExperimentFlag;
++        const selector: []const u8 = if (trial & 1 != 0) @embedFile("medium.cubin") else @embedFile("parallel.cubin");
++        const cubin_hash_lo = std.hash.Wyhash.hash(combined ^ @as(u64, long_mode) ^ (@as(u64, trial) << 8), selector);
++        std.debug.print("[v09] trial={d} experts={d}\n", .{ trial, cfg.moe.num_experts_per_tok });
+ 
+         const effective_fp8 = ar_fp8 != 0 and comm.supportsP2p();
+         const startup = try envChoice("TF_M5_VALIDATE_STARTUP", 0);
+@@ -576,7 +584,7 @@
+             _ = cuda.cuStreamDestroy_v2(stream);
+         };
+ 
+-        const kernels = try Kernels.load(&cuda, cubin);
++        const kernels = try Kernels.load(&cuda, cubin, selector);
+ 
+         const layers = try a.alloc(LayerWeights, cfg.layers.len);
+         errdefer if (!owned_by_self) a.free(layers);
+@@ -610,6 +618,7 @@
+             .cuda = cuda,
+             .stream = stream,
+             .k = kernels,
++            .trial = trial,
+             .cfg = cfg,
+             .tp = tp,
+             .comm = comm,
+@@ -1170,10 +1179,9 @@
+             for (2..@min(@as(usize, self.num_slots), MAX_VERIFY_SEQS) + 1) |ns| {
+                 const cap = mtp_mod.sharedDepth(ns, self.shared_mtp_cap);
+                 for (1..cap + 1) |depth| {
+-                    // Q58 tunes widths 2..4 only. Keep the single steady graph
+-                    // per mode at 5..8 and run rare short tails eagerly.
+                     const dynamic = self.shared_mtp_cap == 4 and ns <= 4;
+-                    if (self.num_slots == 8 and depth != cap and
++                    const wide_pair = self.trial & 4 != 0 and ns >= 5 and depth + 1 == cap;
++                    if (self.num_slots == 8 and depth != cap and !wide_pair and
+                         (!dynamic or depth < (if (ns == 2) @as(usize, 3) else 2))) continue;
+                     for (0..2) |i| {
+                         self.shared_target_graphs[ns - 1][depth - 1][i] = try self.captureSharedTarget(ns, depth, i == 0, false);
+@@ -1517,8 +1525,10 @@
+                 if (has_mixer) try types.wideReadNorm(self, l.attn_conn.read_logit, l.attn_norm, self.norm_buf, B);
+             }
+             // The branch forks after the previous fused read (overlap=1), right before ar1 (overlap=2), or right before GDP/MQA core (overlap=3).
+-            const can_overlap = self.is_prefill and B >= 64 and
+-                !write_snaps and !compute_logits and has_mixer and l.spec.ffn == .moe and
++            const overlap_prompt = self.is_prefill and B >= 64 and !write_snaps and !compute_logits;
++            const overlap_decode = self.trial & 2 != 0 and !self.is_prefill and
++                B >= 1 and B <= tp_plan.max_verify_rows and self.tp.isDistributed();
++            const can_overlap = (overlap_prompt or overlap_decode) and has_mixer and l.spec.ffn == .moe and
+                 l.moe.w1_is_exl3 and l.moe.w1_k_bits == 3 and l.moe.w2_is_exl3;
+             const overlap_pre = self.options.overlap == 1 and can_overlap;
+             const overlap_ar1 = self.options.overlap == 2 and can_overlap;
+--- a/scheduler.zig
++++ b/scheduler.zig
+@@ -583,7 +583,11 @@
+ 
+             var shared_depth = self.eng.sharedDepth(B);
+             for (reqs[0..B]) |r| shared_depth = @min(shared_depth, r.shared_limit, r.outputBudget(@intCast(@min(self.eng.max_seq, self.eng.kvSlotCap(r.slot)))) -| 1);
+-            if (shared_depth > 2) shared_depth = chooseDynamicDepth(reqs[0..B], shared_depth, false);
++            if (B >= 5 and self.eng.trial & 4 != 0 and shared_depth == self.eng.sharedDepth(B)) {
++                var probabilities: [8]f32 = undefined;
++                for (reqs[0..B], 0..) |r, i| probabilities[i] = reqAcceptProb(r);
++                shared_depth = wideDepth(probabilities[0..B], shared_depth);
++            } else if (shared_depth > 2) shared_depth = chooseDynamicDepth(reqs[0..B], shared_depth, false);
+             const eligible = shared_depth != 0 and sharedEligible(reqs[0..B], self.eng.max_seq, shared_depth, self.sampled_topp_spec);
+             const adapt = self.eng.adaptive_shared and eligible;
+             if (adapt) policy.select(reqs[0..B]);
+@@ -659,6 +663,25 @@
+         }
+     }
+ 
++    // Estimate marginal yield for the last draft, using conditional
++    // acceptance per stream. Compare only the two captured widths.
++    // The 18% / 24% costs are priors, not measurements.
++    fn wideDepth(probs: []const f32, cap: usize) usize {
++        if (cap < 2 or probs.len < 5 or probs.len > 8) return cap;
++        var shorter: f32 = 0;
++        var marginal: f32 = 0;
++        for (probs) |p| {
++            var term: f32 = 1;
++            for (0..cap) |_| {
++                shorter += term;
++                term *= p;
++            }
++            marginal += term;
++        }
++        const cost: f32 = if (cap == 3) 0.18 else 0.24;
++        return if (marginal < shorter * cost) cap - 1 else cap;
++    }
++
+     fn dynamicDepthEnabled() bool {
+         if (std.c.getenv("TF_M5_DYNAMIC_DEPTH")) |raw| {
+             if (std.mem.eql(u8, std.mem.span(raw), "0")) return false;
+@@ -1811,3 +1834,15 @@
+     try std.testing.expect(sched.nextReplay() == null);
+     try std.testing.expect(sched.nextPrefill().? == &miss);
+ }
++
++test "wide choices respect twenty-four rows and current evidence" {
++    const t = std.testing;
++    const low: [8]f32 = @splat(0.2);
++    const high: [8]f32 = @splat(0.9);
++    for (5..9) |n| {
++        const cap: usize = 24 / n - 1;
++        try t.expectEqual(cap - 1, Scheduler.wideDepth(low[0..n], cap));
++        try t.expectEqual(cap, Scheduler.wideDepth(high[0..n], cap));
++        try t.expectEqual(@as(usize, 1), Scheduler.wideDepth(low[0..n], 1));
++    }
++}

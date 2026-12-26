@@ -120,7 +120,7 @@ pub const Replay = struct {
         for (r.items.items) |*h| {
             if (h.exec != exec) continue;
             const gx = grid(length);
-            const active = length >= 65536;
+            const active = if (e.trial & 1 != 0) length > 8192 else length >= 65536;
             if (gx == h.gx and active == h.chunks) break;
             for (h.nodes) |entry| {
                 if (entry.score) {

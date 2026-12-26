@@ -1,0 +1,5 @@
+profile,archive,clients,cached_per_client,new_per_client,engine_prefill_tps,median_ttft_s,last_ttft_s
+control,65536,8,0,65536,2394.873,132.355,219.387
+control,131072,8,64512,66560,2228.726,153.181,239.39
+overlap,65536,8,0,65536,2413.31,131.417,217.686
+overlap,131072,8,64512,66560,2225.002,153.59,239.779

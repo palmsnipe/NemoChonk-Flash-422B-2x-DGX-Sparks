@@ -1,0 +1,3 @@
+profile,correct_reasoning_probes,exact_retrieval,exact_copy,memory_min_head_gib,memory_min_worker_gib
+control,15,16,90,6.537,7.106
+overlap,15,16,90,6.323,6.913

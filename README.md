@@ -10,7 +10,13 @@ Thanks to [@Alexbob0](https://github.com/Alexbob0) for the [Q45 TensorFold engin
 
 **Experimental eight-slot profiles** · [384K and 512K setup, tradeoffs and measurements](benchmarks/q45-eight/README.md) · [Eight-stream speculative decoding](benchmarks/q45-eight/wide-mtp.md)
 
-[Parallel Top-K](q45/long/README.md) · [64K and 128K benchmarks](q45/long/extended/README.md)
+[Expert overlap and reasoning](q45/v09/README.md) · [64K and 128K benchmarks](q45/v09/extended/README.md) · [Parallel Top-K](q45/long/README.md)
+
+## New in v0.9.0
+
+**Q45 now honors the requested reasoning level.** The chat endpoint maps `reasoning_effort` to the model's native low, high and max settings. Minimal maps to low, medium to high and xhigh to max. Thinking stays off when no setting is requested. Explicit thinking flags take precedence. Keep the level consistent across a conversation to maximize prefix reuse.
+
+**Expert overlap is on by default for the [tuned eight-session profile](#install-on-the-head).** The engine runs routed experts alongside attention and the first reduction during decode. It still routes to ten experts per token. Fresh installs retain four 1M slots. The 384K profile and other untuned configurations keep their prior decode paths.
 
 ## Performance on two DGX Sparks
 
@@ -27,6 +33,21 @@ The largest simultaneous test used four 270,382-token prompts with a common pref
 [Methods, correctness and other workloads](benchmarks/q45-sharded/README.md) · [135 measured batches](benchmarks/q45-sharded/waves.csv) · [Earlier experiments](benchmarks/README.md)
 
 ### Experimental eight-slot Q45 with vision
+
+#### v0.9.0 · Expert overlap at 64K and 128K
+
+The eight-session setup delivered **3.6–6.1% faster coding decode** on two DGX Sparks. At each client count and archive length, the slowest overlap batch beat the fastest control batch. All 150 timed coding outputs and 90 exact copies matched across runs.
+
+| Clients | 64K off → on (tok/s) | Change | 128K off → on (tok/s) | Change |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 42.63 → 45.01 | +5.56% | 42.69 → 45.31 | +6.13% |
+| 2 | 52.47 → 54.89 | +4.61% | 60.75 → 64.09 | +5.49% |
+| 4 | 78.20 → 81.34 | +4.02% | 90.66 → 95.21 | +5.02% |
+| 8 | 110.97 → 114.92 | +3.56% | 126.06 → 130.71 | +3.69% |
+
+Median aggregate throughput over five fully cached greedy coding batches per cell, 192 output tokens per client, thinking off. Both runs used the same Q45 binary with the reasoning fix. Prefill changed by less than 1%. Cached time to first token varied by workload. At eight clients and 128K it went from 85.66 to 86.30 ms for code and from 83.82 to 109.53 ms for exact copy.
+
+[Method, memory and TTFT](q45/v09/extended/README.md) · [All batches](q45/v09/extended/waves.csv) · [Reasoning and opt-in experiments](q45/v09/README.md)
 
 #### v0.8.0 · Parallel Top-K for long contexts
 
@@ -110,7 +131,7 @@ cp local.sh.example local.sh
 ${EDITOR:-vi} local.sh
 ```
 
-For the measured v0.8.0 configuration, follow the [vision prerequisites](vision/README.md) and add these settings to `local.sh` before preparation. Without this profile a new installation uses four 1M sessions.
+For the measured v0.9.0 configuration, follow the [vision prerequisites](vision/README.md) and add these settings to `local.sh` before preparation. Without this profile a new installation uses four 1M sessions.
 
 ```bash
 Q45_VISION=1
@@ -123,7 +144,7 @@ Q45_CHUNK=7168
 Q45_PERSIST=0
 ```
 
-Leave `Q45_LONG_MODE` unset for automatic selection. Use `Q45_LONG_MODE=0` to opt out of parallel Top-K. See [eight-slot tuning](q45/README.md#eight-slot-tuning) for disk persistence and cache tradeoffs.
+Leave `Q45_LONG_MODE` and `Q45_TRIAL` unset to use parallel Top-K and expert overlap automatically. Set `Q45_TRIAL=0` to disable overlap while keeping the reasoning fix and parallel Top-K. Setting `Q45_LONG_MODE=0` disables parallel Top-K and automatic overlap. See [eight-slot tuning](q45/README.md#eight-slot-tuning) for disk persistence and cache tradeoffs.
 
 Set `WORKER`, `HEAD_IP`, both interfaces, both HCA lists and the GID index to match the direct link. Keep secrets out of `local.sh` because it is copied to the worker. Authenticate with the HF CLI on the head if needed.
 
@@ -163,7 +184,7 @@ Q45 reuses live prefixes and can copy checkpoints between sessions. By default, 
 
 ## Upgrades and P25
 
-**Upgrading Q45 to v0.8.0** requires the new server and planner on both Sparks. For a managed checkout, stop the pair, update the recipe, rerun `./prepare.sh` on the head and then run `./start.sh`. Verify `[long] mode=1` in both rank logs for the eight-session 512K profile. Existing explicit overrides take precedence. A change of engine or mode can invalidate saved snapshots.
+**Upgrading Q45 to v0.9.0** requires the new server and planner on both Sparks. For a managed checkout, stop the pair, update the recipe, rerun `./prepare.sh` on the head and then run `./start.sh`. For the tuned eight-session 512K configuration, verify `[long] mode=1` and `[v09] trial=2 experts=10` in both rank logs. Existing explicit overrides take precedence. A change of engine or mode can invalidate saved snapshots.
 
 Already prepared P25 installations keep P25. The launcher reads `runtime/ENGINE` to avoid mixing binaries. To migrate, clone into a **separate directory** and configure the network with a fresh `local.sh`. Stop the old service before preparing and starting Q45. Retain the previous directory for rollback. Only one pair can serve at a time.
 

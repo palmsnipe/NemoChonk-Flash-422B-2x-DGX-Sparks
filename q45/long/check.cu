@@ -1,5 +1,9 @@
 // Build on both nodes with the exact same generated headers as the cubin.
+#ifdef Q45_MEDIUM
+#include "medium.cu"
+#else
 #include "parallel.cu"
+#endif
 #include <algorithm>
 #include <vector>
 #include <random>
@@ -114,7 +118,7 @@ int main(int argc,char** argv) {
             if(mode==3) x[i]=i%stride<2050?7.0f:-3.f;
         }
         CHECK(cudaMemcpy(t.scores+40*stride,x.data(),x.size()*4,cudaMemcpyHostToDevice));
-        for(int size:{2048,2049,4096,32767,32768,32769,65535,65536,65537,131072,262145,524288}){
+        for(int size:{2048,2049,4096,8191,8192,8193,8194,12288,16384,32767,32768,32769,65535,65536,65537,131072,262145,524288}){
             for(int rows:{1,2,4,5,8,12,16,24}){
                 CHECK(cudaMemcpy(t.scores,t.scores+40*stride,rows*stride*4,cudaMemcpyDeviceToDevice));
                 for(int i=0;i<rows;i++) p[offset+i]=size-1-(mode==0?i:i%3==0?0:i*33);
@@ -129,7 +133,7 @@ int main(int argc,char** argv) {
                     fprintf(stderr,"mode %d length %d rows %d mismatch at %d: %d != %d\n",mode,size,rows,i,a[i],b[i]);return 1;
                 }
                 ++tests;
-                if(!mode && argc==1 && size>=32768 && size!=32769){
+                if(!mode && argc==1 && size>=8193 && size!=32769){
                     float ref=t.measure(rows,false), opt=t.measure(rows,true);
                     printf("%d %d %.2f %.2f %.2f\n",size,rows,ref,opt,ref/opt);fflush(stdout);
                 }

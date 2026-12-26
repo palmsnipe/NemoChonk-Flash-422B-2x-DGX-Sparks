@@ -4,3 +4,4 @@ patches/*.patch text eol=lf whitespace=-blank-at-eol
 patches/p25/*.patch text eol=lf whitespace=-blank-at-eol
 q45/*.patch text eol=lf whitespace=-blank-at-eol
 vision/*.patch text eol=lf whitespace=-blank-at-eol
+q45/v09/*.patch text eol=lf whitespace=-blank-at-eol
