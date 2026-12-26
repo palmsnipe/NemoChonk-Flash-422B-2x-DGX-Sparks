@@ -33,3 +33,7 @@ q45/adaptive.patch adapts Alexbob0’s Q56c/Q58 acceptance model and
 sampled verification for the eight-slot graph and memory layout.
 See attribution/Q45-v11-NOTICE and the original repository at
 https://github.com/Alexbob0/mistral-5-flash-nemochonk-422b-2x-spark/tree/v1.1
+
+q45/replay/entropy.zig adapts TensorFold's lane governor by ashhart,
+caafcb1f14c00ddf1642c5b45d04236217fb55e8, under Apache-2.0.
+See attribution/TensorFold-depth-NOTICE.
