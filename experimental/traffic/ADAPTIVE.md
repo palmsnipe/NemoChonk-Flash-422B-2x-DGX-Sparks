@@ -1,6 +1,6 @@
 # Adaptive grouped EXL3 dispatch
 
-This experiment supersedes the [row-count-only dispatch](README.md#what-changed) in commit `a7ab570`. It runs on the same v0.11.0 Q45 base. Enable the experimental path at build time with `Q45_TRAFFIC=1`. Stock builds and the earlier W2-only option remain separate.
+Starting with v0.12.0, adaptive dispatch is the build default for the [tuned eight-session 512K profile](../../README.md#install-on-the-head) with trial 34 and replay 51. It supersedes the [row-count-only dispatch](README.md#what-changed) in commit `a7ab570`. Leave `Q45_TRAFFIC` and `Q45_W2` unset to follow the profile. Rebuild with `Q45_TRAFFIC=0` for the original grouped kernels.
 
 ## Selection
 
@@ -40,7 +40,7 @@ The eight-request paired changes ranged from +0.66% to +5.95%. Pooled throughput
 
 ## Reproduction
 
-Follow the [Q45 setup](../../README.md) on a separate, idle pair with eight slots and vision. Build with `Q45_TRAFFIC=1 ./prepare.sh` and leave `Q45_W2` unset. Startup verifies the same module and dispatch policy on both ranks. The test deployment used separate worktrees with the same pinned base assembly and AllOpt binary. The candidate rebuilt the server and compared the embedded CUDA module against the earlier validated one.
+Follow the [Q45 setup](../../README.md) on a separate, idle pair with eight slots and vision. Use the tuned settings and run `./prepare.sh` with `Q45_TRAFFIC` and `Q45_W2` unset. Startup verifies the same module and dispatch policy on both ranks. The test deployment used separate worktrees with the same pinned base assembly and AllOpt binary. The candidate rebuilt the server and compared the embedded CUDA module against the earlier validated one.
 
 1. Run [the original paired protocol](../w2/README.md#reproduction) on stock and then the candidate. Use labels `baseline` and `adaptive`, the same root for the results, and the benchmark scripts from the experimental checkout. This replaces resident prompt histories.
 2. While still on the candidate, collect the additional block below. After restoring v0.11.0, repeat its answer and vision checks and collect this same additional block with `label=baseline`. Both blocks use 256-token caps. The additional block changes project IDs and seeds.

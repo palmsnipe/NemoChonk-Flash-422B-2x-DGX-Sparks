@@ -2,7 +2,7 @@
 
 This report covers the original row-count experiment at `a7ab570`. The [current adaptive policy and benchmarks](ADAPTIVE.md) use the scheduled sequence count as well.
 
-Build-time experiment on top of v0.11.0 and the [W2 investigation](../w2/README.md). Default builds keep the release path. Set `Q45_TRAFFIC=1` during preparation to try this experiment, with `Q45_W2` unset. The two experiments replace the same call sites.
+Build-time experiment on top of v0.11.0 and the [W2 investigation](../w2/README.md). Reproduce the original row-count rule at `a7ab570` with `Q45_TRAFFIC=1` and `Q45_W2` unset. From v0.12.0 the same flag selects adaptive dispatch. The two experiments replace the same call sites.
 
 ## What changed
 
@@ -53,7 +53,7 @@ At eight streams the paired changes ranged from +0.85% to +6.15%, with a median 
 
 ## Reproduce
 
-Use a fresh Q45 checkout configured for eight slots and vision. With the pair stopped, run `Q45_TRAFFIC=1 ./prepare.sh` on the head as in the [recipe](../../README.md). Verify the same build on both ranks. The deployed experiment used a separate checkout and the pinned v0.11.0 assembly with the same original AllOpt module. Both rank logs should include `[Traffic]`. An ordinary rebuild without the option restores stock dispatch.
+Use a fresh Q45 checkout of `a7ab570` configured for eight slots and vision. With the pair stopped, run `Q45_TRAFFIC=1 ./prepare.sh` on the head as in the [recipe](../../README.md). Verify the same build on both ranks. The deployed experiment used a separate checkout and the pinned v0.11.0 assembly with the same original AllOpt module. Both rank logs should include `[Traffic]`. Use `Q45_TRAFFIC=0 ./prepare.sh` to rebuild with stock dispatch.
 
 For isolated timings run from the checkout on each idle Spark with `rank` set to the local rank, 0 or 1. Supply the same compiled module from the head if the worker only has runtime files.
 

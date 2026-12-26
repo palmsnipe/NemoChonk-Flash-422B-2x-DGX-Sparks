@@ -1,7 +1,7 @@
 # Grouped EXL3 W2 on Q45
 
 Experimental branch based on v0.11.0 (`73ef74e`). This is a build-time option.
-The default build retains the original kernel.
+The tuned v0.12.0 build now defaults to [adaptive dispatch](../traffic/ADAPTIVE.md). Set `Q45_TRAFFIC=0` and leave `Q45_W2` unset during preparation to reproduce the original grouped kernels.
 
 ## Change
 
@@ -45,7 +45,7 @@ Pooled throughput divides all tokens after the first by the sum of decode spans.
 
 ## Reproduction
 
-For a fresh, configured Q45 checkout with eight slots and vision, use the standard [recipe](../../README.md) with `Q45_W2=1 ./prepare.sh` on the head. The switch applies at build time. A normal build without that flag restores stock W2. The measurements used a separate worktree with the pinned v0.11.0 assembly, the same original AllOpt module, and a new server linked to the candidate cubin. Keep existing deployments separate. The two rank logs should each contain `[W2] grouped shuffle enabled`.
+For a fresh, configured Q45 checkout with eight slots and vision, use the standard [recipe](../../README.md) with `Q45_W2=1 ./prepare.sh` on the head. The switch applies at build time. To restore stock W2, omit that flag and rebuild with `Q45_TRAFFIC=0`. The measurements used a separate worktree with the pinned v0.11.0 assembly, the same original AllOpt module, and a new server linked to the candidate cubin. Keep existing deployments separate. The two rank logs should each contain `[W2] grouped shuffle enabled`.
 
 To repeat the isolated test on each idle Spark, stop the pair, supply the host's rank as `rank`, and use the pinned source root from the profile. Run on the head first and copy the tested cubin to the worker if it has no local build.
 

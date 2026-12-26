@@ -4,6 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 source q45/profile.sh
 [[ -z ${Q45_DEPLOYMENT:-} ]] || { echo 'Run this inside the Q45 deployment.' >&2; exit 1; }
+source q45/dispatch.sh
 if [[ $Q45_ROOT != "$PWD/engine/q45" ]]; then
     echo 'Use a fresh checkout for automated Q45 builds. External Q45_ROOT is for prebuilt deployments.' >&2
     exit 1
@@ -57,18 +58,11 @@ cp q45/team/affinity.zig "$Z/"
 patch --batch --fuzz=0 -d "$Z" -p1 < q45/team/engine.patch
 bash q45/code/build.sh "$dest/q45/src/kernels/cuda/mistral5_prefill.cuh" "$dest"
 cp "$dest/certified.cubin" "$Z/"
-case ${Q45_TRAFFIC:-0} in
-    0) ;;
-    1)
-        [[ ${Q45_W2:-0} == 0 ]] || { echo "Choose either Q45_TRAFFIC or Q45_W2" >&2; exit 1; }
-        NVCC="$nvcc" bash experimental/traffic/integrate.sh "$dest" ;;
-    *) echo 'Q45_TRAFFIC must be 0 or 1' >&2; exit 1 ;;
-esac
-case ${Q45_W2:-0} in
-    0) ;;
-    1) NVCC="$nvcc" bash experimental/w2/integrate.sh "$dest" ;;
-    *) echo 'Q45_W2 must be 0 or 1' >&2; exit 1 ;;
-esac
+if [[ $Q45_TRAFFIC == 1 ]]; then
+    NVCC="$nvcc" bash experimental/traffic/integrate.sh "$dest"
+elif [[ ${Q45_W2:-0} == 1 ]]; then
+    NVCC="$nvcc" bash experimental/w2/integrate.sh "$dest"
+fi
 cp "$dest/medium.cubin" "$dest/parallel.cubin" q45/long/replay.zig "$Z/"
 # Alexbob0 v1.0 q45/rebuild.sh settings, with upstream executable-section verification.
 (
