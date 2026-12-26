@@ -12,7 +12,7 @@ Thanks to [@Alexbob0](https://github.com/Alexbob0) for the [Q45 TensorFold engin
 
 [Expert overlap and reasoning](q45/v09/README.md) · [64K and 128K benchmarks](q45/v09/extended/README.md) · [Parallel Top-K](q45/long/README.md)
 
-[Experimental seeded replay](q45/replay/README.md) · [Coding throughput and sampler tests](q45/code/README.md)
+[Experimental seeded replay](q45/replay/README.md) · [Coding throughput and sampler tests](q45/code/README.md) · [Captured target verification](q45/verify/README.md)
 
 ## New in v0.10.0
 

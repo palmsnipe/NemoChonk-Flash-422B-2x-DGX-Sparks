@@ -72,8 +72,8 @@ if [[ -z ${Q45_DEPLOYMENT:-} ]]; then
         return 1
     fi
     Q45_REPLAY=${Q45_REPLAY:-0}
-    if [[ ! $Q45_REPLAY =~ ^(0|1|3|7|11|17|49|113)$ || ( $Q45_REPLAY != 0 && $Q45_TRIAL != 34 ) ]]; then
-        echo 'Q45_REPLAY requires 0 or trial 34 with mode 1, 3, 7, 11, 17, 49 or 113' >&2
+    if [[ ! $Q45_REPLAY =~ ^(0|1|3|7|11|17|49|113|177)$ || ( $Q45_REPLAY != 0 && $Q45_TRIAL != 34 ) ]]; then
+        echo 'Q45_REPLAY requires 0 or trial 34 with mode 1, 3, 7, 11, 17, 49, 113 or 177' >&2
         exit 1
     fi
     export Q45_TRIAL Q45_REPLAY

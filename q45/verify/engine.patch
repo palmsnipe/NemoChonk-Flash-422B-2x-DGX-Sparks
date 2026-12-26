@@ -1,0 +1,229 @@
+--- a/cuda_engine.zig
++++ b/cuda_engine.zig
+@@ -504,7 +504,7 @@
+         if (replay_flags != 0) {
+             if (trial != 34) return error.BadExperimentFlag;
+             switch (replay_flags) {
+-                1, 3, 7, 11, 17, 49, 113 => {},
++                1, 3, 7, 11, 17, 49, 113, 177 => {},
+                 else => return error.BadExperimentFlag,
+             }
+             std.debug.print("[coupled] mode={d}\n", .{replay_flags});
+@@ -1126,6 +1126,8 @@
+         if (greedy or (ns > 1 and self.num_slots == 8)) try mtp_mod.recordSharedChain(self, ns, depth, greedy);
+         if (self.inside_timed_capture) try self.metric(1);
+         try self.recordBatch(@intCast(ns), @intCast(depth + 1), true, true, greedy);
++        if (mtp_mod.graphDecision(self.replay_flags, ns, greedy) and self.tp.rank == 0)
++            try mtp_mod.recordDecision(self, ns, depth);
+         var graph: cuda_api.CUgraph = undefined;
+         try cuda_api.check(self.cuda.cuStreamEndCapture(self.stream, &graph));
+         const exec = try Replay.instantiate(self, graph);
+@@ -1208,9 +1210,12 @@
+                 for (1..cap + 1) |depth| {
+                     const dynamic = self.shared_mtp_cap == 4 and ns <= 4;
+                     const wide_pair = self.trial & (4 | 64) != 0 and ns >= 5 and depth + 1 == cap;
+-                    if (self.num_slots == 8 and depth != cap and !wide_pair and
+-                        (!dynamic or depth < (if (ns == 2) @as(usize, 3) else 2))) continue;
++                    const usual = self.num_slots != 8 or depth == cap or wide_pair or
++                        (dynamic and depth >= (if (ns == 2) @as(usize, 3) else 2));
+                     for (0..2) |i| {
++                        // Entropy throttling goes straight to depth one, even
++                        // for widths five and six whose cap is three.
++                        if (!usual and !(depth == 1 and mtp_mod.graphDecision(self.replay_flags, ns, i == 0))) continue;
+                         self.shared_target_graphs[ns - 1][depth - 1][i] = try self.captureSharedTarget(ns, depth, i == 0, false);
+                         if (self.short_decode and self.dsa_indexer_enabled)
+                             self.shared_short_graphs[ns - 1][depth - 1][i] = try self.captureSharedTarget(ns, depth, i == 0, true);
+@@ -2338,8 +2343,10 @@
+             self.cfg.gdp.qk_head_dim == 128 and self.cfg.gdp.v_head_dim == 64 and
+             self.cfg.gdp.num_householder == 3 and self.tp.localGdpQkHeads(&self.cfg) == self.tp.localGdpVHeads(&self.cfg) and
+             self.tp.localGdpQkHeads(&self.cfg) * 432 <= @max(self.tp.localDenseHidden(&self.cfg), self.tp.localSharedHidden(&self.cfg));
+-        const fuse_tail = mark_ok and self.tail_guard >= 4 and tokens.len - start_pos >= 128 and
+-            tokens.len - start_pos <= self.prefill_chunk - start_pos % self.prefill_chunk;
++        // A completed checkpoint within the last tile must retain the
++        // original suffix geometry even when fewer than 128 rows remain.
++        const fuse_tail = mark_ok and coupled.fuseTail(start_pos, tokens.len, self.prefill_chunk,
++            self.tail_guard, self.replay_flags & 16 != 0);
+         const tail = if (grid and !partial and !fuse_tail) prefix_mod.beforeThinkEnd(tokens) else 0;
+         const backup = if (grid and !partial and self.tail_guard < 3) prefix_mod.tailGuard(tokens.len, start_pos, tail, self.tail_guard) else 0;
+         var off: usize = if (match_kind == .none) 0 else start_pos;
+--- a/coupled.zig
++++ b/coupled.zig
+@@ -37,6 +37,10 @@
+         // Proposals have finished. Reuse their dead logits on the same stream.
+         const base = eng.mtp.draft_logits;
+         try eng.cuda.htodAsync(base, std.mem.asBytes(p), eng.stream);
++        try launch(eng, n, base);
++    }
++
++    pub fn launch(eng: anytype, n: usize, base: u64) !void {
+         var logits = eng.logits_buf;
+         var t = base + @offsetOf(Params, "temps");
+         var tp = base + @offsetOf(Params, "top_ps");
+@@ -73,6 +77,35 @@
+     }
+ }
+ 
++pub fn fuseTail(start: usize, end: usize, chunk: usize, guard: u8, completed: bool) bool {
++    if (guard < 4 or end <= start or chunk == 0) return false;
++    const remaining = end - start;
++    if (remaining > chunk - start % chunk) return false;
++    if (remaining >= 128) return true;
++    if (!completed) return false;
++    // A donor can leave a 16-aligned recurrent mark. Reuse the same
++    // final pass as a cold request when that mark is the prompt's own
++    // canonical split. Preserve the control-pair cut on unrelated hits.
++    const grid = end - 1 - (end - 1) % chunk;
++    const mark = splitAt(grid, end, chunk, 0, guard, true);
++    return mark != 0 and mark == start;
++}
++
++test "completed mark preserves the final pass on a sibling restore" {
++    const t = std.testing;
++    for ([_]usize{ 8244, 8245, 12341 }) |end| {
++        const mark = splitAt(7168, end, 7168, 0, 4, true);
++        try t.expect(fuseTail(7168, end, 7168, 4, true));
++        try t.expect(fuseTail(mark, end, 7168, 4, true));
++        try t.expect(!fuseTail(mark, end, 7168, 4, false));
++        try t.expect(!fuseTail(mark + 16, end, 7168, 4, true));
++        try t.expect(!fuseTail(mark, end, 7168, 3, true));
++        try t.expect(!fuseTail(0, end, 7168, 4, true));
++    }
++    try t.expect(!fuseTail(7168, 7240, 7168, 4, true));
++    try t.expect(!fuseTail(7168, 7168, 7168, 4, true));
++}
++
+ pub fn splitAt(off: usize, end: usize, chunk: usize, tail: usize, guard: u8, enabled: bool) usize {
+     if (!enabled) return 0;
+     const limit = if (off < tail) tail else end;
+--- a/cuda_mtp.zig
++++ b/cuda_mtp.zig
+@@ -1166,6 +1166,68 @@
+     }
+ }
+ 
++// Shared sampled graphs only. Single-stream and greedy graphs have
++// different input and result layouts and continue to use their existing paths.
++pub fn graphDecision(flags: u8, n: usize, greedy: bool) bool {
++    return flags == 177 and !greedy and n >= 5 and n <= MAX_VERIFY_SEQS;
++}
++
++// Put the target draw keys in the last row of the existing draft arena.
++// The packed proposal for 8x2 retains sixteen rows and sixteen 16-byte records.
++// The first row is dead after the target pass and can hold the entropy signal.
++fn decisionOffset(n: usize, depth: usize, vocab: usize) !usize {
++    if (n < 5 or n > MAX_VERIFY_SEQS or depth == 0 or depth > sharedDepth(n, MTP_DEPTH))
++        return error.InvalidDraft;
++    const stride = vocab * @sizeOf(u16);
++    const offset = (tp_plan.max_verify_rows - 1) * stride;
++    if (stride < @sizeOf(coupled.Params) or offset % @alignOf(coupled.Params) != 0 or
++        n * depth * (stride + 16) > offset) return error.InvalidDraft;
++    return offset;
++}
++
++fn decisionParams(wire: *const SharedWire, n: usize, k: usize) coupled.Params {
++    var params: coupled.Params = .{};
++    for (0..n) |i| {
++        const pos: usize = @intCast(wire.positions[i]);
++        for (0..k) |j| params.set(i * k + j, coupled.draw(wire.seeds[i], pos + j), wire.temps[i], wire.top_ps[i], wire.min_ps[i]);
++    }
++    return params;
++}
++
++fn concentration(self: anytype, n: usize, k: usize) !void {
++    var logits = self.logits_buf;
++    var out = self.mtp.draft_logits;
++    var width: i32 = @intCast(k);
++    var vocab_size: i32 = @intCast(self.cfg.vocab_size);
++    var args = [_]?*anyopaque{ &logits, &out, &width, &vocab_size };
++    try self.cuda.launchOn(self.stream, self.k.concentration, .{ @intCast(n), 1, 1 }, .{ 256, 1, 1 }, 0, &args);
++}
++
++pub fn recordDecision(self: anytype, n: usize, depth: usize) !void {
++    const offset = try decisionOffset(n, depth, self.cfg.vocab_size);
++    try concentration(self, n, depth + 1);
++    try coupled.Params.launch(self, n * (depth + 1), self.mtp.draft_logits + offset);
++}
++
++test "rank-zero decision capture keeps proposal records and target parameters separate" {
++    const t = std.testing;
++    for (1..9) |n| {
++        try t.expect(!graphDecision(49, n, false));
++        try t.expect(!graphDecision(177, n, true));
++        try t.expectEqual(n >= 5, graphDecision(177, n, false));
++        if (n < 5) continue;
++        const cap = sharedDepth(n, MTP_DEPTH);
++        for (1..cap + 1) |depth| {
++            const off = try decisionOffset(n, depth, 262144);
++            try t.expect(off >= n * depth * (524288 + 16));
++            try t.expect(off + @sizeOf(coupled.Params) <= tp_plan.max_verify_rows * 524288);
++        }
++        try t.expectError(error.InvalidDraft, decisionOffset(n, cap + 1, 262144));
++    }
++    try t.expectError(error.InvalidDraft, decisionOffset(8, 2, 64));
++    try t.expectError(error.InvalidDraft, decisionOffset(5, 0, 262144));
++}
++
+ /// Shared draft and target passes with rank-zero acceptance.
+ /// Every slot gets an independent sampler and GDP/conv rollback.
+ pub fn forwardSharedMtp(
+@@ -1222,6 +1284,12 @@
+     defer self.prefill_skip_dsa_topk = false;
+     const short_graph = if (short) self.shared_short_graphs[n - 1][depth - 1][@intFromBool(!greedy)] else null;
+     const graph = short_graph orelse self.shared_target_graphs[n - 1][depth - 1][@intFromBool(!greedy)];
++    const captured = graph != null and graphDecision(self.replay_flags, n, greedy);
++    if (captured and self.tp.rank == 0) {
++        const params = decisionParams(wire, n, k);
++        const offset = try decisionOffset(n, depth, self.cfg.vocab_size);
++        try self.cuda.htodAsync(self.mtp.draft_logits + offset, std.mem.asBytes(&params), self.stream);
++    }
+     // The four-slot sampled graph contains only the target. For an
+     // uncaptured tail record both passes eagerly with the same inputs.
+     if (graph == null or (!greedy and self.num_slots != 8))
+@@ -1249,25 +1317,20 @@
+             h_toks[i * k + accepted] = predictions[i * k + accepted];
+             h_nacc[i] = @intCast(accepted);
+         }
++    } else if (captured and self.tp.rank != 0) {
++        // Both ranks finish all target math and collectives. Only rank
++        // zero samples the final logits. Wait here before the usual broadcast.
++        try self.cuda.syncStream(self.stream);
+     } else if (self.replay_flags & 1 != 0) {
+-        var params: coupled.Params = .{};
+         var inputs: [tp_plan.max_verify_rows]i32 = undefined;
+-        for (0..n) |i| {
+-            const pos: usize = @intCast(wire.positions[i]);
+-            for (0..k) |j| params.set(i * k + j, coupled.draw(wire.seeds[i], pos + j), wire.temps[i], wire.top_ps[i], wire.min_ps[i]);
+-        }
+         if (self.replay_flags & 32 != 0 and self.tp.rank == 0 and n >= 5) {
+-            // Only rank 0 schedules the next depth. Enqueue the 16-byte
+-            // summaries before reusing draft scratch for the sampler.
+-            var logits = self.logits_buf;
+-            var out = self.mtp.draft_logits;
+-            var width: i32 = @intCast(k);
+-            var vocab_size: i32 = @intCast(self.cfg.vocab_size);
+-            var args = [_]?*anyopaque{ &logits, &out, &width, &vocab_size };
+-            try self.cuda.launchOn(self.stream, self.k.concentration, .{ @intCast(n), 1, 1 }, .{ 256, 1, 1 }, 0, &args);
+-            try self.cuda.dtohAsync(std.mem.sliceAsBytes(self.target_probs[0..n]), out, self.stream);
+-        }
+-        try params.sample(self, rows);
++            if (!captured) try concentration(self, n, k);
++            try self.cuda.dtohAsync(std.mem.sliceAsBytes(self.target_probs[0..n]), self.mtp.draft_logits, self.stream);
++        }
++        if (!captured) {
++            const params = decisionParams(wire, n, k);
++            try params.sample(self, rows);
++        }
+         try self.cuda.dtohAsync(std.mem.sliceAsBytes(h_toks[0..rows]), self.mtp.d_sample_out, self.stream);
+         try self.cuda.dtohAsync(std.mem.sliceAsBytes(inputs[0..rows]), self.d_token_ids, self.stream);
+         try self.cuda.syncStream(self.stream);
+@@ -2042,7 +2105,9 @@
+             } else {
+                 try types.launchLmHeadFullLogits(self, h_out, self.logits_buf, @intCast(n));
+             }
+-            if (self.replay_flags & 64 != 0) {
++            if (self.replay_flags & 64 != 0 or
++                (graphDecision(self.replay_flags, n, false) and !packedSampling(n, depth, self.cfg.vocab_size)))
++            {
+                 // Coupled verification compares token IDs directly. No rejection
+                 // weights, packed copies or mass calculations survive this step.
+                 try types.sampleToppDevice(self, self.logits_buf, self.d_seeds + seedOffset(j), self.mtp.d_mtp_out_ids, @intCast(n));

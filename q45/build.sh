@@ -52,6 +52,7 @@ patch --batch --fuzz=0 -d "$Z" -p1 < q45/replay/engine.patch
 "$nvcc" -arch=sm_121a -O3 --use_fast_math -cubin q45/replay/concentration.cu -o "$dest/concentration.cubin"
 cp q45/replay/{coupled,entropy}.zig "$dest/concentration.cubin" "$Z/"
 patch --batch --fuzz=0 -d "$Z" -p1 < q45/code/engine.patch
+patch --batch --fuzz=0 -d "$Z" -p1 < q45/verify/engine.patch
 bash q45/code/build.sh "$dest/q45/src/kernels/cuda/mistral5_prefill.cuh" "$dest"
 cp "$dest/certified.cubin" "$Z/"
 cp "$dest/medium.cubin" "$dest/parallel.cubin" q45/long/replay.zig "$Z/"
