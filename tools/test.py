@@ -49,6 +49,26 @@ class RecipeTests(unittest.TestCase):
             for env in (dict(Q45_W2='1', Q45_TRAFFIC='1'), dict(Q45_TRAFFIC='2'), dict(Q45_W2='bad')):
                 self.assertNotEqual(resolve(tuned, **env).returncode, 0)
 
+    def test_documented_q45_profile(self):
+        """Uncommenting the example should select the advertised build and guards."""
+        example = (ROOT/'local.sh.example').read_text()
+        block = next(part.split('```')[0] for part in (ROOT/'README.md').read_text().split('```bash\n')
+                     if 'Q45_SLOTS=8' in part.split('```')[0])
+        commented = ''.join('# ' + line for line in block.splitlines(keepends=True))
+        self.assertIn(commented, example)
+        with tempfile.TemporaryDirectory(dir='/tmp') as tmp:
+            root = Path(tmp)
+            for path in ('config.sh', 'q45/profile.sh', 'q45/dispatch.sh'):
+                shutil.copy(ROOT/path, root)
+            (root/'local.sh').write_text(example.replace(commented, block))
+            output = subprocess.check_output([
+                'bash', '-euc', 'source profile.sh; source dispatch.sh; '
+                'echo "$PARALLEL $CONTEXT $((PARALLEL * CONTEXT)) $Q45_VISION $Q45_CACHE_MIB '
+                '$Q45_CHUNK $Q45_IDLE $Q45_DYNAMIC $Q45_PERSIST $Q45_LONG_MODE $Q45_TRIAL '
+                '$Q45_REPLAY $Q45_TRAFFIC $MIN_AVAILABLE_GIB $MEMGUARD_GIB $MEMGUARD_HARD_GIB"'
+            ], cwd=root, env=dict(PATH=os.environ['PATH'], HOME=os.environ['HOME']), text=True)
+            self.assertEqual(output.strip(), '8 524288 4194304 1 2048 7168 1 1 0 1 34 51 1 117 5 2')
+
     def test_eight_profiles(self):
         with tempfile.TemporaryDirectory(dir='/tmp') as tmp:
             root = Path(tmp)
