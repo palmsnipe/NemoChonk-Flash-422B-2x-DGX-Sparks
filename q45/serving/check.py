@@ -7,10 +7,17 @@ with open(sys.argv[1], newline="") as f:
 
 checks = {
     "1": ["gap_count", "accepted_total", "drafted_total"],
-    "2": ["q45_depth_trials_total", "q45_prefill_yields_total"],
     "4": ["q45_copy_drafts_total", "q45_copy_matches_total"],
     "8": [],
 }
+# The archived 80 waves predate the removal of bit 2. The current suite
+# additionally verifies the new default and the default plus edit-copy.
+if rows and "q45_depth_trials_total" not in rows[0]:
+    checks["9"] = ["gap_count", "accepted_total", "drafted_total"]
+    checks["13"] = ["gap_count", "q45_copy_drafts_total", "q45_copy_matches_total"]
+    for r in rows:
+        if r["mask"] == "9" and int(r["q45_copy_drafts_total"]):
+            raise SystemExit("Sampled copy was active in the default profile")
 for mask, keys in checks.items():
     enabled = [r for r in rows if r["mask"] == mask]
     if not enabled or any(not any(int(r[k]) > 0 for r in enabled) for k in keys):

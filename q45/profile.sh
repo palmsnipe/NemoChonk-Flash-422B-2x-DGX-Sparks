@@ -56,9 +56,14 @@ if [[ ! $Q45_LONG_MODE =~ ^[0-3]$ || ( $q45_eight_512k == 0 && $Q45_LONG_MODE !=
     echo 'Q45_LONG_MODE must be 0..3 for eight 512K slots or 0 otherwise' >&2
     return 1
 fi
-# Experimental serving controls are opt-in on the tuned profile only.
-Q45_SERVING=${Q45_SERVING:-0}
-if [[ ! $Q45_SERVING =~ ^([0-9]|1[0-5]|bench)$ || ( $Q45_SERVING != 0 && $q45_eight_512k != 1 ) ]]; then
+# Eight-slot Q45 defaults to per-slot telemetry (1) and tool parsing (8).
+# Bit 4 opts into sampled edit-copy. Bit 2 is retired.
+if [[ $q45_eight_512k == 1 ]]; then
+    Q45_SERVING=${Q45_SERVING:-9}
+else
+    Q45_SERVING=${Q45_SERVING:-0}
+fi
+if [[ ! $Q45_SERVING =~ ^(0|1|4|5|8|9|12|13|bench)$ || ( $Q45_SERVING != 0 && $q45_eight_512k != 1 ) ]]; then
     echo 'Invalid Q45_SERVING or incompatible profile' >&2
     return 1
 fi
@@ -93,3 +98,9 @@ if [[ ! $Q45_REPLAY =~ ^(0|1|3|7|11|17|49|51|113|177)$ || ( $Q45_REPLAY != 0 && 
     return 1
 fi
 export Q45_LONG_MODE Q45_TRIAL Q45_REPLAY
+if [[ $Q45_SERVING == bench || $Q45_SERVING =~ ^(4|5|12|13)$ ]]; then
+    if (( !(Q45_REPLAY & 1) )); then
+        echo 'Sampled edit-copy requires deterministic Q45 replay' >&2
+        return 1
+    fi
+fi

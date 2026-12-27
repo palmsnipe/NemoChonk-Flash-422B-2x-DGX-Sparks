@@ -1,7 +1,7 @@
 # Experimental Q45 serving changes
 
-Based on the v0.12.1 recipe. The pinned Alexbob0 engine, Q45 CUDA modules and
-checkpoint are unchanged. The implementation here adapts ideas from the
+Based on the v0.12.1 recipe. The Alexbob0 source revision, Q45 CUDA modules and
+checkpoint are unchanged. This branch patches the Zig server and scheduler. The implementation here adapts ideas from the
 [TensorFold 1.5.0 release](https://github.com/ashhart/TensorFold/releases/tag/v1.5.0)
 and PRs [12165](https://github.com/ashhart/TensorFold/pull/12165),
 [10886](https://github.com/ashhart/TensorFold/pull/10886) and
@@ -12,19 +12,22 @@ Build both ranks together following the [Q45 instructions](../README.md).
 The proposal payload changes the TP wire. A distinct handshake digest prevents
 mixing the two builds. Stop the owning recipe before starting a different pair.
 
-Set `Q45_SERVING` in the head's local configuration and sync before starting.
-The default is 0. Use the tuned eight-slot profile with deterministic replay 51.
-Add these values to combine options. The benchmark-only setting `bench`
-permits the request body to choose the mask through `q45_serving`.
-Do not leave that option enabled for normal serving.
+For eight 512K slots leave `Q45_SERVING` unset to enable telemetry and
+tool parsing (9). Remove any old `Q45_SERVING=0` override to inherit the
+default. Set `Q45_SERVING=13` in the head's `local.sh` to add sampled
+edit-copy, then sync and restart both ranks. Other layouts keep 0.
+Edit-copy and benchmark mode require deterministic replay (default 51
+on the tuned profile). The experimental depth controller and prefill
+scheduler were removed. Bit 2 is reserved. Old settings 2 and 15 are rejected.
 
-| Value | Experiment |
+Add the values below to select features independently. The default 9 is
+1 + 8. In normal operation clients cannot change these flags.
+
+| Value | Feature |
 |---:|---|
 | 1 | Per-slot delivery intervals and accepted/drafted token counters in `/metrics`. Gaps exclude TTFT and the time between requests. Tokens queued in the same round have zero intervening scheduler time. |
-| 2 | Measure nanoseconds per emitted token over eight eligible shared rounds, then try one fewer draft. Roll back unless at least 3% faster and refresh the reference after at most three trial windows. While decoding, an expensive partial prefill can yield up to three extra rounds. The 7,168-token grid and 2,048-token slices stay fixed to preserve the FP8 and checkpoint boundaries. |
 | 4 | Sampled edit proposals from the same request's prediction or prompt. Require a unique suffix of 5–12 tokens within the last 16,384 source tokens on every lane of a shared round with at least two drafts. Otherwise use the existing MTP path. Skip proposals for four rounds after a complete miss. The target samples each position with the original keyed draws, then broadcasts acceptance and restores per-lane state. No extra graphs or KV allocations. |
 | 8 | Preserve Tekken control markers inside quoted JSON strings across token boundaries. Match dotted or quoted function names against the exact request allowlist. No short-name matching or execution from prose. |
-| 15 | All four options together. |
 
 Metrics use fixed slot numbers and never include request text. Draft counters
 cover the single-stream speculative and shared MTP paths. Existing greedy
@@ -32,9 +35,12 @@ wide-copy rounds and the separate two-lane fallback are outside that breakdown.
 For a tool response the server buffers arguments for validation, so use wall
 time and exact tool/argument checks instead of streaming token rate.
 
-## Reproduction
+## Run the current comparison
 
-Run against an idle test pair. In `bench` mode the following commands use the
+Set `Q45_SERVING=bench` only on an isolated test pair. This mode allows
+a per-request `q45_serving` override. An omitted field uses 9 and an explicit
+zero selects the control. Remove the setting, sync and restart after testing.
+The following commands use the
 same request seeds at each setting. Files contain token counts, timings and
 SHA-256 digests. No generated code is executed.
 
@@ -42,8 +48,9 @@ SHA-256 digests. No generated code is executed.
 source q45/profile.sh
 url="http://$API_HOST:$PORT"
 python3 q45/serving/bench.py "$url" 0 code edit tool >control.jsonl
-python3 q45/serving/bench.py "$url" 15 code edit tool >combined.jsonl
-python3 q45/serving/report.py control.jsonl combined.jsonl
+python3 q45/serving/bench.py "$url" 9 code edit tool >default.jsonl
+python3 q45/serving/bench.py "$url" 13 code edit tool >copy.jsonl
+python3 q45/serving/report.py control.jsonl default.jsonl copy.jsonl
 ```
 
 Each code and edit sweep begins with a 12-token warm-up. Comparisons use
@@ -65,7 +72,12 @@ keep the rank's memory watchdog alive after the start script returns. Check
 the watchdog PID on each Spark before testing. The comparison script checks
 both before each wave. Keep per-request overrides disabled outside testing.
 
-## Two-Spark results, 2026-12-27
+## Archived two-Spark results, 2026-12-27
+
+These measurements come from [the original experimental build](https://github.com/palmsnipe/NemoChonk-Flash-422B-2x-DGX-Sparks/commit/905a2542aafd12bd709befa3dabd8c51c0649eb9).
+The old masks 2 and 15 include the removed scheduler. The current comparison
+uses 9 and 13 instead. No throughput figure below represents a fresh run
+with the new default combination.
 
 [All 80 waves](results.csv) include the installed v0.12.0 control (mask -1),
 the v0.12.1-based test build with experiments off (0), individual features,
@@ -115,7 +127,8 @@ events in each wave. Tool and rewrite means exclude cold inputs.
 
 These are aggregate tok/s from complete concurrency sweeps. At eight streams
 both all-enabled runs were within 1% of the original stable run. Two runs
-cannot establish a general speedup. Keep all four experiments opt-in.
+cannot establish a general speedup. Telemetry and tool handling were selected
+for observability and correctness. Sampled edit-copy remains opt-in.
 
 Every comparable feature-on output matched its control digest (210/210,
 including warm-ups). Across all masks and controls, 64/64 full rewrites

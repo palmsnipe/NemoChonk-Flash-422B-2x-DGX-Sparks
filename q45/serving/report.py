@@ -5,8 +5,8 @@ import sys
 from pathlib import Path
 
 COUNTERS = (
-    "gap_count", "drafted_total", "accepted_total", "q45_depth_trials_total",
-    "q45_depth_rollbacks_total", "q45_prefill_yields_total", "q45_copy_rounds_total",
+    "gap_count", "drafted_total", "accepted_total",
+    "q45_copy_rounds_total",
     "q45_copy_drafts_total", "q45_copy_matches_total", "mtp_wide8_rounds_total",
 )
 

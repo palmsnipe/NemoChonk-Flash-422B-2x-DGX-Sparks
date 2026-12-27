@@ -69,6 +69,30 @@ class RecipeTests(unittest.TestCase):
             ], cwd=root, env=dict(PATH=os.environ['PATH'], HOME=os.environ['HOME']), text=True)
             self.assertEqual(output.strip(), '8 524288 4194304 1 2048 7168 1 1 0 1 34 51 1 117 5 2')
 
+    def test_q45_serving(self):
+        with tempfile.TemporaryDirectory(dir='/tmp') as tmp:
+            root = Path(tmp)
+            shutil.copy(ROOT/'config.sh', root)
+            shutil.copy(ROOT/'q45/profile.sh', root)
+            example = (ROOT/'local.sh.example').read_text()
+            tuned = 'Q45_VISION=1\nQ45_SLOTS=8\nQ45_CONTEXT=524288\nQ45_IDLE=1\nQ45_DYNAMIC=1\nQ45_CHUNK=7168\n'
+
+            def resolve(profile, **env):
+                (root/'local.sh').write_text(example + '\n' + profile)
+                return subprocess.run(
+                    ['bash', '-euc', 'source profile.sh; echo "$Q45_SERVING"'],
+                    cwd=root, env=dict(PATH=os.environ['PATH'], HOME=os.environ['HOME'], **env),
+                    capture_output=True, text=True)
+
+            self.assertEqual(resolve('').stdout.strip(), '0')
+            self.assertEqual(resolve(tuned).stdout.strip(), '9')
+            self.assertNotEqual(resolve('', Q45_SERVING='9').returncode, 0)
+            for mask in ('0', '1', '4', '5', '8', '9', '12', '13', 'bench'):
+                self.assertEqual(resolve(tuned, Q45_SERVING=mask).stdout.strip(), mask)
+            for mask in ('2', '3', '6', '7', '10', '11', '14', '15', '16', 'bad'):
+                self.assertNotEqual(resolve(tuned, Q45_SERVING=mask).returncode, 0)
+            self.assertNotEqual(resolve(tuned, Q45_SERVING='13', Q45_REPLAY='0').returncode, 0)
+
     def test_eight_profiles(self):
         with tempfile.TemporaryDirectory(dir='/tmp') as tmp:
             root = Path(tmp)

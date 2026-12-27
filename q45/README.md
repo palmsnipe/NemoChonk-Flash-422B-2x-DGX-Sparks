@@ -2,7 +2,7 @@
 
 Q45 is the default for new installations. Start with the [installation guide](../README.md#install-on-the-head). It uses [Alexbob0 v1.0](https://github.com/Alexbob0/mistral-5-flash-nemochonk-422b-2x-spark/tree/v1.0/q45) at commit `46f0bfc70d5faff733b2060b7492214d9a886881`. Keep the P25 deployment in a separate checkout because both launchers use the runtime directory. Only one pair of ranks can run at a time.
 
-See [experimental serving controls and benchmarks](serving/README.md) for this branch. All four features default to off.
+This branch enables [slot telemetry and tool parsing](serving/README.md) for eight 512K sessions. Sampled edit-copy is optional. The two ranks must run the same build.
 
 ## Operate from the head
 
@@ -120,6 +120,7 @@ Start with the [six-line setup](../README.md#install-on-the-head) in `local.sh`.
 | `Q45_LONG_MODE` | 1, parallel Top-K | 0 for the original selector and no default trial |
 | `Q45_TRIAL` | 34, expert overlap and shared checkpoints | 2 for overlap alone or 0 for neither |
 | `Q45_REPLAY` | 51, deterministic sampling and slot affinity | 49 for deterministic control or 0 for the v0.10.0 policy |
+| `Q45_SERVING` | 9, telemetry and stricter tool parsing | 13 to include sampled edit-copy, 0 to disable the additions |
 | `Q45_TRAFFIC` | 1, adaptive dispatch at build time | 0 before preparation for original grouped kernels |
 
 The target checkout resolves these defaults. Changing the [selector](long/README.md#configuration), [overlap](v09/extended/README.md) or [shared checkpoint](v010/README.md) settings can change which subsequent defaults apply. [Adaptive dispatch](../experimental/traffic/ADAPTIVE.md) requires trial 34 and replay 51 by default. Leave `Q45_W2` unset. Rebuild and sync both ranks after changing the profile or build options. Keep the seed and request fixed when testing [replay](team/README.md). The [graph verifier](verify/README.md) and [certified sampler](code/README.md) remain opt-in.

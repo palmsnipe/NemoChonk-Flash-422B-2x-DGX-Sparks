@@ -9,6 +9,14 @@ Serve **NemoChonk-Flash-422B-A24B-Preview** with an OpenAI-compatible API on two
 
 [Requirements](#before-you-start) · [Install](#install-on-the-head) · [Operate](#operate) · [Benchmarks](#performance-on-two-dgx-sparks) · [Upgrades and P25](#upgrades-and-p25)
 
+## Experimental v0.13.0 serving branch
+
+The eight-session, 512K profile now reports per-slot delivery gaps and speculative acceptance in `/metrics`. Tool calls preserve protocol markers inside JSON strings and check the exact declared function name. Leave `Q45_SERVING` unset for these defaults. Set `Q45_SERVING=13` in `local.sh` to also try sampled edit-copy. The four-session profile is unchanged. Rebuild and sync both ranks together before switching to this branch.
+
+On two Sparks, sampled edit-copy improved unchanged-prefix throughput from 248.90 to 273.31 tok/s. Full rewrites averaged 261.02 and 262.21 tok/s respectively. We removed the experimental scheduler after it increased first-token latency from 4.70 to 5.40 seconds during concurrent prefill. The existing dynamic drafts and adaptive EXL3 dispatch are unchanged.
+
+[Serving options and benchmark methodology](q45/serving/README.md) · [Original 80 benchmark waves](q45/serving/results.csv)
+
 ## Before you start
 
 - Two headless GB10 Sparks with 128 GB unified memory each. Q45 requires **117 GiB available per node at startup**. Stop other large workloads first. The planner includes a 10 GiB reserve. The watchdogs stop the service below 5 GiB for four seconds or below 2 GiB for two samples.
@@ -22,7 +30,7 @@ Serve **NemoChonk-Flash-422B-A24B-Preview** with an OpenAI-compatible API on two
 Choose a new directory on both machines. Only the head needs a Git checkout.
 
 ```bash
-git clone --branch main https://github.com/palmsnipe/NemoChonk-Flash-422B-2x-DGX-Sparks.git NemoChonk-Q45-eight
+git clone --branch experimental/v0.13.0-serving https://github.com/palmsnipe/NemoChonk-Flash-422B-2x-DGX-Sparks.git NemoChonk-Q45-eight
 cd NemoChonk-Q45-eight
 cp local.sh.example local.sh
 ${EDITOR:-vi} local.sh

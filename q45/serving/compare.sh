@@ -21,33 +21,36 @@ suite=off
 run 0 code edit tool
 suite=ab
 run 0 warm
-for m in 0 1 2 2 1 0; do run "$m" quick; done
+for m in 0 1 9 9 1 0; do run "$m" quick; done
 run 0 edit
 for m in 4 4 0; do run "$m" editquick; done
 for m in 0 8 8 0; do run "$m" tool; done
 run 0 warm
 run 0 mixedA
-run 2 mixedB
+run 9 mixedB
 for m in 0 4 0; do run "$m" rewrite; done
-run 15 code edit tool
-for m in 1 2 4 8 15; do
+run 9 code edit tool
+run 13 code edit tool
+for m in 1 4 8 9 13; do
     guards
     Q45_BENCH_MASK=$m python3 q45/replay/answers.py "$url"
 done
-guards
-Q45_BENCH_MASK=15 python3 vision/check_api.py "$url" 524288
+for m in 9 13; do
+    guards
+    Q45_BENCH_MASK=$m python3 vision/check_api.py "$url" 524288
+done
 suite=confirm
 run 0 warm
-for m in 2 0 1 1 0 2; do run "$m" quick; done
-run 2 mixedC
+for m in 9 0 1 1 0 9; do run "$m" quick; done
+run 9 mixedC
 run 0 mixedD
 run 0 edit
-for m in 2 2 0; do run "$m" editquick; done
-run 15 rewrite
+for m in 13 13 0; do run "$m" editquick; done
+run 13 rewrite
 suite=pair
 for m in 0 4 4 0; do run "$m" rewrite; done
 for m in 0 8 0 0 8; do run "$m" tool; done
-for m in 15 0; do run "$m" code; done
+for m in 9 0; do run "$m" code; done
 guards
 python3 q45/serving/report.py "$out"/{off,ab,confirm,pair}.jsonl >"$out/results.csv"
 python3 q45/serving/check.py "$out/results.csv"

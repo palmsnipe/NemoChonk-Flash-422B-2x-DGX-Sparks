@@ -9,8 +9,8 @@ import urllib.request as http
 
 url, mode, *names = sys.argv[1:]
 mask = int(mode)
-if not -1 <= mask <= 15 or not names:
-    raise SystemExit("Expected a mask from -1 to 15 and one or more workloads")
+if mask not in (-1, 0, 1, 4, 5, 8, 9, 12, 13) or not names:
+    raise SystemExit("Expected a supported serving mask and one or more workloads")
 def get(path):
     with http.urlopen(url + '/' + path, timeout=15) as r:
         return r.read()

@@ -19,6 +19,10 @@ GID_INDEX=3
 # Q45_DYNAMIC=1
 # Q45_CHUNK=7168
 
+# Eight 512K sessions enable telemetry and tool parsing by default (9).
+# Uncomment to include sampled edit-copy with deterministic replay.
+# Q45_SERVING=13
+
 # Keep the remaining defaults for adaptive dispatch and deterministic replay.
 # See q45/README.md for optional disk snapshots and advanced tuning.
 #

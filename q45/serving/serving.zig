@@ -2,9 +2,18 @@
 const std = @import("std");
 
 pub const telemetry = 1;
-pub const tune = 2;
+// Bit 2 is retired. Preserve the other values for benchmark comparisons.
 pub const edits = 4;
 pub const tools = 8;
+pub const defaults = telemetry | tools;
+
+// Zero is an explicit control. Only absent fields get the profile defaults.
+pub fn benchMask(value: ?std.json.Value) ?u8 {
+    const v = value orelse return defaults;
+    if (v != .integer or v.integer < 0 or v.integer > 15) return null;
+    const bits: u8 = @intCast(v.integer);
+    return if (bits & ~@as(u8, defaults | edits) == 0) bits else null;
+}
 
 pub const Lane = struct {
     gaps: u64 = 0,
@@ -27,9 +36,6 @@ pub const Lane = struct {
 
 pub const Stats = struct {
     slots: [8]Lane = @splat(.{}),
-    probes: u64 = 0,
-    rollbacks: u64 = 0,
-    yields: u64 = 0,
     copies: u64 = 0,
     copy_tokens: u64 = 0,
     copy_matches: u64 = 0,
@@ -43,43 +49,10 @@ pub const Stats = struct {
                         .{ v.gaps,v.elapsed,v.peak,v.drafted,v.accepted }) |key,value|
                 try out.print(a, "tensorfold:q45_" ++ key ++ "{{slot=\"{d}\"}} {d}\n", .{i,value});
         }
-        inline for (.{ "depth_trials","depth_rollbacks","prefill_yields","copy_rounds","copy_drafts","copy_matches" },
-                    .{self.probes,self.rollbacks,self.yields,self.copies,self.copy_tokens,self.copy_matches}) |key,value|
+        inline for (.{ "copy_rounds","copy_drafts","copy_matches" },
+                    .{self.copies,self.copy_tokens,self.copy_matches}) |key,value|
             try out.print(a, "tensorfold:q45_" ++ key ++ "_total {d}\n", .{value});
         return out.toOwnedSlice(a);
-    }
-};
-
-// Alternate control and challenger windows per occupancy. Keep the entropy
-// cap and output budget authoritative. Compare wall time per delivered token.
-pub const Governor = struct {
-    reference: u64 = 0,
-    ns: u64 = 0,
-    tokens: u64 = 0,
-    samples: usize = 0,
-    trial: bool = false,
-    remaining: usize = 0,
-
-    pub fn observe(self: *Governor, elapsed: u64, tokens: usize) bool {
-        if (tokens == 0) return false;
-        self.ns += elapsed;
-        self.tokens += tokens;
-        self.samples += 1;
-        if (self.samples < 8) return false;
-        const cost = self.ns / self.tokens;
-        self.ns = 0;
-        self.tokens = 0;
-        self.samples = 0;
-        if (!self.trial) {
-            self.reference = cost;
-            self.trial = true;
-            self.remaining = 3;
-            return false;
-        }
-        self.remaining -= 1;
-        const worse = cost * 100 >= self.reference * 97;
-        if (worse or self.remaining == 0) self.trial = false;
-        return worse;
     }
 };
 
@@ -116,14 +89,13 @@ test "gaps exclude TTFT and never cross requests" {
     lane.deliver(&last, 120, 1);
     try std.testing.expect(lane.gaps==3 and lane.elapsed==10 and lane.peak==10);
 }
-test "reject slower speculative canary and periodically refresh faster one" {
-    var gov: Governor=.{};
-    for (0..8) |_| _ = gov.observe(80,8);
-    try std.testing.expect(gov.trial);
-    for (0..8) |_| _ = gov.observe(70,8);
-    try std.testing.expect(gov.trial);
-    for (0..7) |_| _ = gov.observe(90,8);
-    try std.testing.expect(gov.observe(90,8) and !gov.trial);
+test "serving defaults leave sampled copy off and reject retired flags" {
+    try std.testing.expect(benchMask(null) == 9);
+    try std.testing.expect(benchMask(.{ .integer = 0 }) == 0);
+    try std.testing.expect(benchMask(.{ .integer = 13 }) == 13);
+    for ([_]i64{ -1, 2, 15, 16, 4294967296 }) |n|
+        try std.testing.expect(benchMask(.{ .integer = n }) == null);
+    try std.testing.expect(benchMask(.{ .bool = true }) == null);
 }
 test "unique suffix, ambiguity, and source end" {
     var d: [2]i32=undefined;
