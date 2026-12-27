@@ -2,6 +2,7 @@
 import base64
 import io
 import json
+import os
 import sys
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
@@ -19,6 +20,8 @@ def send(part, tools=None, expect=200):
         ("Call record with that word." if tools else "Reply with the word only."))]
     req = dict(model=model, messages=[dict(role='user', content=content)], temperature=0,
                max_tokens=96, enable_thinking=False, stream=False)
+    if "Q45_BENCH_MASK" in os.environ:
+        req["q45_serving"] = int(os.environ["Q45_BENCH_MASK"])
     if tools:
         req['tools'] = tools
     try:

@@ -1,6 +1,7 @@
 """A small sampled, concurrent, scored text check using distinct single-digit answers."""
 import concurrent.futures
 import json
+import os
 import sys
 import threading
 import urllib.request
@@ -12,6 +13,8 @@ def request(i):
             f"Return only the digit for row {i}. No explanation, no punctuation.")
     payload = dict(model=model, seed=7000+i, messages=[dict(role='user', content=text)],
                    max_tokens=32, temperature=0.6, top_p=0.95, reasoning_effort='none')
+    if "Q45_BENCH_MASK" in os.environ:
+        payload["q45_serving"] = int(os.environ["Q45_BENCH_MASK"])
     req = urllib.request.Request(base+'/v1/chat/completions', json.dumps(payload).encode(),
                                  {'Content-Type': 'application/json'})
     barrier.wait(15)

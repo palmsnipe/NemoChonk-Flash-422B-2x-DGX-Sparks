@@ -63,6 +63,8 @@ if [[ $Q45_TRAFFIC == 1 ]]; then
 elif [[ ${Q45_W2:-0} == 1 ]]; then
     NVCC="$nvcc" bash experimental/w2/integrate.sh "$dest"
 fi
+cp q45/serving/serving.zig "$Z/"
+patch --batch --fuzz=0 -d "$Z" -p1 < q45/serving/engine.patch
 cp "$dest/medium.cubin" "$dest/parallel.cubin" q45/long/replay.zig "$Z/"
 # Alexbob0 v1.0 q45/rebuild.sh settings, with upstream executable-section verification.
 (

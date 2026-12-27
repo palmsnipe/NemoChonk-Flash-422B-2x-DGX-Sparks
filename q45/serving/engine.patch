@@ -1,0 +1,419 @@
+--- a/cuda_engine.zig
++++ b/cuda_engine.zig
+@@ -512,7 +512,7 @@
+             std.debug.print("[coupled] mode={d}\n", .{replay_flags});
+         }
+         const selector: []const u8 = if (trial & 1 != 0) @embedFile("medium.cubin") else @embedFile("parallel.cubin");
+-        const cubin_hash_lo = std.hash.Wyhash.hash(combined ^ @as(u64, long_mode) ^ (@as(u64, trial) << 8) ^ (@as(u64, replay_flags) << 16), selector);
++        const cubin_hash_lo = std.hash.Wyhash.hash(combined ^ 0x534552564531 ^ @as(u64, long_mode) ^ (@as(u64, trial) << 8) ^ (@as(u64, replay_flags) << 16), selector);
+         std.debug.print("[v09] trial={d} experts={d}\n", .{ trial, cfg.moe.num_experts_per_tok });
+ 
+         const effective_fp8 = ar_fp8 != 0 and comm.supportsP2p();
+@@ -2797,6 +2797,7 @@
+ 
+     pub fn forwardSharedMtp(
+         self: *Engine,
++        proposals: []const i32,
+         slots: []const i32,
+         tokens: []const i32,
+         positions: []const i32,
+@@ -2814,6 +2815,11 @@
+         @memcpy(wire.slots[0..n], slots);
+         @memcpy(wire.tokens[0..n], tokens);
+         @memcpy(wire.positions[0..n], positions);
++        if (proposals.len != 0) {
++            if (self.replay_flags & 1 == 0 or proposals.len != n * depth) return error.InvalidDraft;
++            wire.edit = 1;
++            @memcpy(wire.proposal[0..proposals.len],proposals);
++        }
+         @memcpy(wire.temps[0..n], temps);
+         @memcpy(wire.top_ps[0..n], top_ps);
+         @memcpy(wire.min_ps[0..n], min_ps);
+@@ -3204,6 +3210,7 @@
+                     const greedy = try mtp_mod.validateShared(&wire, n, depth, self.shared_mtp_cap, self.num_slots, self.max_seq, self.cfg.vocab_size);
+                     var out_tokens: [MAX_VERIFY_SEQS][VERIFY_K]u32 = undefined;
+                     var out_counts: [MAX_VERIFY_SEQS]usize = undefined;
++                    if (wire.edit != 0 and self.replay_flags & 1 == 0) return error.InvalidDraft;
+                     try self.execSharedMtp(&wire, n, depth, greedy, &out_tokens, &out_counts);
+                 },
+                 .mtp_adaptive => {
+--- a/cuda_mtp.zig
++++ b/cuda_mtp.zig
+@@ -49,6 +49,8 @@
+ }
+ 
+ pub const SharedWire = extern struct {
++    proposal: [tp_plan.max_verify_rows]i32,
++    edit: u32,
+     slots: [MAX_VERIFY_SEQS]i32,
+     tokens: [MAX_VERIFY_SEQS]i32,
+     positions: [MAX_VERIFY_SEQS]i32,
+@@ -60,6 +62,11 @@
+ 
+ pub fn validateShared(wire: *const SharedWire, seqs: usize, depth: usize, cap: usize, num_slots: usize, max_seq: u32, vocab: u32) !bool {
+     if (depth == 0 or depth > sharedDepth(seqs, cap)) return error.VerifyBatchTooLarge;
++    if (wire.edit > 1) return error.InvalidDraft;
++    if (wire.edit == 1) {
++        for (wire.temps[0..seqs]) |temp| if (temp <= 0) return error.InvalidDraft;
++        for (wire.proposal[0..seqs*depth]) |id| if (id < 0 or id >= vocab) return error.InvalidDraft;
++    }
+     var greedy = true;
+     for (0..seqs) |i| {
+         const sl = wire.slots[i];
+@@ -1254,6 +1261,7 @@
+         try self.cuda.dtodAsync(self.mtp.h_cur + i * dim_bytes, self.mtp.slot_base_h + slot * dim_bytes, dim_bytes, self.stream);
+         step_pos[i] = wire.positions[i] - 1;
+         v_tids[i * k] = wire.tokens[i];
++        if (wire.edit == 1) @memcpy(v_tids[i*k+1..][0..depth],wire.proposal[i*depth..][0..depth]);
+         for (0..k) |j| {
+             v_slots[i * k + j] = slots[i];
+             v_pos[i * k + j] = wire.positions[i] + @as(i32, @intCast(j));
+@@ -1283,7 +1291,8 @@
+     self.prefill_skip_dsa_topk = short;
+     defer self.prefill_skip_dsa_topk = false;
+     const short_graph = if (short) self.shared_short_graphs[n - 1][depth - 1][@intFromBool(!greedy)] else null;
+-    const graph = short_graph orelse self.shared_target_graphs[n - 1][depth - 1][@intFromBool(!greedy)];
++    // The normal graph generates its own draft. Keep edit proposals intact.
++    const graph = if (wire.edit == 1) null else short_graph orelse self.shared_target_graphs[n - 1][depth - 1][@intFromBool(!greedy)];
+     const captured = graph != null and graphDecision(self.replay_flags, n, greedy);
+     if (captured and self.tp.rank == 0) {
+         const params = decisionParams(wire, n, k);
+@@ -1292,7 +1301,11 @@
+     }
+     // The four-slot sampled graph contains only the target. For an
+     // uncaptured tail record both passes eagerly with the same inputs.
+-    if (graph == null or (!greedy and self.num_slots != 8))
++    if (wire.edit == 1) {
++        // Prime the MTP cache for the current token. Normal target sampling,
++        // broadcast, rollback and accepted-token catchup remain authoritative.
++        try recordMtpLayer(self, self.mtp.h_cur, self.mtp.h_next, @intCast(n), false);
++    } else if (graph == null or (!greedy and self.num_slots != 8))
+         try recordSharedChain(self, n, depth, greedy);
+     if (graph) |g| {
+         try @import("replay.zig").Replay.launch(self, g, @intCast(std.mem.max(i32, v_pos[0..rows]) + 1));
+--- a/scheduler.zig
++++ b/scheduler.zig
+@@ -4,6 +4,7 @@
+ // Modified for Q3 on 2026-12-20. Portions from palmsnipe f151fcb (Apache-2.0).
+ //! Continuous batching GPU scheduler for Mistral 5 (batched prefill + M=B decode).
+ const std = @import("std");
++const svc = @import("serving.zig");
+ const entropy = @import("entropy.zig");
+ const copy = @import("verified_copy.zig");
+ const kv_pool_mod = @import("kv_pool.zig");
+@@ -37,6 +38,9 @@
+     cancelled: bool = false,
+     client_fd: c_int = -1,
+     http_id: u64 = 0,
++    serving: u8 = 0,
++    last_delivery: i96 = 0,
++    edit_cooldown: u8 = 0,
+     draft_limit: usize = 7,
+     conf_override: ?f32 = null,
+     shared_limit: usize = 4,
+@@ -206,6 +210,7 @@
+     pending: std.ArrayList(*ReqState) = .empty,
+     active: []?*ReqState,
+     ngram_enabled: bool = true,
++    serving_stats: svc.Stats = .{},
+     speed_rounds: u64 = 0,
+     speed_limited: u64 = 0,
+     /// Enable lossless sampled MTP speculation when top_p < 1.0 (TF_M5_SAMPLED_TOPP_SPEC=0 to revert to P24).
+@@ -267,6 +272,30 @@
+     const Mark = struct { at: i96 = 0, tokens: u64 = 0 };
+     const window_ns: i96 = 2 * std.time.ns_per_s;
+ 
++    pub fn servingSnapshot(self: *Scheduler) svc.Stats {
++        self.mu.lockUncancelable(self.io);
++        defer self.mu.unlock(self.io);
++        return self.serving_stats;
++    }
++
++    fn noteDraft(self: *Scheduler, r: *ReqState, drafted: usize, accepted: usize) void {
++        if (r.serving & svc.telemetry == 0 or r.slot >= 8) return;
++        const slot = &self.serving_stats.slots[r.slot];
++        slot.drafted += drafted;
++        slot.accepted += accepted;
++    }
++
++    fn editBatch(self: *Scheduler, reqs: []*ReqState, proposals: []i32, depth: usize) bool {
++        if (!self.ngram_enabled or self.eng.replay_flags & 1 == 0 or depth < 2) return false;
++        for (reqs,0..) |r,i| {
++            if (r.serving & svc.edits == 0 or r.temperature <= 0 or r.no_copy or r.edit_cooldown != 0) return false;
++            const dst = proposals[i*depth..][0..depth];
++            if (!svc.propose(r.prediction.ids, r.tokens.items, dst) and !svc.propose(r.prompt_ids, r.tokens.items, dst)) return false;
++            for (dst) |id| if (id < 0 or id >= self.eng.cfg.vocab_size) return false;
++        }
++        return true;
++    }
++
+     fn markDecode(self: *Scheduler, at: i96, tokens: u64) void {
+         self.marks[self.mark_head] = .{ .at = at, .tokens = tokens };
+         self.mark_head = (self.mark_head + 1) % self.marks.len;
+@@ -498,13 +527,24 @@
+     pub fn runLoop(self: *Scheduler) void {
+         var costs: [4][2][3]DepthCosts = @splat(@splat(@splat(.{})));
+         var policy: SharedPolicy = .{};
++        var canaries: [7][4]svc.Governor = @splat(@splat(.{}));
++        var defer_slices: u8 = 0;
+         _ = self.eng.cuda.cuCtxSetCurrent(self.eng.cuda.ctx);
+         while (true) {
+             // 1. Admit pending requests into free slots and run batched prefill.
+             // v1.1 drains ready prompts together. Only coalesce exact hits,
+             // with a one-wave bound, so a cold prompt cannot stall active decode.
+             var replayed: usize = 0;
+-            while (if (replayed == 0) self.nextPrefill() else self.nextReplay()) |req| {
++            // Keep the FP8/checkpoint grid fixed. After an expensive slice
++            // allow bounded extra decode rounds before the next slice.
++            const yielding = defer_slices != 0 and self.hasDecodingSlot();
++            if (yielding) {
++                defer_slices -= 1;
++                self.mu.lockUncancelable(self.io);
++                self.serving_stats.yields += 1;
++                self.mu.unlock(self.io);
++            } else defer_slices = 0;
++            while (if (yielding) null else if (replayed == 0) self.nextPrefill() else self.nextReplay()) |req| {
+                 const t0 = std.Io.Clock.awake.now(self.io);
+                 if (self.eng.kv_pool.enabled and req.prefill_offset == req.prefix_matched) {
+                     const need_min = @min(@as(usize, self.eng.max_seq), req.prompt_ids.len + 1);
+@@ -558,6 +598,9 @@
+                 req.prefill_ns += @intCast(t1.nanoseconds - t0.nanoseconds);
+                 if (partial) {
+                     req.prefill_offset = end;
++                    if (req.serving & svc.tune != 0 and self.hasDecodingSlot()) {
++                        defer_slices = @intCast(@min(3, @max(0, @divTrunc(t1.nanoseconds - t0.nanoseconds, 150_000_000))));
++                    }
+                     break;
+                 }
+                 req.decode_start_ns = @intCast(t1.nanoseconds);
+@@ -682,7 +725,18 @@
+                 var outputs: [engine_mod.MAX_VERIFY_SEQS][engine_mod.VERIFY_K]u32 = undefined;
+                 var counts: [engine_mod.MAX_VERIFY_SEQS]usize = undefined;
+                 const t0 = std.Io.Clock.awake.now(self.io);
+-                self.eng.forwardSharedMtp(slots[0..B], tids[0..B], pos_arr[0..B], temps[0..B], top_ps[0..B], min_ps[0..B], rngs[0..B], shared_depth, &outputs, &counts) catch |err| {
++                var proposal: [24]i32 = undefined;
++                const edit = self.editBatch(reqs[0..B], &proposal, shared_depth);
++                var tuning = !edit and self.eng.replay_flags & 1 != 0 and shared_depth >= 2 and (B >= 5 or shared_depth >= 3);
++                for (reqs[0..B]) |r| {
++                    tuning = tuning and r.serving & svc.tune != 0 and r.temperature > 0;
++                    r.edit_cooldown -|= 1;
++                }
++                const governor = &canaries[B-2][shared_depth-1];
++                const trial = tuning and governor.trial;
++                if (trial) shared_depth -= 1;
++                const proposals: []const i32 = if (edit) proposal[0..B*shared_depth] else &.{};
++                self.eng.forwardSharedMtp(proposals, slots[0..B], tids[0..B], pos_arr[0..B], temps[0..B], top_ps[0..B], min_ps[0..B], rngs[0..B], shared_depth, &outputs, &counts) catch |err| {
+                     if (self.fatal(err)) return;
+                     for (0..B) |i| {
+                         self.releaseSlot(reqs[i].slot);
+@@ -705,6 +759,20 @@
+                     self.wide_drafts[B - 5] += B * shared_depth;
+                     for (counts[0..B]) |count| self.wide_accepted[B - 5] += count - 1;
+                 }
++                if (tuning) {
++                    if (trial) self.serving_stats.probes += 1;
++                    var emitted: usize = 0;
++                    for (counts[0..B]) |count| emitted += count;
++                    if (governor.observe(@intCast(@max(1,t1.nanoseconds-t0.nanoseconds)),emitted)) self.serving_stats.rollbacks += 1;
++                }
++                if (edit) {
++                    self.serving_stats.copies += 1;
++                    self.serving_stats.copy_tokens += B * shared_depth;
++                    for (reqs[0..B],counts[0..B]) |r,count| {
++                        self.serving_stats.copy_matches += count-1;
++                        if (count == 1) r.edit_cooldown = 4;
++                    }
++                }
+                 self.shared_mtp_rounds += 1;
+                 self.drafted_total += B * shared_depth;
+                 if (policy10) |c| c.record(reqs[0..B], counts[0..B], shared_depth, full, t1.nanoseconds - t0.nanoseconds);
+@@ -713,7 +781,8 @@
+                     if (monitor and temps[i] > 0) {
+                         _ = reqs[i].governor.observe(entropy.Signal.fromTopProbs(&self.eng.target_probs[i]));
+                     }
+-                    observeAcceptance(reqs[i], shared_depth, counts[i] - 1);
++                    self.noteDraft(reqs[i], shared_depth, counts[i] - 1);
++                    if (!edit) observeAcceptance(reqs[i], shared_depth, counts[i] - 1);
+                     self.accepted_total += counts[i] - 1;
+                     self.deliverLocked(reqs[i], outputs[i][0..counts[i]], false, t1.nanoseconds);
+                 }
+@@ -1046,6 +1115,7 @@
+         if (r.trace) std.debug.print("[round] id={d} mode={s} n=1 pos={d} depth={d} tokens={d} us={d}\n", .{ r.http_id, if (n >= 2) "copy" else if (adaptive) "adaptive" else "fixed", pos, drafted, count, @divTrunc(end.nanoseconds - start.nanoseconds, 1000) });
+         self.drafted_total += drafted;
+         self.accepted_total += count - 1;
++        self.noteDraft(r,drafted,count-1);
+         if (adaptive) {
+             // A sibling is not the next step on the linear draft. Do not train on trees.
+             if (r.speed_policy) {
+@@ -1065,6 +1135,8 @@
+     fn deliverLocked(self: *Scheduler, r: *ReqState, tokens: []const u32, first: bool, at: i96) void {
+         var queued: usize = 0;
+         defer if (queued != 0) {
++            if (r.serving & svc.telemetry != 0 and r.slot < 8)
++                self.serving_stats.slots[r.slot].deliver(&r.last_delivery,at,queued);
+             self.completion_tokens_total += queued;
+             self.markDecode(at, queued);
+         };
+--- a/server.zig
++++ b/server.zig
+@@ -544,7 +544,10 @@
+             .{ base_txt, st.wide_rounds[0], st.wide_drafts[0], st.wide_accepted[0], st.wide_rounds[1], st.wide_drafts[1], st.wide_accepted[1], st.wide_rounds[2], st.wide_drafts[2], st.wide_accepted[2], st.wide_rounds[3], st.wide_drafts[3], st.wide_accepted[3], st.shared_mtp_rounds, st.shared_plain_rounds, st.speed_rounds, st.speed_limited, @as(u8, @intFromBool(speedDefault())), clt_st.b1_hits, clt_st.b1_plan_creates, clt_st.b1_plan_fails, clt_st.b1_cache_full, clt_st.b1_exec_fails, clt_st.general_evictions },
+         );
+         defer a.free(body_txt);
+-        return sendText(a, fd, "200 OK", body_txt);
++        const lanes = shared.sched.servingSnapshot();
++        const metrics = try lanes.render(a,body_txt,shared.eng.num_slots);
++        defer a.free(metrics);
++        return sendText(a, fd, "200 OK", metrics);
+     }
+     if (std.mem.eql(u8, method, "GET") and std.mem.eql(u8, path, "/v1/models")) {
+         const ctx = shared.eng.max_seq;
+@@ -773,7 +776,13 @@
+     var request_arena = std.heap.ArenaAllocator.init(a);
+     defer request_arena.deinit();
+     const arena = request_arena.allocator();
+-    var tools = tool_calls.Parser{ .arena = arena, .options = .{}, .request = req_id };
++    const svc = @import("serving.zig");
++    const flags: u8 = if (std.c.getenv("TF_M5_SERVING")) |raw| blk: {
++        const value = std.mem.span(raw);
++        if (std.mem.eql(u8,value,"bench")) break :blk @intCast(@min(15,getJsonU32(o,"q45_serving",0)));
++        break :blk std.fmt.parseInt(u4,value,10) catch 0;
++    } else 0;
++    var tools = tool_calls.Parser{ .arena = arena, .options = .{}, .request = req_id, .guard = flags & svc.tools != 0 };
+     var in_ids: []u32 = undefined;
+     if (is_chat) {
+         const msgs = o.get("messages") orelse return sendJson(a, fd, "400 Bad Request", "{\"error\":\"missing messages\"}");
+@@ -824,6 +833,7 @@
+         }
+     }
+     var req_state = sched_mod.ReqState{
++        .serving = flags,
+         .prediction = prediction,
+         .allow_sibling = true,
+         .client_fd = fd,
+--- a/tool_calls.zig
++++ b/tool_calls.zig
+@@ -31,6 +31,23 @@
+     arguments: std.ArrayList(u8) = .empty,
+     calls: std.ArrayList(Call) = .empty,
+ 
++    guard: bool = false,
++    quoted: bool = false,
++    escaped: bool = false,
++
++    fn appendArgs(self: *Parser, piece: []const u8) !void {
++        if (self.guard) for (piece) |c| {
++            if (self.escaped) {
++                self.escaped = false;
++            } else if (self.quoted and c == '\\') {
++                self.escaped = true;
++            } else if (c == '"') {
++                self.quoted = !self.quoted;
++            }
++        };
++        try self.arguments.appendSlice(self.arena,piece);
++    }
++
+     pub fn reasoning(self: *const Parser) bool {
+         return self.state == .reasoning;
+     }
+@@ -38,6 +55,18 @@
+     /// Consume protocol markers, including calls that end reasoning directly.
+     pub fn control(self: *Parser, tok: u32) !bool {
+         if (self.state == .invalid) return true;
++        // A literal Tekken marker in a JSON string is data, never a call.
++        if (self.guard and self.state == .arguments and self.quoted) {
++            const literal: []const u8 = switch (tok) {
++                Special.calls => "[TOOL_CALLS]",
++                Special.args => "[ARGS]",
++                Special.think => "[THINK]",
++                Special.think_end => "[/THINK]",
++                else => return false,
++            };
++            try self.appendArgs(literal);
++            return true;
++        }
+         switch (tok) {
+             Special.calls => {
+                 if (self.state == .arguments) try self.complete();
+@@ -49,6 +78,8 @@
+                 }
+                 self.name = .empty;
+                 self.arguments = .empty;
++                self.escaped = false;
++                self.quoted = false;
+                 self.state = .name;
+             },
+             Special.args => self.state = if (self.state == .name) .arguments else .invalid,
+@@ -68,12 +99,12 @@
+         switch (self.state) {
+             .content, .reasoning => return false,
+             .invalid => {},
+-            .arguments => try self.arguments.appendSlice(self.arena, piece),
++            .arguments => try self.appendArgs(piece),
+             .name => {
+                 // Without [ARGS], a brace can share a token with the name or first key.
+                 if (std.mem.indexOfScalar(u8, piece, '{')) |i| {
+                     try self.name.appendSlice(self.arena, piece[0..i]);
+-                    try self.arguments.appendSlice(self.arena, piece[i..]);
++                    try self.appendArgs(piece[i..]);
+                     self.state = .arguments;
+                 } else try self.name.appendSlice(self.arena, piece);
+             },
+@@ -85,7 +116,15 @@
+         const name = std.mem.trim(u8, self.name.items, " \n\t\r");
+         const args = std.mem.trim(u8, self.arguments.items, " \n\t\r");
+         self.state = .invalid;
+-        if (!self.options.allows(name)) return;
++        // Exact declared names win, including namespace separators. Permit
++        // a JSON-quoted name only when its decoded value is declared verbatim.
++        const declared = if (self.guard and !self.options.allows(name) and name.len >= 2 and name[0] == '"')
++            std.json.parseFromSliceLeaky([]const u8,self.arena,name,.{}) catch |err| switch (err) {
++                error.OutOfMemory => return err,
++                else => return,
++            }
++        else name;
++        if (!self.options.allows(declared)) return;
+         const parsed = std.json.parseFromSlice(std.json.Value, self.arena, args, .{}) catch |err| switch (err) {
+             error.OutOfMemory => return err,
+             else => return,
+@@ -94,7 +133,7 @@
+         if (parsed.value != .object) return;
+         try self.calls.append(self.arena, .{
+             .id = try callId(self.arena, self.request, self.calls.items.len),
+-            .function = .{ .name = name, .arguments = args },
++            .function = .{ .name = declared, .arguments = args },
+         });
+         self.state = .content;
+     }
+--- a/tool_calls_test.zig
++++ b/tool_calls_test.zig
+@@ -259,3 +259,28 @@
+         if (stream) try testing.expectEqualStrings("data: [DONE]", frames.next().?);
+     }
+ }
++
++test "guard keeps protocol markers inside strings and validates quoted names" {
++    var arena = std.heap.ArenaAllocator.init(testing.allocator);
++    defer arena.deinit();
++    const a = arena.allocator();
++    const o = (try std.json.parseFromSliceLeaky(Value,a,
++        \\{"tools":[{"type":"function","function":{"name":"files.lookup"}}]}
++    , .{})).object;
++    var p = protocol.Parser{.arena=a,.options=try chat.Options.parse(a,o),.request=2,.guard=true};
++    _ = try p.control(S.calls);
++    _ = try p.consume("\"files.lookup\"");
++    _ = try p.control(S.args);
++    for ("{\"path\":\"x\\\"y") |c| _ = try p.consume(&.{c});
++    _ = try p.control(S.calls);
++    _ = try p.control(S.args);
++    _ = try p.control(S.think_end);
++    _ = try p.consume("\"}");
++    try testing.expectEqualStrings("tool_calls",try p.finish("stop"));
++    try testing.expectEqualStrings("files.lookup",p.calls.items[0].function.name);
++    try testing.expectEqualStrings("{\"path\":\"x\\\"y[TOOL_CALLS][ARGS][/THINK]\"}",p.calls.items[0].function.arguments);
++    _ = try p.control(S.calls);
++    _ = try p.consume("\"other.lookup\"{}");
++    try testing.expectEqualStrings("error",try p.finish("stop"));
++    try testing.expectEqual(@as(usize,0),p.calls.items.len);
++}

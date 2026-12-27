@@ -2,6 +2,8 @@
 
 Q45 is the default for new installations. Start with the [installation guide](../README.md#install-on-the-head). It uses [Alexbob0 v1.0](https://github.com/Alexbob0/mistral-5-flash-nemochonk-422b-2x-spark/tree/v1.0/q45) at commit `46f0bfc70d5faff733b2060b7492214d9a886881`. Keep the P25 deployment in a separate checkout because both launchers use the runtime directory. Only one pair of ranks can run at a time.
 
+See [experimental serving controls and benchmarks](serving/README.md) for this branch. All four features default to off.
+
 ## Operate from the head
 
 After another service releases both GPUs, run these from the root of the prepared sharded checkout.

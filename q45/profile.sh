@@ -56,6 +56,13 @@ if [[ ! $Q45_LONG_MODE =~ ^[0-3]$ || ( $q45_eight_512k == 0 && $Q45_LONG_MODE !=
     echo 'Q45_LONG_MODE must be 0..3 for eight 512K slots or 0 otherwise' >&2
     return 1
 fi
+# Experimental serving controls are opt-in on the tuned profile only.
+Q45_SERVING=${Q45_SERVING:-0}
+if [[ ! $Q45_SERVING =~ ^([0-9]|1[0-5]|bench)$ || ( $Q45_SERVING != 0 && $q45_eight_512k != 1 ) ]]; then
+    echo 'Invalid Q45_SERVING or incompatible profile' >&2
+    return 1
+fi
+export Q45_SERVING
 unset q45_eight_512k
 
 # The 7168 check above guarantees RAM-only idle banks. Dynamic drafts and
