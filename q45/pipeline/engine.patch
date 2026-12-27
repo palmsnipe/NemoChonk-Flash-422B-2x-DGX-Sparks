@@ -1,0 +1,292 @@
+--- a/cuda_engine.zig
++++ b/cuda_engine.zig
+@@ -132,6 +132,10 @@
+ 
+ pub const Engine = struct {
+     const Replay = @import("replay.zig").Replay;
++    const solo_pipe = @import("pipeline.zig");
++    solo_flags: u8 = 0,
++    solo_timer: solo_pipe.Timer = .{},
++    solo_graphs: [MTP_DEPTH][2]?cuda_api.CUgraphExec = @splat(@splat(null)),
+     replay: Replay = .{},
+     // Bits 0/1/2: medium selection, decode overlap, wide draft depth.
+     trial: u8 = 0,
+@@ -512,7 +516,7 @@
+             std.debug.print("[coupled] mode={d}\n", .{replay_flags});
+         }
+         const selector: []const u8 = if (trial & 1 != 0) @embedFile("medium.cubin") else @embedFile("parallel.cubin");
+-        const cubin_hash_lo = std.hash.Wyhash.hash(combined ^ 0x534552564531 ^ @as(u64, long_mode) ^ (@as(u64, trial) << 8) ^ (@as(u64, replay_flags) << 16), selector);
++        const cubin_hash_lo = std.hash.Wyhash.hash(combined ^ 0x534552564532 ^ (@as(u64, @intFromBool(solo_pipe.reuse())) << 40) ^ (@as(u64, @intFromBool(solo_pipe.bench() or solo_pipe.mask() & 4 != 0)) << 41) ^ @as(u64, long_mode) ^ (@as(u64, trial) << 8) ^ (@as(u64, replay_flags) << 16), selector);
+         std.debug.print("[v09] trial={d} experts={d}\n", .{ trial, cfg.moe.num_experts_per_tok });
+ 
+         const effective_fp8 = ar_fp8 != 0 and comm.supportsP2p();
+@@ -967,6 +971,12 @@
+         if (self.verify_b2_sampled_short) |g| _ = self.cuda.cuGraphExecDestroy(g);
+         self.retired.deinit(self.a);
+         self.prefix.deinit(self.a);
++        self.solo_timer.deinit(&self.cuda);
++        for (self.solo_graphs) |pair| {
++            for (pair) |exec| if (exec) |g| {
++                _ = self.cuda.cuGraphExecDestroy(g);
++            };
++        }
+         self.prof_events.deinit(self.a, &self.cuda);
+         if (self.cublas) |*clt| clt.deinit(&self.cuda);
+         if (self.verify_sampled_graph) |g| _ = self.cuda.cuGraphExecDestroy(g);
+@@ -1199,6 +1209,22 @@
+             if (self.short_decode and self.dsa_indexer_enabled)
+                 self.copy_targets[n - 1][1] = try self.captureCopy(n, k, true);
+         }
++        // Keep the draft separate to reuse all existing target graphs.
++        if ((solo_pipe.bench() or solo_pipe.mask() & 4 != 0) and self.replay_flags & 1 != 0) {
++            defer self.prefill_skip_dsa_topk = false;
++            for (2..MTP_DEPTH + 1) |depth| {
++                for (0..2) |i| {
++                    if (i == 1 and !(self.short_decode and self.dsa_indexer_enabled)) continue;
++                    self.prefill_skip_dsa_topk = i == 1;
++                    try cuda_api.check(self.cuda.cuStreamBeginCapture_v2(self.stream, 0));
++                    try mtp_mod.recordSharedChain(self, 1, depth, false);
++                    var graph: cuda_api.CUgraph = undefined;
++                    try cuda_api.check(self.cuda.cuStreamEndCapture(self.stream, &graph));
++                    self.solo_graphs[depth - 1][i] = try Replay.instantiate(self, graph);
++                }
++            }
++            std.debug.print("[pipe] captured solo proposal graphs\n", .{});
++        }
+         // C1 already ran the sampled draft. Capture only verification here.
+         if (self.num_slots == 8 and self.shared_mtp_cap == 4) {
+             for (2..MTP_DEPTH) |depth| {
+@@ -2756,7 +2782,7 @@
+         if (self.tp.isDistributed() and self.tp.rank == 0) {
+             try self.comm.sendCtrl(.{
+                 .op = @backingInt(tp_comm.CtrlOp.mtp_sampled),
+-                .flags = @intCast(eff_depth),
++                .flags = (self.solo_flags << 3) | @as(u8, @intCast(eff_depth)),
+                 .slot = slot,
+                 .count = @intCast(cur_token),
+                 .start_pos = @intCast(pos),
+@@ -3141,8 +3167,9 @@
+                     var out_toks: [VERIFY_K]u32 = undefined;
+                     var out_cnt: usize = 0;
+                     const seeds = deriveVerifySeeds(hdr.seed0, @intCast(hdr.start_pos), self.replay_flags & 1 != 0);
+-                    if (hdr.flags == 0 or hdr.flags > MTP_DEPTH) return error.InvalidDraft;
+-                    const depth: usize = hdr.flags;
++                    self.solo_flags = hdr.flags >> 3;
++                    const depth: usize = hdr.flags & 7;
++                    if (depth == 0 or depth > MTP_DEPTH or !solo_pipe.valid(self.solo_flags)) return error.InvalidDraft;
+                     try self.execMtpSampled(
+                         hdr.slot,
+                         @intCast(hdr.count),
+--- a/cuda_mtp.zig
++++ b/cuda_mtp.zig
+@@ -1806,6 +1806,9 @@
+     out_tokens: *[VERIFY_K]u32,
+     out_count: *usize,
+ ) !void {
++    const pipeline = @import("pipeline.zig");
++    const timer = &self.solo_timer;
++    try timer.mark(self, 0);
+     const depth: usize = if (depth_in == 0 or depth_in > MTP_DEPTH) MTP_DEPTH else depth_in;
+     const vk: usize = depth + 1;
+     const sl: usize = @intCast(slot);
+@@ -1835,33 +1838,45 @@
+     self.prefill_skip_dsa_topk = use_short;
+     defer self.prefill_skip_dsa_topk = false;
+     // 1. Draft `depth` tokens on GPU with sampled logits saved in mtp.draft_logits[0..depth-1].
+-    const t_arr = [_]f32{temp};
++    const t_arr = [_]f32{pipeline.draftTemp(self.solo_flags, temp)};
+     const tp_arr = [_]f32{top_p};
+     const mp_arr = [_]f32{min_p};
+     var sd_arrs: [MTP_DEPTH][1]u64 = undefined;
+     for (0..depth) |d| sd_arrs[d] = .{seeds[d]};
+-    for (0..depth) |d| {
+-        const h_in = if (d % 2 == 0) self.mtp.h_cur else self.mtp.h_next;
+-        const h_out = if (d % 2 == 0) self.mtp.h_next else self.mtp.h_cur;
+-        try recordMtpLayer(self, h_in, h_out, 1, false);
+-        const dl_ptr = self.mtp.draft_logits + d * vocab_bytes;
+-        if (self.sampled_shortlist and self.draft_lm_w != 0 and self.draft_lm_all_ids != 0) {
+-            try types.launchDraftLmHeadShortlistLogits(self, h_out, dl_ptr, 1);
+-        } else {
+-            try types.launchLmHeadFullLogits(self, h_out, dl_ptr, 1);
++    const solo = if (self.solo_flags & 4 != 0) self.solo_graphs[depth - 1][@intFromBool(use_short)] else null;
++    var block: [MTP_DEPTH][MAX_VERIFY_SEQS]u64 = @splat(@splat(0));
++    if (solo) |g| {
++        for (0..depth) |d| block[d][0] = seeds[d];
++        try self.cuda.htodAsync(self.d_temps, std.mem.sliceAsBytes(&t_arr), self.stream);
++        try self.cuda.htodAsync(self.d_top_ps, std.mem.sliceAsBytes(&tp_arr), self.stream);
++        try self.cuda.htodAsync(self.d_min_ps, std.mem.sliceAsBytes(&mp_arr), self.stream);
++        try self.cuda.htodAsync(self.d_seeds, std.mem.sliceAsBytes(block[0..depth]), self.stream);
++        try @import("replay.zig").Replay.launch(self, g, @intCast(pos + @as(i32, @intCast(vk))));
++    } else {
++        for (0..depth) |d| {
++            const h_in = if (d % 2 == 0) self.mtp.h_cur else self.mtp.h_next;
++            const h_out = if (d % 2 == 0) self.mtp.h_next else self.mtp.h_cur;
++            try recordMtpLayer(self, h_in, h_out, 1, false);
++            const dl_ptr = self.mtp.draft_logits + d * vocab_bytes;
++            if (self.sampled_shortlist and self.draft_lm_w != 0 and self.draft_lm_all_ids != 0) {
++                try types.launchDraftLmHeadShortlistLogits(self, h_out, dl_ptr, 1);
++            } else {
++                try types.launchLmHeadFullLogits(self, h_out, dl_ptr, 1);
++            }
++            try types.launchSampleTopp(self, dl_ptr, &t_arr, &tp_arr, &mp_arr, &sd_arrs[d], self.mtp.d_mtp_out_ids, 1);
++            var pdo = self.mtp.d_mtp_out_ids;
++            var pmt = self.mtp.d_mtp_tids;
++            var pmp = self.mtp.d_mtp_pos;
++            var pvt = self.d_token_ids;
++            var pad = self.mtp.d_all_drafts;
++            var pS: i32 = 1;
++            var pst: i32 = @intCast(d);
++            var pvk: i32 = @intCast(vk);
++            var args = [_]?*anyopaque{ &pdo, &pmt, &pmp, &pvt, &pad, &pS, &pst, &pvk };
++            try self.cuda.launchOn(self.stream, self.k.mtp_advance_step, .{ 1, 1, 1 }, .{ 32, 1, 1 }, 0, &args);
+         }
+-        try types.launchSampleTopp(self, dl_ptr, &t_arr, &tp_arr, &mp_arr, &sd_arrs[d], self.mtp.d_mtp_out_ids, 1);
+-        var pdo = self.mtp.d_mtp_out_ids;
+-        var pmt = self.mtp.d_mtp_tids;
+-        var pmp = self.mtp.d_mtp_pos;
+-        var pvt = self.d_token_ids;
+-        var pad = self.mtp.d_all_drafts;
+-        var pS: i32 = 1;
+-        var pst: i32 = @intCast(d);
+-        var pvk: i32 = @intCast(vk);
+-        var args = [_]?*anyopaque{ &pdo, &pmt, &pmp, &pvt, &pad, &pS, &pst, &pvk };
+-        try self.cuda.launchOn(self.stream, self.k.mtp_advance_step, .{ 1, 1, 1 }, .{ 32, 1, 1 }, 0, &args);
+     }
++    try timer.mark(self, 1);
+ 
+     // 2. Run (depth+1)-token base verify (pre-captured CUDA Graph for depth=1..MTP_DEPTH).
+     const sampled_g = if (depth == MTP_DEPTH)
+@@ -1878,13 +1893,20 @@
+ 
+     var h_toks: [VERIFY_K]i32 = @splat(0);
+     var h_nacc: i32 = 0;
+-    if (self.replay_flags & 1 != 0) {
++    try timer.mark(self, 2);
++    const packed_reply = self.solo_flags & 1 != 0 and self.replay_flags & 1 != 0 and self.tp.isDistributed();
++    if (packed_reply and self.tp.rank == 1) {
++        // Only the head decides. Still fence target work before confirming RoCE.
++        try timer.mark(self, 3);
++        try self.cuda.syncStream(self.stream);
++    } else if (self.replay_flags & 1 != 0) {
+         var params: coupled.Params = .{};
+         var drafts: [MTP_DEPTH]i32 = undefined;
+         for (0..vk) |j| params.set(j, seeds[j], temp, top_p, min_p);
+         try params.sample(self, vk);
+         try self.cuda.dtohAsync(std.mem.sliceAsBytes(h_toks[0..vk]), self.mtp.d_sample_out, self.stream);
+         try self.cuda.dtohAsync(std.mem.sliceAsBytes(drafts[0..depth]), self.mtp.d_all_drafts, self.stream);
++        try timer.mark(self, 3);
+         try self.cuda.syncStream(self.stream);
+         var accepted: usize = 0;
+         while (accepted < depth and drafts[accepted] == h_toks[accepted]) : (accepted += 1) {}
+@@ -1898,18 +1920,28 @@
+         opts.seeds[0] = seeds[MTP_DEPTH];
+         try launchParallelSampler(self, 0, 1, depth, self.mtp.d_all_drafts, &opts);
+         try self.cuda.dtohAsync(std.mem.sliceAsBytes(h_toks[0..vk]), self.mtp.d_sample_out, self.stream);
++        try timer.mark(self, 3);
+         try self.cuda.syncStream(self.stream);
+         h_nacc = finalizeSampler(h_toks[0..vk]);
+     }
++    const t0 = if (self.solo_flags & 8 != 0) pipeline.now() else 0;
+     try self.comm.checkRoceHealth();
+     try self.comm.confirmRoce();
+ 
+     // Authoritative Rank 0 decision broadcast guarantees identical rollback and MTP catch-up on both ranks.
+-    if (self.tp.isDistributed()) {
++    if (packed_reply) {
++        var reply: [VERIFY_K + 1]i32 = undefined;
++        @memcpy(reply[0..vk], h_toks[0..vk]);
++        reply[vk] = h_nacc;
++        try self.comm.broadcastDecision(std.mem.sliceAsBytes(reply[0 .. vk + 1]));
++        @memcpy(h_toks[0..vk], reply[0..vk]);
++        h_nacc = reply[vk];
++    } else if (self.tp.isDistributed()) {
+         try self.comm.broadcastDecision(std.mem.sliceAsBytes(h_toks[0..vk]));
+         try self.comm.broadcastDecision(std.mem.asBytes(&h_nacc));
+     }
+ 
++    const sync_ns = if (t0 != 0) pipeline.now() -| t0 else 0;
+     const n_acc: usize = @intCast(@max(0, @min(h_nacc, @as(i32, @intCast(depth)))));
+     for (0..n_acc + 1) |k| out_tokens[k] = @intCast(h_toks[k]);
+     out_count.* = n_acc + 1;
+@@ -1928,6 +1960,7 @@
+         try self.cuda.dtodAsync(self.mtp.h_cur, self.mtp.verify_base_h, n_acc * dim_bytes, self.stream);
+         try launchMtpCatchupAsync(self, r_tids[0..n_acc], r_slots[0..n_acc], r_pos[0..n_acc]);
+     }
++    try timer.report(self, depth, n_acc, sync_ns);
+ }
+ 
+ /// Lossless batched B=2 sampled MTP (depth=3 -> vk=4, 8 verify rows) with exact temp + top_p + min_p.
+@@ -2119,7 +2152,7 @@
+             } else {
+                 try types.launchLmHeadFullLogits(self, h_out, self.logits_buf, @intCast(n));
+             }
+-            if (self.replay_flags & 64 != 0 or
++            if (n == 1 or self.replay_flags & 64 != 0 or
+                 (graphDecision(self.replay_flags, n, false) and !packedSampling(n, depth, self.cfg.vocab_size)))
+             {
+                 // Coupled verification compares token IDs directly. No rejection
+--- a/cuda_types.zig
++++ b/cuda_types.zig
+@@ -833,12 +833,21 @@
+     self.gdp_q_c = gdp_layout.slices[3].at(mixer_area);
+     self.gdp_k_c = gdp_layout.slices[4].at(mixer_area);
+     self.gdp_v_c = gdp_layout.slices[5].at(mixer_area);
+-    self.gdp_gate = try self.trackAlloc(mb * o_dim * 2);
++    // Layer-local GDP and remote MQA staging run in order on the main
++    // stream. Never alias persistent KV, recurrent state or peer buffers.
++    const tile_bytes = mb * o_dim * 2;
++    const reuse_kv = @import("pipeline.zig").reuse() and self.prefill_stage and
++        tile_bytes <= @as(usize, self.max_seq) * cfg.head_dim;
++    const reuse_idx = reuse_kv and tile_bytes <= @as(usize, self.max_seq) * cfg.dsa.head_dim;
++    if (@import("pipeline.zig").reuse()) std.debug.print("[pipe] scratch_saved_bytes={d}\n", .{
++        (if (reuse_kv) tile_bytes * 2 else 0) + (if (reuse_idx) tile_bytes else 0),
++    });
++    self.gdp_gate = if (reuse_kv) self.stage_pool.k_pool else try self.trackAlloc(tile_bytes);
+     self.gdp_decay_logit = try self.trackAlloc(mb * loc_gdp_v * 2);
+     self.gdp_beta_logit = try self.trackAlloc(mb * loc_gdp_v * cfg.gdp.num_householder * 2);
+     self.gdp_g = try self.trackAlloc(mb * loc_gdp_v * 4);
+-    self.gdp_out = try self.trackAlloc(mb * o_dim * 2);
+-    self.gdp_norm_out = try self.trackAlloc(mb * o_dim * 2);
++    self.gdp_out = if (reuse_kv) self.stage_pool.v_pool else try self.trackAlloc(tile_bytes);
++    self.gdp_norm_out = if (reuse_idx) self.stage_pool.k_idx_pool else try self.trackAlloc(tile_bytes);
+     if (self.kv_shard) self.peer_q = try self.trackAlloc(mb * loc_mqa_h * cfg.head_dim * 2);
+     self.mqa_q = mqa_layout.slices[0].at(mixer_area);
+     self.mqa_k = mqa_layout.slices[1].at(mixer_area);
+--- a/scheduler.zig
++++ b/scheduler.zig
+@@ -38,6 +38,7 @@
+     cancelled: bool = false,
+     client_fd: c_int = -1,
+     http_id: u64 = 0,
++    pipeline: u8 = 0,
+     serving: u8 = 0,
+     last_delivery: i96 = 0,
+     edit_cooldown: u8 = 0,
+@@ -1077,6 +1078,7 @@
+             if (s_cap == 0) return false;
+             const s_depth = chooseDynamicDepth(&.{r}, s_cap, true);
+             drafted = s_depth;
++            self.eng.solo_flags = r.pipeline;
+             try self.eng.forwardMtpSampled(slot, tid, pos, r.temperature, r.top_p, r.min_p, &r.rng, s_depth, out[0..engine_mod.VERIFY_K], &count);
+             observeAcceptance(r, drafted, count - 1);
+         }
+--- a/server.zig
++++ b/server.zig
+@@ -835,7 +835,17 @@
+             prediction = try sched_mod.Prediction.init(arena, reference);
+         }
+     }
++    const pipeline = @import("pipeline.zig");
++    var solo_flags = pipeline.mask();
++    if (pipeline.bench()) {
++        if (o.get("q45_pipeline")) |value| {
++            if (value != .integer or !pipeline.valid(value.integer))
++                return sendJson(a, fd, "400 Bad Request", "{\"error\":\"invalid pipeline flags\"}");
++            solo_flags = @intCast(value.integer);
++        }
++    }
+     var req_state = sched_mod.ReqState{
++        .pipeline = solo_flags,
+         .serving = flags,
+         .prediction = prediction,
+         .allow_sibling = true,

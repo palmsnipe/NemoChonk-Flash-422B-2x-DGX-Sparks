@@ -17,6 +17,8 @@ On two Sparks, sampled edit-copy improved unchanged-prefix throughput from 248.9
 
 [Serving options and benchmark methodology](q45/serving/README.md) · [Original 80 benchmark waves](q45/serving/results.csv)
 
+[Two-Spark pipeline experiments and results](q45/pipeline/README.md) cover solo draft graphs, proposal temperature, decision exchange and layer scratch reuse. These experiments are opt-in and retain all eight slots.
+
 ## Before you start
 
 - Two headless GB10 Sparks with 128 GB unified memory each. Q45 requires **117 GiB available per node at startup**. Stop other large workloads first. The planner includes a 10 GiB reserve. The watchdogs stop the service below 5 GiB for four seconds or below 2 GiB for two samples.

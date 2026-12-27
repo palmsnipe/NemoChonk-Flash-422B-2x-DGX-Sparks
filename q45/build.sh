@@ -65,6 +65,8 @@ elif [[ ${Q45_W2:-0} == 1 ]]; then
 fi
 cp q45/serving/serving.zig "$Z/"
 patch --batch --fuzz=0 -d "$Z" -p1 < q45/serving/engine.patch
+cp q45/pipeline/pipeline.zig "$Z/"
+patch --batch --fuzz=0 -d "$Z" -p1 < q45/pipeline/engine.patch
 cp "$dest/medium.cubin" "$dest/parallel.cubin" q45/long/replay.zig "$Z/"
 # Alexbob0 v1.0 q45/rebuild.sh settings, with upstream executable-section verification.
 (

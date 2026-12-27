@@ -104,3 +104,15 @@ if [[ $Q45_SERVING == bench || $Q45_SERVING =~ ^(4|5|12|13)$ ]]; then
         return 1
     fi
 fi
+
+# Isolate the solo experiments from other geometries and non-coupled sampling.
+Q45_PIPELINE=${Q45_PIPELINE:-0}
+Q45_LAYER_REUSE=${Q45_LAYER_REUSE:-0}
+if [[ ! $Q45_PIPELINE =~ ^(bench|[0-9]|1[0-7]|2[014589])$ ||
+      ! $Q45_LAYER_REUSE =~ ^[01]$ ||
+      ( ( $Q45_PIPELINE != 0 || $Q45_LAYER_REUSE != 0 ) &&
+      ( $PARALLEL != 8 || $CONTEXT != 524288 || $Q45_REPLAY != 51 || $Q45_CACHE_MIB != 2048 ) ) ]]; then
+    echo 'Invalid Q45 pipeline or incompatible profile' >&2
+    return 1
+fi
+export Q45_PIPELINE Q45_LAYER_REUSE
