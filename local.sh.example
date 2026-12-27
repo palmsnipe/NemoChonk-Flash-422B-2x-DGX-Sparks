@@ -8,28 +8,20 @@ WORKER_IFACE=enp1s0f1np1
 WORKER_HCAS=rocep1s0f1,roceP2p1s0f1
 GID_INDEX=3
 # IMAGE=nemochonk-p24:cuda13
-# New installations use Q45 with four fixed 1M slots and 2 GiB of projections.
-# Optional split Pixtral encoder. Set before preparation. See vision/README.md.
+# Default Q45 uses four 1M sessions. For optional vision uncomment only
+# Q45_VISION below. Read vision/README.md before running ./prepare.sh.
+#
+# For eight tuned 512K sessions uncomment all six lines together.
 # Q45_VISION=1
-# Optional private text snapshots on local NVMe for 8 x 524288 with vision.
-# See q45/README.md for the memory tradeoff, privacy and shutdown procedure.
-# Q45_PERSIST=1
-# Opt-in tuning for Q45_VISION=1, Q45_SLOTS=8, Q45_CONTEXT=524288.
-# 7168 needs RAM-only idle banks. Use 6144 for disk persistence.
+# Q45_SLOTS=8
+# Q45_CONTEXT=524288
 # Q45_IDLE=1
 # Q45_DYNAMIC=1
 # Q45_CHUNK=7168
-# Eight 512K slots use parallel Top-K (1). Other profiles use Q17 (0).
-# To opt out, set Q45_LONG_MODE=0. CUDA grid resizing is experimental
-# and disabled unless explicitly selected (2 = grid only, 3 = both).
-# Q45_LONG_MODE=0
-# With the tuned eight-slot settings above (7168, RAM-only, long mode 1),
-# leave Q45_TRIAL unset for expert overlap and shared checkpoints (34).
-# Use 2 for overlap alone (v0.9.0) or 0 to disable both.
-# Q45_TRIAL=2
-# Tuned trial 34 with replay 51 builds adaptive EXL3 dispatch by default.
-# Leave Q45_W2 and Q45_TRAFFIC unset. To opt out, set this before ./prepare.sh.
-# Q45_TRAFFIC=0
+
+# Keep the remaining defaults for adaptive dispatch and deterministic replay.
+# See q45/README.md for optional disk snapshots and advanced tuning.
+#
 # For the original P25 launcher, use a separate checkout and uncomment:
 # ENGINE=p25
 # PROFILE=${PROFILE:-max-context}

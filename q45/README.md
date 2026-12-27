@@ -1,4 +1,4 @@
-# Q45 with four fixed 1M slots
+# Q45 configuration and operation
 
 Q45 is the default for new installations. Start with the [installation guide](../README.md#install-on-the-head). It uses [Alexbob0 v1.0](https://github.com/Alexbob0/mistral-5-flash-nemochonk-422b-2x-spark/tree/v1.0/q45) at commit `46f0bfc70d5faff733b2060b7492214d9a886881`. Keep the P25 deployment in a separate checkout because both launchers use the runtime directory. Only one pair of ranks can run at a time.
 
@@ -17,7 +17,7 @@ Run `./stop.sh` to stop both ranks. For worker logs, run `docker logs -f nemo-sh
 
 ## What changed
 
-| Setting | Local Q45 reference | Sharded Q45 |
+| Setting | Local Q45 reference | Default sharded Q45 |
 |---|---:|---:|
 | Concurrent streams | 4 | 4 |
 | KV tokens | 1,048,576 shared | 4,194,304 fixed |
@@ -109,13 +109,18 @@ using these features. Never mix ranks from different builds.
 
 ## Eight-slot tuning
 
-Since v0.9.0, eight 524,288-token slots default to parallel Top-K and the original CUDA score grid. The switch applies independently of the idle banks, draft depth and chunk size. See [selector modes](long/README.md#configuration) and [long-context results](long/extended/README.md).
+Start with the [six-line setup](../README.md#install-on-the-head) in `local.sh`. Leave these settings unset to follow the tuned defaults.
 
-The tuned 512K configuration enables [expert overlap](v09/extended/README.md) and [shared prompt checkpoints](v010/README.md) together (trial 34) when vision, 2,048 MiB projections, RAM-only idle banks, dynamic drafts, 7,168-token chunks and selector mode 1 are active. The target checkout resolves the default. On a stopped pair, run `Q45_TRIAL=2 ./q45.sh start` for the v0.9.0 overlap-only behavior or use trial 0 to disable both features. Omit the override to return to the default.
+| Setting | Tuned default | Alternative |
+|---|---|---|
+| `Q45_CACHE_MIB` | 2048 per Spark | Required for all eight-slot profiles |
+| `Q45_PERSIST` | 0, RAM only | 1 for disk snapshots with `Q45_CHUNK=6144` |
+| `Q45_LONG_MODE` | 1, parallel Top-K | 0 for the original selector and no default trial |
+| `Q45_TRIAL` | 34, expert overlap and shared checkpoints | 2 for overlap alone or 0 for neither |
+| `Q45_REPLAY` | 51, deterministic sampling and slot affinity | 49 for deterministic control or 0 for the v0.10.0 policy |
+| `Q45_TRAFFIC` | 1, adaptive dispatch at build time | 0 before preparation for original grouped kernels |
 
-Since v0.12.0, the tuned trial 34 and replay 51 build also enables [adaptive grouped EXL3 dispatch](../experimental/traffic/ADAPTIVE.md). The host uses active sequence count and draft depth to choose the CUDA kernels. The release keeps four 1M slots as the installation default. Untuned profiles retain their original dispatch. Leave `Q45_TRAFFIC` and `Q45_W2` unset during preparation. To opt out, rebuild with `Q45_TRAFFIC=0 ./prepare.sh`. Rebuild after changing profiles because the prepared binary carries the selected dispatch policy.
-
-Since v0.11.0, trial 34 defaults to `Q45_REPLAY=51`. It combines position-keyed draws, completed prefill checkpoints, entropy-based wide draft depth and [idle slot selection](team/README.md). Keep the seed and request fixed for replay. Use `Q45_REPLAY=49` as the deterministic control or `Q45_REPLAY=0` for the v0.10.0 policy. The [graph verifier](verify/README.md) and [certified sampler](code/README.md) remain opt-in.
+The target checkout resolves these defaults. Changing the [selector](long/README.md#configuration), [overlap](v09/extended/README.md) or [shared checkpoint](v010/README.md) settings can change which subsequent defaults apply. [Adaptive dispatch](../experimental/traffic/ADAPTIVE.md) requires trial 34 and replay 51 by default. Leave `Q45_W2` unset. Rebuild and sync both ranks after changing the profile or build options. Keep the seed and request fixed when testing [replay](team/README.md). The [graph verifier](verify/README.md) and [certified sampler](code/README.md) remain opt-in.
 
 Shared checkpoints retain an exact common text prefix for concurrent requests in the same trusted deployment. Each session keeps its own KV capacity. Requests may wait for a related prompt to make progress. The checkpoint lives in RAM and can be rebuilt when clients resend history after restart. [T3 Code results](v010/t3/README.md) cover this case. Disk persistence remains a separate profile.
 
